@@ -16,13 +16,23 @@ import { describe, EventIcon } from "./match-viewer";
 /** The 3D stadium is loaded only on this page, and only in the browser. */
 const Arena3D = dynamic(() => import("./arena/arena-3d"), { ssr: false, loading: () => <div className="aspect-video w-full animate-pulse bg-emerald-950" /> });
 const noSubscribe = () => () => {};
+/**
+ * Can this device draw 3D? Checked ONCE per page and the test context released straight away:
+ * browsers allow only ~16 WebGL contexts, and creating one per render made them drop the match's
+ * own 3D view (black screen, then a fall back to 2D).
+ */
+let webglSupport: boolean | null = null;
 const hasWebGL = () => {
+  if (webglSupport !== null) return webglSupport;
   try {
     const c = document.createElement("canvas");
-    return Boolean(c.getContext("webgl2") ?? c.getContext("webgl"));
+    const gl = (c.getContext("webgl2") ?? c.getContext("webgl")) as WebGLRenderingContext | null;
+    webglSupport = Boolean(gl);
+    gl?.getExtension("WEBGL_lose_context")?.loseContext();
   } catch {
-    return false;
+    webglSupport = false;
   }
+  return webglSupport;
 };
 
 /** The viewer's choice of 3D or classic (2D) match view, remembered on this device. */
@@ -200,7 +210,10 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
   const h = seg?.home;
   const possessionNow = [...(seg?.possession ?? [])].reverse().find((p) => p.minute <= clock)?.side ?? "home";
   const shoutReady = h ? (seg?.minute ?? 0) >= h.shoutReadyAt : false;
-  const controlsDisabled = !started || busy || deciding || !seg || seg.minute >= 90;
+  // A key moment is already due (the server has revealed it, the clock is on its way): the server
+  // takes no new orders until it is decided, so the touchline waits for it too.
+  const momentDue = Boolean(seg?.moment);
+  const controlsDisabled = !started || busy || deciding || momentDue || !seg || seg.minute >= 90;
 
   return (
     <div className="space-y-4 sm:space-y-6">
@@ -340,7 +353,7 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
             <section aria-labelledby="touchline-h" className="rounded-2xl border bg-card/70 p-4">
               <div className="mb-3 flex items-baseline justify-between gap-2">
                 <h2 id="touchline-h" className="font-semibold">Touchline</h2>
-                <span className="text-xs text-muted-foreground">{started ? `Changes apply from ${Math.min(90, (seg?.minute ?? 0) + 1)}'` : "Start the match to give instructions"}</span>
+                <span className="text-xs text-muted-foreground">{!started ? "Start the match to give instructions" : momentDue ? "Key moment coming up…" : `Changes apply from ${Math.min(90, (seg?.minute ?? 0) + 1)}'`}</span>
               </div>
 
               <p className="mb-1.5 text-xs font-medium text-muted-foreground">Tactic</p>

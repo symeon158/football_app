@@ -66,7 +66,10 @@ class RiggedPlayer {
       mesh.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
       mesh.castShadow = shadows;
       const recolor = (m: THREE.Material) => {
-        const isKit = rig.kitMaterial ? m.name.includes(rig.kitMaterial) : true;
+        // Only the kit material is painted; characters without one keep their own clothes and skin.
+        if (!rig.kitMaterial) return m;
+        const isKit = m.name.includes(rig.kitMaterial);
+        if (!isKit && !rig.tintOthers) return m;
         const key = `${m.uuid}|${isKit ? colors.kit : colors.other}`;
         let c = materials.get(key);
         if (!c) {
@@ -81,10 +84,18 @@ class RiggedPlayer {
     });
     this.root.add(this.model);
     // Soft contact shadow, as for the built-in players.
-    const blob = new THREE.Mesh(new THREE.CircleGeometry(0.9, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: shadows ? 0.2 : 0.3, depthWrite: false }));
+    const blob = new THREE.Mesh(new THREE.CircleGeometry(0.5, 20), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: shadows ? 0.2 : 0.3, depthWrite: false }));
     blob.rotation.x = -Math.PI / 2;
     blob.position.y = 0.02;
     this.root.add(blob);
+    // Team ring under the feet (as in TV games): tells the sides apart whatever the character wears.
+    const ring = new THREE.Mesh(
+      teamRing,
+      new THREE.MeshBasicMaterial({ color: kitColor, transparent: true, opacity: 0.85, depthWrite: false }),
+    );
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.y = 0.03;
+    this.root.add(ring);
 
     this.mixer = new THREE.AnimationMixer(this.model);
     this.loop("idle", false, 0);
@@ -230,9 +241,11 @@ class RiggedPlayer {
   }
 }
 
-/** All 22 players drawn with the installed professional model. */
+const teamRing = new THREE.RingGeometry(0.42, 0.52, 32);
+
+/** All 22 players drawn with the installed professional models (spread across the characters). */
 export function RiggedPlayers({
-  rig,
+  rigs,
   director,
   homeColor,
   awayColor,
@@ -240,7 +253,7 @@ export function RiggedPlayers({
   shadows,
   timeScale,
 }: {
-  rig: Rig;
+  rigs: Rig[];
   director: Director;
   homeColor: string;
   awayColor: string;
@@ -255,9 +268,10 @@ export function RiggedPlayers({
       director.agents.map((a, i) => {
         const kit = a.isKeeper ? (a.side === "home" ? "#facc15" : "#22c55e") : a.side === "home" ? homeColor : awayColor;
         const other = a.side === "home" && !a.isKeeper ? "#f8fafc" : "#1f2937";
+        const rig = rigs[(a.index + (a.side === "home" ? 0 : 1)) % rigs.length];
         return new RiggedPlayer(a, i, director, rig, { kit, other }, height, shadows, materials);
       }),
-    [director, rig, homeColor, awayColor, height, shadows, materials],
+    [director, rigs, homeColor, awayColor, height, shadows, materials],
   );
   useEffect(() => () => players.forEach((p) => p.dispose()), [players]);
   useEffect(() => () => materials.forEach((m) => m.dispose()), [materials]);

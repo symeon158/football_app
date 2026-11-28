@@ -69,8 +69,8 @@ export const FALL_TIME = 1.9;
 const WINDUP = { pass: 0.22, chip: 0.25, shot: 0.26, penalty: 0.45, header: 0, volley: 0, keeper: 0.3 } as const;
 /** Slow-motion factor for replays. */
 const REPLAY_SLOW = 2.4;
-/** Ball heights for headers and volleys (players are drawn larger than life). */
-const AERIAL_Y = { header: 3.4, volley: 2.3 } as const;
+/** Ball heights for headers and volleys (real-size players, about 1.9 m). */
+const AERIAL_Y = { header: 1.85, volley: 1.2 } as const;
 
 const dirOf = (s: Side) => (s === "home" ? 1 : -1);
 const other = (s: Side): Side => (s === "home" ? "away" : "home");
@@ -107,7 +107,7 @@ type Phase =
   | { kind: "play" }
   | { kind: "scene"; h: Highlight; step: number; t: number; shooter: number; target: Target; replay: boolean; aerial: Aerial; snap: Snapshot | null; snapStep: number }
   | { kind: "celebrate"; h: Highlight; t: number; shooter: number; target: Target; aerial: Aerial; snap: Snapshot | null; snapStep: number }
-  | { kind: "reset"; t: number; kickoff: Side };
+  | { kind: "reset"; t: number; kickoff: Side; hold: boolean }; // hold: part of a goal sequence (the clock waits)
 
 /** Scene timings (seconds of scene time). Kept short so the match flows. */
 const T = { penaltyWalk: 1.0, touches: 0.4, sinkGoal: 0.45, sinkOther: 0.65, blocked: 0.8, celebrate: 2.2, celebrateEnd: 2.6, reset: 1.2 };
@@ -167,7 +167,7 @@ export class Director {
 
   /** Back to kick-off shape (start of a half). */
   kickoff(side: Side) {
-    this.phase = { kind: "reset", t: 0, kickoff: side };
+    this.phase = { kind: "reset", t: 0, kickoff: side, hold: false };
     this.cues.push("whistle");
   }
 
@@ -242,7 +242,7 @@ export class Director {
       a.catching = Math.max(0, a.catching - dt);
     }
     if (this.phase.kind === "play" && this.queue.length) this.startScene(this.queue.shift()!);
-    this.busy = this.phase.kind !== "play";
+    this.busy = this.isBusy();
     if (this.phase.kind === "play" && this.grace <= 0) this.possession = possession;
 
     switch (this.phase.kind) {
@@ -270,7 +270,17 @@ export class Director {
     }
     this.moveBall(dt);
     this.sanitize();
-    this.busy = this.phase.kind !== "play" || this.queue.length > 0;
+    this.busy = this.isBusy();
+  }
+
+  /**
+   * The match clock waits while something is being acted out. The walk back to positions at
+   * half-time is only scenery (it must not hide the half-time team talk); after a goal it is part
+   * of the goal sequence.
+   */
+  private isBusy() {
+    const ph = this.phase;
+    return this.queue.length > 0 || ph.kind === "scene" || ph.kind === "celebrate" || (ph.kind === "reset" && ph.hold);
   }
 
   /** Safety net: a bad number must never send a player, the ball or the camera off into the void. */
@@ -326,7 +336,7 @@ export class Director {
     } else if (!this.ball.flight && !owner) {
       // Loose ball: the nearest player of the side in possession collects it.
       const n = this.nearest(team, this.ball.pos);
-      if (n && dist(n.pos, this.ball.pos) < 1.2) this.ball.owner = this.agents.indexOf(n);
+      if (n && dist(n.pos, this.ball.pos) < 0.8) this.ball.owner = this.agents.indexOf(n);
     } else {
       this.steal = null;
     }
@@ -357,7 +367,7 @@ export class Director {
     if (this.steal && stealer && carrier) {
       this.steal.t += dt;
       const gap = dist(stealer.pos, this.ball.pos);
-      if (gap < 1.4) {
+      if (gap < 0.9) {
         // Tackle won: a slide when coming in fast (sometimes taking the man down), otherwise a nip in.
         const slide = (Math.hypot(stealer.vel.x, stealer.vel.z) > 6 || this.steal.t > 1.1) && this.r() < 0.55;
         if (slide) {
@@ -568,7 +578,7 @@ export class Director {
         // After the replay: back to the centre circle.
         keeper.dive = 0;
         this.camera = "broadcast";
-        this.phase = { kind: "reset", t: 0, kickoff: other(h.side) };
+        this.phase = { kind: "reset", t: 0, kickoff: other(h.side), hold: true };
         return;
       }
       keeper.dive = 0;
@@ -693,8 +703,8 @@ export class Director {
         const a = this.agents[i], b = this.agents[j];
         const dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z;
         const dd = len(dx, dz);
-        if (dd < 1.8 && dd > 1e-4 && !a.celebrate && !b.celebrate) {
-          const f = (1.8 - dd) * 2.2;
+        if (dd < 1.1 && dd > 1e-4 && !a.celebrate && !b.celebrate) {
+          const f = (1.1 - dd) * 3;
           push[i * 2] += (dx / dd) * f; push[i * 2 + 1] += (dz / dd) * f;
           push[j * 2] -= (dx / dd) * f; push[j * 2 + 1] -= (dz / dd) * f;
         }
@@ -781,12 +791,12 @@ export class Director {
       const holding = a.isKeeper && this.phase.kind !== "play";
       // Close control: the ball is pushed ahead a touch at a time while running.
       const v = len(a.vel.x, a.vel.z);
-      const ahead = holding ? 0.25 : 0.55 + (v > 1 ? 0.45 * Math.abs(Math.sin(this.time * 5 + a.seed)) : 0);
+      const ahead = holding ? 0.2 : 0.35 + (v > 1 ? 0.3 * Math.abs(Math.sin(this.time * 5 + a.seed)) : 0);
       const prev = { ...b.pos };
       const want = { x: a.pos.x + Math.cos(a.facing) * ahead, z: a.pos.z - Math.sin(a.facing) * ahead };
       const k = Math.min(1, dt * 14);
       b.pos = { x: prev.x + (want.x - prev.x) * k, z: prev.z + (want.z - prev.z) * k };
-      b.y = holding ? 1.1 : 0.11;
+      b.y = holding ? 0.95 : 0.11;
       b.spin += dist(prev, b.pos) * 2.6;
     }
   }

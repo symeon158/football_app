@@ -161,7 +161,7 @@ describe("3D match director", () => {
         }
       }
     }
-  });
+  }, 30_000); // 140 full scenes: allow time when the whole suite runs in parallel
 
   it("turns match events into the right scenes", () => {
     expect(highlightFor({ type: "goal", side: "home", player: "A", detail: "2–1 (pen)" })).toMatchObject({ kind: "goal", penalty: true, scorer: "A" });

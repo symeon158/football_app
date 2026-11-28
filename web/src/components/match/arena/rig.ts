@@ -5,8 +5,10 @@
  *
  * manifest.json:
  *   {
- *     "model": "player.glb",          // rigged character (GLB/glTF)
- *     "kitMaterial": "Body",           // material name (part) recoloured with the team kit
+ *     "models": [                      // one or more rigged characters (GLB/glTF or FBX with skin);
+ *       { "file": "Striker.fbx", "kitMaterial": "Shirt" }   // players are spread across them.
+ *     ],                               // kitMaterial: material name (part) painted in the team kit
+ *                                      // colour; leave it out to keep the character's own clothes.
  *     "diveTo": "right",               // which way the dive animation goes (mirrored for the other side)
  *     "animations": {                  // per action, one or more variants:
  *       "run":  [{ "clip": "run" }],                                // a clip inside the model file
@@ -25,8 +27,11 @@ export const ROLES = [
 export type Role = (typeof ROLES)[number];
 
 type Source = { clip?: string; file?: string; contact?: number };
+type ModelSource = { file: string; kitMaterial?: string; tintOthers?: boolean };
 type Manifest = {
-  model: string;
+  models?: ModelSource[];
+  /** Older form: a single model. */
+  model?: string;
   kitMaterial?: string;
   diveTo?: "left" | "right";
   animations?: Partial<Record<Role, Source[]>>;
@@ -42,10 +47,16 @@ export type Rig = {
   clips: Partial<Record<Role, Variant[]>>;
   /** Model units → 1 unit tall (the renderer scales to the wanted height). */
   scale: number;
+  /** Material name (part) painted in the team colour; null keeps the character's own clothes. */
   kitMaterial: string | null;
+  /** Also paint the other materials (shorts colour): for plain mannequins, not real characters. */
+  tintOthers: boolean;
   diveTo: "left" | "right";
   clone: (o: THREE.Object3D) => THREE.Object3D;
 };
+
+/** Every installed character (players are spread across them for variety). */
+export type RigSet = { models: Rig[] };
 
 export const RIG_DIR = "/models/players/";
 
@@ -122,12 +133,12 @@ export function fitClip(
   return tracks.length ? new THREE.AnimationClip(name, clip.duration, tracks) : null;
 }
 
-let pending: Promise<Rig | null> | null = null;
+let pending: Promise<RigSet | null> | null = null;
 
-/** Loads the professional player model once per page (null when none is installed). */
-export function loadRig(): Promise<Rig | null> {
+/** Loads the professional player models once per page (null when none is installed). */
+export function loadRig(): Promise<RigSet | null> {
   pending ??= load().catch((e) => {
-    console.warn("3D player model could not be loaded; using the built-in players.", e);
+    console.warn("3D player models could not be loaded; using the built-in players.", e);
     return null;
   });
   return pending;
@@ -142,65 +153,82 @@ export function sourcesOf(m: Manifest): [Role, Source][] {
   return out.filter(([role]) => (ROLES as readonly string[]).includes(role));
 }
 
-async function load(): Promise<Rig | null> {
+type Loaded = { root: THREE.Object3D; animations: THREE.AnimationClip[] };
+
+async function load(): Promise<RigSet | null> {
   const res = await fetch(`${RIG_DIR}manifest.json`);
   if (!res.ok) return null;
   const m = (await res.json()) as Manifest;
-  const [{ GLTFLoader }, { clone }] = await Promise.all([
+  const modelList: ModelSource[] = m.models?.length ? m.models : m.model ? [{ file: m.model, kitMaterial: m.kitMaterial, tintOthers: true }] : [];
+  if (!modelList.length) return null;
+  const sources = sourcesOf(m);
+  const anyFbx = [...modelList.map((x) => x.file), ...sources.map(([, x]) => x.file ?? "")].some((x) => /\.fbx$/i.test(x));
+  const [{ GLTFLoader }, { clone }, FBX] = await Promise.all([
     import("three/examples/jsm/loaders/GLTFLoader.js"),
     import("three/examples/jsm/utils/SkeletonUtils.js"),
+    anyFbx ? import("three/examples/jsm/loaders/FBXLoader.js").then((x) => x.FBXLoader) : Promise.resolve(null),
   ]);
-  const gltf = await new GLTFLoader().loadAsync(RIG_DIR + encodeURI(m.model));
-  const scene = gltf.scene;
 
-  const bones = new Map<string, THREE.Object3D>();
-  scene.traverse((o) => {
-    if ((o as THREE.Bone).isBone) bones.set(boneKey(o.name), o);
-  });
-
-  const sources = sourcesOf(m);
-  const needsFbx = sources.some(([, s]) => s.file && /\.fbx$/i.test(s.file));
-  const FBX = needsFbx ? (await import("three/examples/jsm/loaders/FBXLoader.js")).FBXLoader : null;
-  // Each file is fetched once even if several actions use it.
-  const files = new Map<string, Promise<{ clip: THREE.AnimationClip; rest: RestPose } | null>>();
-  const fileClip = (file: string) => {
-    if (!files.has(file)) {
+  // Each file is fetched and parsed once, whatever uses it.
+  const cache = new Map<string, Promise<Loaded | null>>();
+  const open = (file: string) => {
+    if (!cache.has(file)) {
       const url = RIG_DIR + encodeURIComponent(file);
-      files.set(
+      const job: Promise<Loaded> =
+        FBX && /\.fbx$/i.test(file)
+          ? new FBX().loadAsync(url).then((g) => ({ root: g as THREE.Object3D, animations: g.animations }))
+          : new GLTFLoader().loadAsync(url).then((g) => ({ root: g.scene as THREE.Object3D, animations: g.animations }));
+      cache.set(
         file,
-        (FBX && /\.fbx$/i.test(file) ? new FBX().loadAsync(url) : new GLTFLoader().loadAsync(url))
-          .then((r) => {
-            const root = "scene" in r ? r.scene : r;
-            return r.animations[0] ? { clip: r.animations[0], rest: restPose(root) } : null;
-          })
-          .catch((e) => {
-            console.warn(`3D player animation "${file}" could not be loaded.`, e);
-            return null;
-          }),
+        job.catch((e) => {
+          console.warn(`3D player file "${file}" could not be loaded.`, e);
+          return null;
+        }),
       );
     }
-    return files.get(file)!;
+    return cache.get(file)!;
   };
 
-  const target = restPose(scene);
-  const loaded = await Promise.all(
-    sources.map(async ([role, s]) => {
-      const label = `${role}:${s.clip ?? s.file}`;
-      if (s.clip) {
-        const own = gltf.animations.find((a) => a.name === s.clip);
-        return own ? fitClip(own, bones, label) : null;
-      }
-      const file = s.file ? await fileClip(s.file) : null;
-      return file && fitClip(file.clip, bones, label, { source: file.rest, target });
-    }),
-  );
-  const clips: Rig["clips"] = {};
-  sources.forEach(([role, s], i) => {
-    const fitted = loaded[i]; // in manifest order, so each player always gets the same variants
-    if (fitted) (clips[role] ??= []).push({ clip: fitted, contact: Math.min(s.contact ?? 0, fitted.duration) });
-  });
+  const opened = await Promise.all(modelList.map((x) => open(x.file)));
+  const models = modelList.map((x, i) => ({ ...x, loaded: opened[i] })).filter((x): x is ModelSource & { loaded: Loaded } => Boolean(x.loaded));
+  if (!models.length) return null;
 
-  const box = new THREE.Box3().setFromObject(scene);
-  const height = box.max.y - box.min.y || 1;
-  return { scene, clips, scale: 1 / height, kitMaterial: m.kitMaterial ?? null, diveTo: m.diveTo ?? "right", clone };
+  // Named clips ("run", "idle"…) may live in any model file: take them from the first that has one.
+  const named = (name: string) => {
+    for (const x of models) {
+      const clip = x.loaded.animations.find((a) => a.name === name);
+      if (clip) return { clip, rest: restPose(x.loaded.root), from: x.loaded.root };
+    }
+    return null;
+  };
+  const files = await Promise.all(sources.map(([, src]) => (src.file ? open(src.file) : Promise.resolve(null))));
+
+  const rigs: Rig[] = models.map(({ loaded, kitMaterial, tintOthers }) => {
+    const scene = loaded.root;
+    const bones = new Map<string, THREE.Object3D>();
+    scene.traverse((o) => {
+      if ((o as THREE.Bone).isBone) bones.set(boneKey(o.name), o);
+    });
+    const target = restPose(scene);
+    const clips: Rig["clips"] = {};
+    sources.forEach(([role, src], i) => {
+      const label = `${role}:${src.clip ?? src.file}`;
+      let fitted: THREE.AnimationClip | null = null;
+      if (src.clip) {
+        const own = loaded.animations.find((a) => a.name === src.clip);
+        const other = own ? null : named(src.clip);
+        fitted = own ? fitClip(own, bones, label) : other ? fitClip(other.clip, bones, label, { source: other.rest, target }) : null;
+      } else {
+        const file = files[i];
+        const clip = file?.animations[0];
+        fitted = clip && file ? fitClip(clip, bones, label, { source: restPose(file.root), target }) : null;
+      }
+      // In manifest order, so each player always gets the same variants.
+      if (fitted) (clips[role] ??= []).push({ clip: fitted, contact: Math.min(src.contact ?? 0, fitted.duration) });
+    });
+    const box = new THREE.Box3().setFromObject(scene);
+    const height = box.max.y - box.min.y || 1;
+    return { scene, clips, scale: 1 / height, kitMaterial: kitMaterial ?? null, tintOthers: Boolean(tintOthers), diveTo: m.diveTo ?? "right", clone };
+  });
+  return { models: rigs };
 }

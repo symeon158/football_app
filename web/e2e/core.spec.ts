@@ -72,6 +72,8 @@ test.describe("Football Legends — core journeys", () => {
   });
 
   test("matchday: pre-match, touchline orders, key moments, verified result", async ({ page }) => {
+    // A whole 3D match, rendered in software on test machines: allow more than the default 2 minutes.
+    test.setTimeout(480_000);
     // Built-in players, as in production (a locally installed player model is far too slow for the
     // software renderer the tests run on).
     await page.route("**/models/players/**", (route) => route.fulfill({ status: 404, body: "" }));
@@ -82,13 +84,22 @@ test.describe("Football Legends — core journeys", () => {
     await expect(page.locator('header [class*="border-gold/30"]').first()).toBeHidden();
     await expect(page.getByRole("heading", { name: /vs/ })).toBeVisible(); // pre-match scouting
     await page.getByRole("button", { name: "Start match" }).click();
-    // A substitution and a tactic change from the touchline.
-    await page.locator('ul[aria-label="On the pitch"] button').first().click();
+    // A substitution and a tactic change from the touchline. If a key moment is due first the
+    // touchline waits for it: answer it, then pause so the next one can't arrive mid-change.
+    const firstOnPitch = page.locator('ul[aria-label="On the pitch"] button').first();
+    await expect(async () => {
+      const moment = page.getByRole("dialog");
+      if (await moment.isVisible()) await moment.getByRole("button").first().click();
+      expect(await firstOnPitch.isEnabled()).toBe(true);
+    }).toPass({ timeout: 90_000 });
+    await page.getByRole("button", { name: "Pause" }).click();
+    await firstOnPitch.click();
     await page.locator('ul[aria-label="Bench"] button').first().click();
     await page.getByRole("button", { name: "Make substitution" }).click();
     await expect(page.getByText("Substitutions · 4 left")).toBeVisible({ timeout: 30_000 });
     await page.getByRole("button", { name: "Attacking" }).click();
     await expect(page.getByRole("button", { name: "Attacking" })).toBeDisabled({ timeout: 30_000 }); // now the active tactic
+    await page.getByRole("button", { name: "Resume" }).click();
     await playKeyMoments(page);
     await skipToResult(page);
     await expect(page.getByText("Man of the match")).toBeVisible();

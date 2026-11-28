@@ -9,7 +9,7 @@ import type { LiveEvent } from "@/lib/engine/live";
 import { Director, highlightFor, KICK_TIME, PITCH, type Agent, type Highlight, type Side, type Slot } from "@/lib/match3d/director";
 import { MatchSound } from "@/lib/match3d/sound";
 
-import { loadRig, type Rig } from "./rig";
+import { loadRig, type RigSet } from "./rig";
 import { RiggedPlayers } from "./rigged-players";
 import { ballTexture, boardTexture, crowdTexture, nameTagTexture, numberTexture, pitchTexture } from "./textures";
 
@@ -60,8 +60,9 @@ const newBook = (): Book => ({ next: -1, waitingOutcome: -1, revealed: -1, busy:
 
 type Banner = { id: number; text: string; sub: string | null; tone: "goal" | "save" | "miss" } | null;
 
-/** Players are drawn larger than life so they read well on a phone. */
-const PLAYER_SCALE = 1.75;
+/** Real-life proportions: players about 1.9 m against a 2.44 m crossbar (the camera comes close instead). */
+const PLAYER_SCALE = 0.78;
+const PLAYER_HEIGHT = 1.88;
 /** Scene time per real second (the director's choreography) at normal and fast speed. */
 const PACE = { normal: 1.25, fast: 2.4 };
 
@@ -117,6 +118,13 @@ export default function Arena3D(props: ArenaProps) {
       if (canvas === live.current) rebuild();
     });
   };
+  // A render error: rebuild the 3D view once; a second one hands over to the classic view.
+  const errors = useRef(0);
+  const onError = () => {
+    errors.current++;
+    if (errors.current >= 2) props.onFail?.();
+    else rebuild();
+  };
   useEffect(() => {
     if (!lost) return;
     // Not restored by itself within a few seconds: start a fresh 3D view.
@@ -141,11 +149,11 @@ export default function Arena3D(props: ArenaProps) {
 
   return (
     <div className="relative aspect-video w-full overflow-hidden bg-[#0b1a33]">
-      <ArenaBoundary onFail={props.onFail}>
+      <ArenaBoundary key={generation} onFail={onError}>
         <Canvas
           key={generation}
           shadows={shadows ? "percentage" : false}
-          camera={{ position: [0, 18, 30], fov: 40, near: 0.5, far: 500 }}
+          camera={{ position: [0, 10, 18], fov: 40, near: 0.3, far: 500 }}
           dpr={[1, 1.75]}
           gl={{ antialias: true, powerPreference: "high-performance" }}
           onCreated={onCreated}
@@ -264,13 +272,17 @@ function Scene({
   const book = useRef<Book | null>(null);
   // Slow device (under ~22 frames a second for 3 s): lower the resolution and switch off shadows.
   const perf = useRef({ t: 0, frames: 0, degraded: false });
-  // Professional player models, if installed (public/models/players); built-in players meanwhile.
-  const [rig, setRig] = useState<Rig | null>(null);
+  // Professional player models, if installed (public/models/players). The match waits for them
+  // (at most 15 s, then the built-in players) so they never pop in mid-match.
+  const [rig, setRig] = useState<RigSet | null | undefined>(undefined);
+  const rigReady = rig !== undefined;
   useEffect(() => {
     let live = true;
     loadRig().then((r) => live && setRig(r));
+    const giveUp = setTimeout(() => live && setRig((r) => (r === undefined ? null : r)), 15000);
     return () => {
       live = false;
+      clearTimeout(giveUp);
     };
   }, []);
   const textures = useMemo(
@@ -332,7 +344,7 @@ function Scene({
     }
 
     // Real-time pace even on slow devices: advance in small steps (smooth physics), up to 0.25 s a frame.
-    const sceneDt = p.paused || !p.started ? 0 : Math.min(0.25, delta) * (p.speed > 1 ? PACE.fast : PACE.normal);
+    const sceneDt = p.paused || !p.started || !rigReady ? 0 : Math.min(0.25, delta) * (p.speed > 1 ? PACE.fast : PACE.normal);
     const steps = Math.max(1, Math.ceil(sceneDt / 0.04));
     for (let i = 0; i < steps; i++) director.step(sceneDt / steps, p.possession);
     for (const cue of director.takeCues()) sound.play(cue);
@@ -363,9 +375,10 @@ function Scene({
       b.replay = replaying;
       setReplay(replaying);
     }
-    if (director.busy !== b.busy) {
-      b.busy = director.busy;
-      p.onBusy(director.busy);
+    const busy = director.busy || (p.started && !rigReady);
+    if (busy !== b.busy) {
+      b.busy = busy;
+      p.onBusy(busy);
     }
   });
 
@@ -393,11 +406,11 @@ function Scene({
       <Stadium textures={textures} director={director} shadows={shadows} />
       {rig ? (
         <RiggedPlayers
-          rig={rig}
+          rigs={rig.models}
           director={director}
           homeColor={homeColor}
           awayColor={awayColor}
-          height={2.1 * PLAYER_SCALE}
+          height={PLAYER_HEIGHT}
           shadows={shadows}
           timeScale={() => (propsRef.current.paused || !propsRef.current.started ? 0 : propsRef.current.speed > 1 ? PACE.fast : PACE.normal)}
         />
@@ -841,7 +854,7 @@ function Player({ agent, kit, shadows }: { agent: Agent; kit: string; shadows: b
 
 /* ================================================== ball, tag, confetti */
 
-const BALL_R = 0.4;
+const BALL_R = 0.2;
 
 function BallMesh({ director, texture, shadows }: { director: Director; texture: THREE.Texture; shadows: boolean }) {
   const ball = useRef<THREE.Mesh>(null);
@@ -878,7 +891,7 @@ function BallMesh({ director, texture, shadows }: { director: Director; texture:
         <meshStandardMaterial map={texture} roughness={0.35} />
       </mesh>
       <mesh ref={shadow} rotation={[-Math.PI / 2, 0, 0]}>
-        <circleGeometry args={[0.45, 16]} />
+        <circleGeometry args={[0.24, 16]} />
         <meshBasicMaterial color="#000000" transparent opacity={0.35} depthWrite={false} />
       </mesh>
     </>
@@ -897,7 +910,7 @@ function BallTrail({ director }: { director: Director }) {
     const b = director.ball;
     const h = hist.current;
     if (director.ballFast) h.unshift({ x: b.pos.x, y: b.y + BALL_R - 0.11, z: b.pos.z });
-    else h.pop(); // fade out
+    else h.splice(Math.max(0, h.length - 4)); // fade out quickly
     if (h.length > TRAIL) h.length = TRAIL;
     m.visible = h.length > 1;
     if (!m.visible) return;
@@ -927,7 +940,7 @@ function NameTag({ director, propsRef }: { director: Director; propsRef: React.R
     const c = director.carrier();
     s.visible = Boolean(c) && propsRef.current.started && director.camera !== "replay";
     if (!c) return;
-    s.position.set(c.pos.x, 2.5 * PLAYER_SCALE + 1.3, c.pos.z);
+    s.position.set(c.pos.x, PLAYER_HEIGHT + 0.85, c.pos.z);
     const key = `${c.side}${c.index}`;
     if (key !== current.current) {
       current.current = key;
@@ -937,7 +950,7 @@ function NameTag({ director, propsRef }: { director: Director; propsRef: React.R
     }
   });
   return (
-    <sprite ref={sprite} scale={[7, 1.5, 1]}>
+    <sprite ref={sprite} scale={[4.2, 0.9, 1]}>
       <spriteMaterial transparent depthTest={false} />
     </sprite>
   );
@@ -1002,33 +1015,33 @@ function CameraRig({ director }: { director: Director }) {
     const gx = d * PITCH.halfLength;
     switch (director.camera) {
       case "shot":
-        target.set(gx - d * 8, 1.2, b.z * 0.4);
-        pos.set(gx - d * 21, 6.5, b.z * 0.4 + 15);
+        target.set(gx - d * 7, 0.8, b.z * 0.4);
+        pos.set(gx - d * 17, 4.2, b.z * 0.4 + 11);
         break;
       case "celebrate": {
         const party = director.agents.filter((a) => a.celebrate);
         const cx = party.length ? party.reduce((s, a) => s + a.pos.x, 0) / party.length : b.x;
         const cz = party.length ? party.reduce((s, a) => s + a.pos.z, 0) / party.length : b.z;
-        target.set(cx, 2, cz);
-        pos.set(cx - d * 11, 6.5, cz + (cz > 0 ? -13 : 13));
+        target.set(cx, 1.1, cz);
+        pos.set(cx - d * 7, 3.6, cz + (cz > 0 ? -8.5 : 8.5));
         break;
       }
       case "replay":
-        target.set(b.x, director.ball.y + 0.8, b.z);
-        pos.set(gx + d * 8.5, 3.4, b.z * 0.3 + 4);
+        target.set(b.x, director.ball.y + 0.4, b.z);
+        pos.set(gx + d * 7, 2.0, b.z * 0.3 + 3);
         break;
       default: {
-        lead.current += (d * 6 - lead.current) * Math.min(1, dt * 0.8);
+        lead.current += (d * 4 - lead.current) * Math.min(1, dt * 0.8);
         const third = Math.max(0, Math.min(1, (Math.abs(b.x) - 18) / 28));
         const zoom = 1 - 0.16 * third;
-        target.set(Math.max(-44, Math.min(44, b.x * 0.92 + lead.current)), 0.5, b.z * 0.45);
-        pos.set(target.x, 16 * zoom, target.z + 27 * zoom);
+        target.set(Math.max(-46, Math.min(46, b.x * 0.95 + lead.current)), 0.3, b.z * 0.8);
+        pos.set(target.x, 11 * zoom, target.z + 18 * zoom);
       }
     }
-    const k = 1 - Math.exp(-dt * (director.camera === "broadcast" ? 2.2 : 3.4));
+    const k = 1 - Math.exp(-dt * (director.camera === "broadcast" ? 3.0 : 3.4));
     if (![pos.x, pos.y, pos.z, target.x, target.z].every(Number.isFinite)) return; // never fly off into the void
     if (![cam.position.x, cam.position.y, cam.position.z, look.current.x].every(Number.isFinite)) {
-      cam.position.set(0, 18, 30);
+      cam.position.set(0, 10, 18);
       look.current.set(0, 0, 0);
     }
     cam.position.lerp(pos, k);

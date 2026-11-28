@@ -57,10 +57,11 @@ export async function playKeyMoments(page: Page) {
     // Matchday games: play at 3× speed once the match is under way.
     const faster = page.getByRole("button", { name: "Speed 1×, change speed" });
     if (await faster.isVisible()) await faster.click().catch(() => {});
-    await expect(dialog.or(skip).or(next).first()).toBeVisible({ timeout: 90_000 });
+    await expect(dialog.or(skip).or(next).first()).toBeVisible({ timeout: 180_000 }); // goals play out in full (slow in software rendering)
     if (await skip.isVisible()) return;
     if (await dialog.isVisible()) {
       const label = await momentLabel(page);
+      if (!label) continue; // it closed just now (e.g. the match moved on): look again
       await dialog.getByRole("button").first().click();
       // Wait until this moment is resolved (the next one, or full time, replaces it).
       await expect.poll(() => momentLabel(page).catch(() => ""), { timeout: 60_000 }).not.toBe(label);

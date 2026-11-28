@@ -52,6 +52,8 @@ class RiggedPlayer {
     colors: { kit: string; other: string },
     height: number,
     shadows: boolean,
+    /** Materials shared by players in the same colours (far less graphics memory than 22 copies). */
+    materials: Map<string, THREE.Material>,
   ) {
     this.units = height / 1.8;
     this.model = rig.clone(rig.scene);
@@ -64,9 +66,15 @@ class RiggedPlayer {
       mesh.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
       mesh.castShadow = shadows;
       const recolor = (m: THREE.Material) => {
-        const c = m.clone() as THREE.MeshStandardMaterial;
         const isKit = rig.kitMaterial ? m.name.includes(rig.kitMaterial) : true;
-        if (c.color) c.color.copy(isKit ? kitColor : otherColor);
+        const key = `${m.uuid}|${isKit ? colors.kit : colors.other}`;
+        let c = materials.get(key);
+        if (!c) {
+          c = m.clone();
+          const std = c as THREE.MeshStandardMaterial;
+          if (std.color) std.color.copy(isKit ? kitColor : otherColor);
+          materials.set(key, c);
+        }
         return c;
       };
       mesh.material = Array.isArray(mesh.material) ? mesh.material.map(recolor) : recolor(mesh.material);
@@ -218,11 +226,7 @@ class RiggedPlayer {
 
   dispose() {
     this.mixer.stopAllAction();
-    this.model.traverse((o) => {
-      const mesh = o as THREE.Mesh;
-      if (!mesh.isMesh) return;
-      for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) m.dispose();
-    });
+    this.mixer.uncacheRoot(this.model);
   }
 }
 
@@ -245,18 +249,20 @@ export function RiggedPlayers({
   /** Scene seconds per real second (0 when paused). */
   timeScale: () => number;
 }) {
+  const materials = useMemo(() => new Map<string, THREE.Material>(), []);
   const players = useMemo(
     () =>
       director.agents.map((a, i) => {
         const kit = a.isKeeper ? (a.side === "home" ? "#facc15" : "#22c55e") : a.side === "home" ? homeColor : awayColor;
         const other = a.side === "home" && !a.isKeeper ? "#f8fafc" : "#1f2937";
-        return new RiggedPlayer(a, i, director, rig, { kit, other }, height, shadows);
+        return new RiggedPlayer(a, i, director, rig, { kit, other }, height, shadows, materials);
       }),
-    [director, rig, homeColor, awayColor, height, shadows],
+    [director, rig, homeColor, awayColor, height, shadows, materials],
   );
   useEffect(() => () => players.forEach((p) => p.dispose()), [players]);
+  useEffect(() => () => materials.forEach((m) => m.dispose()), [materials]);
   useFrame((_, delta) => {
-    const dt = Math.min(0.05, delta) * timeScale() * director.timeScale;
+    const dt = Math.min(0.25, delta) * timeScale() * director.timeScale;
     for (const p of players) p.update(dt);
   });
   return (

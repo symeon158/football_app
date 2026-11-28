@@ -330,6 +330,11 @@ replay (`data-match-live`) so the reward can't spoil the result.
   down and tackling when the feed's possession changes. Articulated players (knees, elbows) with
   run/kick/slide/dive/celebration poses; real-time shadows on devices with more than 4 CPU cores;
   TV score graphic, replay badge, shot trail and goal camera shake.
+  Resilience: lost WebGL contexts rebuild the view (bookkeeping kept, no scene acted out twice);
+  repeated losses or any render error fall back to the classic view; slow devices drop shadows and
+  resolution; the director advances in sub-steps so the match keeps real-time pace at low frame
+  rates; non-finite positions are reset. Optional rigged models: see docs/3D-PLAYERS.md
+  (animations retargeted between skeletons with different rest orientations).
 
 ## 3. Database schema
 

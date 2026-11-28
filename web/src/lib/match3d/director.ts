@@ -269,7 +269,23 @@ export class Director {
         break;
     }
     this.moveBall(dt);
+    this.sanitize();
     this.busy = this.phase.kind !== "play" || this.queue.length > 0;
+  }
+
+  /** Safety net: a bad number must never send a player, the ball or the camera off into the void. */
+  private sanitize() {
+    for (const a of this.agents) {
+      if (!Number.isFinite(a.pos.x) || !Number.isFinite(a.pos.z)) a.pos = { ...a.base };
+      if (!Number.isFinite(a.vel.x) || !Number.isFinite(a.vel.z)) a.vel = { x: 0, z: 0 };
+      if (!Number.isFinite(a.facing)) a.facing = a.side === "home" ? 0 : Math.PI;
+    }
+    const b = this.ball;
+    if (!Number.isFinite(b.pos.x) || !Number.isFinite(b.pos.z) || !Number.isFinite(b.y)) {
+      b.flight = null;
+      b.y = 0.11;
+      b.pos = b.owner !== null ? { ...this.agents[b.owner].pos } : { x: 0, z: 0 };
+    }
   }
 
   /* ----------------------------------------------------------- open play */

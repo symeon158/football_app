@@ -100,7 +100,9 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
   // 3D view: the clock waits while a scene plays, and events are shown only once acted out.
   const canWebgl = useSyncExternalStore(noSubscribe, hasWebGL, () => false);
   const view = useSyncExternalStore(subscribeView, readView, () => "3d" as const);
-  const webgl = canWebgl && view === "3d";
+  // The 3D view gave up on this device (lost graphics, an error): classic view until asked again.
+  const [failed3d, setFailed3d] = useState(false);
+  const webgl = canWebgl && view === "3d" && !failed3d;
   const [sceneBusy, setSceneBusy] = useState(false);
   const [revealed, setRevealed] = useState<number | null>(null);
   const [skipBefore, setSkipBefore] = useState(() => (initial && !fresh ? initial.events.filter((e) => e.minute <= initial.minute).length : 0));
@@ -251,6 +253,11 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
                 skipBefore={skipBefore}
                 onBusy={setSceneBusy}
                 onReveal={setRevealed}
+                onFail={() => {
+                  setFailed3d(true);
+                  setSceneBusy(false);
+                  setRevealed(null);
+                }}
               />
             ) : (
               <Pitch ball={ball} homeSlots={scouting?.homeSlots ?? []} awaySlots={scouting?.awaySlots ?? []} />
@@ -312,7 +319,7 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
                 <FastForward className="size-3.5" /> {speed.label}
               </Button>
               {canWebgl && (
-                <Button size="sm" variant="outline" onClick={() => { setSceneBusy(false); setRevealed(null); if (!webgl) setSkipBefore(clockEvents.length); setView(webgl ? "2d" : "3d"); }}>
+                <Button size="sm" variant="outline" onClick={() => { setSceneBusy(false); setRevealed(null); if (!webgl) setSkipBefore(clockEvents.length); setFailed3d(false); setView(webgl ? "2d" : "3d"); }}>
                   {webgl ? "Classic view" : "3D view"}
                 </Button>
               )}
@@ -321,6 +328,7 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
                   <SkipForward className="size-3.5" /> Next moment
                 </Button>
               )}
+              {failed3d && <span className="text-sm text-muted-foreground">The 3D view stopped on this device, so you’re watching the classic view.</span>}
               {error && !deciding && <span role="alert" className="text-sm text-destructive">{error}</span>}
             </div>
           )}

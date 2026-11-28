@@ -2,7 +2,7 @@
 
 import { Canvas, useFrame } from "@react-three/fiber";
 import { Volume2, VolumeX } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
 
 import type { LiveEvent } from "@/lib/engine/live";
@@ -35,7 +35,28 @@ export type ArenaProps = {
   onBusy: (busy: boolean) => void;
   /** How many events may be shown in the scoreboard/commentary (no spoilers before a scene's outcome). */
   onReveal: (count: number) => void;
+  /** The 3D view could not keep running on this device (the page switches to the classic view). */
+  onFail?: () => void;
 };
+
+/** If anything in the 3D view throws, hand over to the classic view instead of a blank screen. */
+class ArenaBoundary extends Component<{ onFail?: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: unknown) {
+    console.error("3D match view failed; switching to the classic view.", error);
+    this.props.onFail?.();
+  }
+  render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+/** Which events have been acted out so far (kept outside the 3D canvas so a rebuilt view carries on). */
+type Book = { next: number; waitingOutcome: number; revealed: number; busy: boolean; replay: boolean; bannerUntil: number; lastOutcomes: number; scenes: Highlight[] };
+const newBook = (): Book => ({ next: -1, waitingOutcome: -1, revealed: -1, busy: false, replay: false, bannerUntil: 0, lastOutcomes: 0, scenes: [] });
 
 type Banner = { id: number; text: string; sub: string | null; tone: "goal" | "save" | "miss" } | null;
 
@@ -62,7 +83,46 @@ export default function Arena3D(props: ArenaProps) {
     [],
   );
   const sound = useMemo(() => new MatchSound(), []);
-  const shadows = useMemo(() => highQuality(), []);
+  // The scene's bookkeeping survives a rebuilt 3D view (no goals acted out twice).
+  const savedBook = useRef<Book | null>(null);
+  const keepBook = (b: Book) => {
+    savedBook.current = b;
+  };
+  const resumeBook = () => savedBook.current;
+  const [shadows, setShadows] = useState(() => highQuality());
+  // Graphics context lost (low memory, app in the background…): rebuild the 3D view; if it keeps
+  // happening, fall back to the classic view.
+  const [generation, setGeneration] = useState(0);
+  const [lost, setLost] = useState(false);
+  const losses = useRef(0);
+  // Only the canvas on screen counts: a replaced one also reports "lost" when it is shut down.
+  const live = useRef<HTMLCanvasElement | null>(null);
+  const rebuild = () => {
+    live.current = null;
+    setLost(false);
+    setGeneration((g) => g + 1);
+  };
+  const onCreated = ({ gl }: { gl: THREE.WebGLRenderer }) => {
+    const canvas = gl.domElement;
+    live.current = canvas;
+    canvas.addEventListener("webglcontextlost", (e) => {
+      if (canvas !== live.current) return;
+      e.preventDefault(); // allows the browser to restore it
+      losses.current++;
+      setLost(true);
+      setShadows(false); // come back lighter
+      if (losses.current >= 3) props.onFail?.();
+    });
+    canvas.addEventListener("webglcontextrestored", () => {
+      if (canvas === live.current) rebuild();
+    });
+  };
+  useEffect(() => {
+    if (!lost) return;
+    // Not restored by itself within a few seconds: start a fresh 3D view.
+    const t = setTimeout(rebuild, 3000);
+    return () => clearTimeout(t);
+  }, [lost]);
   const [muted, setMuted] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
   const [replay, setReplay] = useState(false);
@@ -81,15 +141,36 @@ export default function Arena3D(props: ArenaProps) {
 
   return (
     <div className="relative aspect-video w-full overflow-hidden bg-[#0b1a33]">
-      <Canvas
-        shadows={shadows ? "soft" : false}
-        camera={{ position: [0, 18, 30], fov: 40, near: 0.5, far: 500 }}
-        dpr={[1, 1.75]}
-        gl={{ antialias: true, powerPreference: "high-performance" }}
-        aria-label="3D match view"
-      >
-        <Scene director={director} propsRef={propsRef} sound={sound} setBanner={setBanner} setReplay={setReplay} homeColor={props.homeColor} awayColor={props.awayColor} shadows={shadows} />
-      </Canvas>
+      <ArenaBoundary onFail={props.onFail}>
+        <Canvas
+          key={generation}
+          shadows={shadows ? "percentage" : false}
+          camera={{ position: [0, 18, 30], fov: 40, near: 0.5, far: 500 }}
+          dpr={[1, 1.75]}
+          gl={{ antialias: true, powerPreference: "high-performance" }}
+          onCreated={onCreated}
+          aria-label="3D match view"
+        >
+          <Scene
+            director={director}
+            keepBook={keepBook}
+            resumeBook={resumeBook}
+            propsRef={propsRef}
+            sound={sound}
+            setBanner={setBanner}
+            setReplay={setReplay}
+            homeColor={props.homeColor}
+            awayColor={props.awayColor}
+            shadows={shadows}
+            onSlow={() => setShadows(false)}
+          />
+        </Canvas>
+      </ArenaBoundary>
+      {lost && (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-[#0b1a33] text-sm font-semibold text-white/80">
+          Reloading the 3D view…
+        </div>
+      )}
 
       {/* TV score graphic */}
       {props.started && (
@@ -155,6 +236,8 @@ export default function Arena3D(props: ArenaProps) {
 
 function Scene({
   director,
+  keepBook,
+  resumeBook,
   propsRef,
   sound,
   setBanner,
@@ -162,8 +245,11 @@ function Scene({
   homeColor,
   awayColor,
   shadows,
+  onSlow,
 }: {
   director: Director;
+  keepBook: (b: Book) => void;
+  resumeBook: () => Book | null;
   propsRef: React.RefObject<ArenaProps>;
   sound: MatchSound;
   setBanner: (b: Banner) => void;
@@ -171,7 +257,13 @@ function Scene({
   homeColor: string;
   awayColor: string;
   shadows: boolean;
+  /** Frames are too slow: drop the expensive extras. */
+  onSlow: () => void;
 }) {
+  // Event → scene bookkeeping (refs: this runs every frame).
+  const book = useRef<Book | null>(null);
+  // Slow device (under ~22 frames a second for 3 s): lower the resolution and switch off shadows.
+  const perf = useRef({ t: 0, frames: 0, degraded: false });
   // Professional player models, if installed (public/models/players); built-in players meanwhile.
   const [rig, setRig] = useState<Rig | null>(null);
   useEffect(() => {
@@ -186,13 +278,28 @@ function Scene({
     [homeColor, awayColor],
   );
 
-  // Event → scene bookkeeping (refs: this runs every frame).
-  const book = useRef({ next: -1, waitingOutcome: -1, revealed: -1, busy: false, replay: false, bannerUntil: 0, lastOutcomes: 0, scenes: [] as Highlight[] });
 
   useFrame((state, delta) => {
     const p = propsRef.current;
+    if (!book.current) {
+      book.current = resumeBook() ?? newBook();
+      keepBook(book.current);
+    }
     const b = book.current;
-    const dt = Math.min(0.05, delta);
+    const pf = perf.current;
+    if (!pf.degraded && !document.hidden) {
+      pf.t += delta;
+      pf.frames++;
+      if (pf.t > 3) {
+        if (pf.frames / pf.t < 22) {
+          pf.degraded = true;
+          state.setDpr(1);
+          onSlow();
+        }
+        pf.t = 0;
+        pf.frames = 0;
+      }
+    }
     if (b.next < 0) {
       // First frame: anything already seen before a reload is not acted out again.
       b.next = p.skipBefore;
@@ -224,7 +331,10 @@ function Scene({
       p.onReveal(b.revealed);
     }
 
-    director.step(p.paused || !p.started ? 0 : dt * (p.speed > 1 ? PACE.fast : PACE.normal), p.possession);
+    // Real-time pace even on slow devices: advance in small steps (smooth physics), up to 0.25 s a frame.
+    const sceneDt = p.paused || !p.started ? 0 : Math.min(0.25, delta) * (p.speed > 1 ? PACE.fast : PACE.normal);
+    const steps = Math.max(1, Math.ceil(sceneDt / 0.04));
+    for (let i = 0; i < steps; i++) director.step(sceneDt / steps, p.possession);
     for (const cue of director.takeCues()) sound.play(cue);
 
     // A scene reached its outcome: reveal its event (and celebrate).
@@ -916,6 +1026,11 @@ function CameraRig({ director }: { director: Director }) {
       }
     }
     const k = 1 - Math.exp(-dt * (director.camera === "broadcast" ? 2.2 : 3.4));
+    if (![pos.x, pos.y, pos.z, target.x, target.z].every(Number.isFinite)) return; // never fly off into the void
+    if (![cam.position.x, cam.position.y, cam.position.z, look.current.x].every(Number.isFinite)) {
+      cam.position.set(0, 18, 30);
+      look.current.set(0, 0, 0);
+    }
     cam.position.lerp(pos, k);
     look.current.lerp(target, k);
     if (director.sinceGoal < 0.7) {

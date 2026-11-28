@@ -52,11 +52,35 @@ export const RIG_DIR = "/models/players/";
 /** "mixamorig:LeftUpLeg" / "mixamorigLeftUpLeg" / "LeftUpLeg" → "leftupleg" (so clips from other files fit). */
 export const boneKey = (name: string) => name.replace(/^.*mixamorig[^a-z0-9]*/i, "").replace(/[^a-z0-9]/gi, "").toLowerCase();
 
+/** Rest orientation of each bone in world space, and of its parent (for retargeting). */
+export type RestPose = Map<string, { w: THREE.Quaternion; pw: THREE.Quaternion }>;
+
+export function restPose(root: THREE.Object3D): RestPose {
+  root.updateMatrixWorld(true);
+  const out: RestPose = new Map();
+  root.traverse((o) => {
+    if (!(o as THREE.Bone).isBone) return;
+    const pw = o.parent ? o.parent.getWorldQuaternion(new THREE.Quaternion()) : new THREE.Quaternion();
+    out.set(boneKey(o.name), { w: o.getWorldQuaternion(new THREE.Quaternion()), pw });
+  });
+  return out;
+}
+
 /**
  * Makes a clip play on our model: track names mapped onto our bones, scale tracks dropped and the
  * hips kept in place (the director moves the players; animations must not walk off on their own).
+ *
+ * Retargeting: animation files can store their skeleton with different rest orientations than the
+ * model (Mixamo FBX legs, for instance, start rotated 180°). Each bone then keeps the same motion
+ * relative to its rest pose in world space: q_target = Wtp⁻¹ · Wsp · q_source · Ws⁻¹ · Wt
+ * (W = world rest rotation of the bone, p = of its parent; s = source file, t = our model).
  */
-export function fitClip(clip: THREE.AnimationClip, bones: Map<string, THREE.Object3D>, name: string): THREE.AnimationClip | null {
+export function fitClip(
+  clip: THREE.AnimationClip,
+  bones: Map<string, THREE.Object3D>,
+  name: string,
+  rest?: { source: RestPose; target: RestPose },
+): THREE.AnimationClip | null {
   const tracks: THREE.KeyframeTrack[] = [];
   for (const t of clip.tracks) {
     const dot = t.name.lastIndexOf(".");
@@ -67,6 +91,19 @@ export function fitClip(clip: THREE.AnimationClip, bones: Map<string, THREE.Obje
     if (prop === "position" && key !== "hips") continue;
     const track = t.clone();
     track.name = `${bone.name}.${prop}`;
+    const s = rest?.source.get(key), tg = rest?.target.get(key);
+    if (prop === "quaternion" && s && tg) {
+      const A = tg.pw.clone().invert().multiply(s.pw);
+      const B = s.w.clone().invert().multiply(tg.w);
+      const v = track.values;
+      const q = new THREE.Quaternion(), prev = new THREE.Quaternion();
+      for (let i = 0; i < v.length; i += 4) {
+        q.fromArray(v, i).premultiply(A).multiply(B);
+        if (i && q.dot(prev) < 0) q.set(-q.x, -q.y, -q.z, -q.w); // stay in one hemisphere (smooth blending)
+        q.toArray(v, i);
+        prev.copy(q);
+      }
+    }
     if (prop === "position") {
       // In place: keep the rest x/z. Heights are only converted between units (cm ↔ m), as a clip
       // may start crouched or lying down (getting up) and must keep its real heights.
@@ -125,14 +162,17 @@ async function load(): Promise<Rig | null> {
   const needsFbx = sources.some(([, s]) => s.file && /\.fbx$/i.test(s.file));
   const FBX = needsFbx ? (await import("three/examples/jsm/loaders/FBXLoader.js")).FBXLoader : null;
   // Each file is fetched once even if several actions use it.
-  const files = new Map<string, Promise<THREE.AnimationClip | null>>();
+  const files = new Map<string, Promise<{ clip: THREE.AnimationClip; rest: RestPose } | null>>();
   const fileClip = (file: string) => {
     if (!files.has(file)) {
       const url = RIG_DIR + encodeURIComponent(file);
       files.set(
         file,
         (FBX && /\.fbx$/i.test(file) ? new FBX().loadAsync(url) : new GLTFLoader().loadAsync(url))
-          .then((r) => r.animations[0] ?? null)
+          .then((r) => {
+            const root = "scene" in r ? r.scene : r;
+            return r.animations[0] ? { clip: r.animations[0], rest: restPose(root) } : null;
+          })
           .catch((e) => {
             console.warn(`3D player animation "${file}" could not be loaded.`, e);
             return null;
@@ -142,10 +182,16 @@ async function load(): Promise<Rig | null> {
     return files.get(file)!;
   };
 
+  const target = restPose(scene);
   const loaded = await Promise.all(
     sources.map(async ([role, s]) => {
-      const raw = s.clip ? gltf.animations.find((a) => a.name === s.clip) ?? null : s.file ? await fileClip(s.file) : null;
-      return raw && fitClip(raw, bones, `${role}:${s.clip ?? s.file}`);
+      const label = `${role}:${s.clip ?? s.file}`;
+      if (s.clip) {
+        const own = gltf.animations.find((a) => a.name === s.clip);
+        return own ? fitClip(own, bones, label) : null;
+      }
+      const file = s.file ? await fileClip(s.file) : null;
+      return file && fitClip(file.clip, bones, label, { source: file.rest, target });
     }),
   );
   const clips: Rig["clips"] = {};

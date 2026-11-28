@@ -1,9 +1,10 @@
 "use client";
 
-import { Canvas, useFrame } from "@react-three/fiber";
+import { Canvas, useFrame, useThree } from "@react-three/fiber";
 import { Volume2, VolumeX } from "lucide-react";
 import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as THREE from "three";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 import type { LiveEvent } from "@/lib/engine/live";
 import { Director, highlightFor, KICK_TIME, PITCH, type Agent, type Highlight, type Side, type Slot } from "@/lib/match3d/director";
@@ -157,6 +158,7 @@ export default function Arena3D(props: ArenaProps) {
           dpr={[1, 1.75]}
           gl={{ antialias: true, powerPreference: "high-performance" }}
           onCreated={onCreated}
+          scene={{ environmentIntensity: 0.3 }} // a touch of studio light: shading, not a wash-out
           aria-label="3D match view"
         >
           <Scene
@@ -386,7 +388,8 @@ function Scene({
     <>
       <color attach="background" args={["#0b1a33"]} />
       <fog attach="fog" args={["#0b1a33", 120, 280]} />
-      <hemisphereLight args={["#dbeafe", "#1f5130", 1.05]} />
+      <StadiumLighting />
+      <hemisphereLight args={["#dbeafe", "#1f5130", 0.85]} />
       <directionalLight
         position={[28, 70, 32]}
         intensity={2.1}
@@ -427,6 +430,22 @@ function Scene({
 }
 
 /* ============================================================== stadium */
+
+/**
+ * Soft image-based lighting (a studio environment), so skin, cloth and the ball pick up natural
+ * reflections and shading instead of looking like plastic.
+ */
+function StadiumLighting() {
+  const gl = useThree((s) => s.gl);
+  const env = useMemo(() => {
+    const pmrem = new THREE.PMREMGenerator(gl);
+    const texture = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    pmrem.dispose();
+    return texture;
+  }, [gl]);
+  useEffect(() => () => env.dispose(), [env]);
+  return <primitive attach="environment" object={env} />;
+}
 
 function Stadium({ textures, director, shadows }: { textures: { pitch: THREE.Texture; crowd: THREE.Texture; boards: THREE.Texture }; director: Director; shadows: boolean }) {
   const crowd = useRef<THREE.Group>(null);

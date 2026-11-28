@@ -19,6 +19,8 @@
  */
 import * as THREE from "three";
 
+import { addKitZones, matte } from "./kit";
+
 export const ROLES = [
   "idle", "walk", "run", "dribble", "jogBack", "strafe", "diagonal",
   "pass", "chip", "shot", "penalty", "header", "volley", "keeperKick", "receive",
@@ -27,7 +29,7 @@ export const ROLES = [
 export type Role = (typeof ROLES)[number];
 
 type Source = { clip?: string; file?: string; contact?: number };
-type ModelSource = { file: string; kitMaterial?: string; tintOthers?: boolean };
+type ModelSource = { file: string; kitMaterial?: string; tintOthers?: boolean; autoKit?: boolean; animationsOnly?: boolean };
 type Manifest = {
   models?: ModelSource[];
   /** Older form: a single model. */
@@ -51,6 +53,8 @@ export type Rig = {
   kitMaterial: string | null;
   /** Also paint the other materials (shorts colour): for plain mannequins, not real characters. */
   tintOthers: boolean;
+  /** Paint a football kit (shirt, shorts, socks) over the character's own clothes — see kit.ts. */
+  autoKit: boolean;
   diveTo: "left" | "right";
   clone: (o: THREE.Object3D) => THREE.Object3D;
 };
@@ -203,8 +207,21 @@ async function load(): Promise<RigSet | null> {
   };
   const files = await Promise.all(sources.map(([, src]) => (src.file ? open(src.file) : Promise.resolve(null))));
 
-  const rigs: Rig[] = models.map(({ loaded, kitMaterial, tintOthers }) => {
+  // "animationsOnly" files lend their clips (run, walk…) but do not appear on the pitch.
+  const players = models.filter((x) => !x.animationsOnly);
+  if (!players.length) return null;
+  const rigs: Rig[] = players.map(({ loaded, kitMaterial, tintOthers, autoKit }) => {
     const scene = loaded.root;
+    // Real characters wear the team kit, painted over their own clothes (unless told otherwise).
+    const kit = !kitMaterial && !tintOthers && autoKit !== false;
+    if (kit) addKitZones(scene);
+    // Real characters: cloth and skin, not glossy plastic (plain mannequins keep their look).
+    if (!tintOthers) {
+      scene.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (mesh.isMesh) for (const mat of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) matte(mat);
+      });
+    }
     const bones = new Map<string, THREE.Object3D>();
     scene.traverse((o) => {
       if ((o as THREE.Bone).isBone) bones.set(boneKey(o.name), o);
@@ -228,7 +245,7 @@ async function load(): Promise<RigSet | null> {
     });
     const box = new THREE.Box3().setFromObject(scene);
     const height = box.max.y - box.min.y || 1;
-    return { scene, clips, scale: 1 / height, kitMaterial: kitMaterial ?? null, tintOthers: Boolean(tintOthers), diveTo: m.diveTo ?? "right", clone };
+    return { scene, clips, scale: 1 / height, kitMaterial: kitMaterial ?? null, tintOthers: Boolean(tintOthers), autoKit: kit, diveTo: m.diveTo ?? "right", clone };
   });
   return { models: rigs };
 }

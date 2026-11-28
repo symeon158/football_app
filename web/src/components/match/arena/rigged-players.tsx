@@ -6,6 +6,7 @@ import * as THREE from "three";
 
 import type { Agent, Director, KickKind } from "@/lib/match3d/director";
 
+import { kitMaterial } from "./kit";
 import type { Rig, Role } from "./rig";
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
@@ -28,7 +29,7 @@ const KICKS: Record<KickKind, { role: Role; fallback: Role[]; speed: number; aft
 const GAIT: Partial<Record<Role, number>> = { run: 3.5, walk: 1.4, dribble: 2.8, jogBack: 2.3, strafe: 3.0, diagonal: 2.75 };
 
 /** One rigged player: model, mixer and the animation it is currently playing. */
-class RiggedPlayer {
+export class RiggedPlayer {
   root = new THREE.Group();
   private model: THREE.Object3D;
   private mixer: THREE.AnimationMixer;
@@ -66,6 +67,17 @@ class RiggedPlayer {
       mesh.frustumCulled = false; // skinned meshes move outside their bind-pose bounds
       mesh.castShadow = shadows;
       const recolor = (m: THREE.Material) => {
+        if (rig.autoKit) {
+          // Team kit painted over the character's clothes: shirt and socks in the kit colour.
+          const kit = { shirt: colors.kit, shorts: colors.other, socks: colors.kit };
+          const key = `${m.uuid}|kit|${kit.shirt}|${kit.shorts}`;
+          let c = materials.get(key);
+          if (!c) {
+            c = kitMaterial(m, kit);
+            materials.set(key, c);
+          }
+          return c;
+        }
         // Only the kit material is painted; characters without one keep their own clothes and skin.
         if (!rig.kitMaterial) return m;
         const isKit = m.name.includes(rig.kitMaterial);

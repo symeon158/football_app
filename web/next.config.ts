@@ -24,7 +24,9 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' blob: data:${supabaseOrigin ? ` ${supabaseOrigin}` : ""}`,
   "font-src 'self'",
-  `connect-src 'self'${supabaseOrigin ? ` ${supabaseOrigin}` : ""}`,
+  // blob:/data: — the 3D model loaders read textures embedded in the model files from in-page
+  // object URLs (no network access to other origins).
+  `connect-src 'self' blob: data:${supabaseOrigin ? ` ${supabaseOrigin}` : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

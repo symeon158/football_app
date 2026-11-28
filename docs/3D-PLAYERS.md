@@ -38,9 +38,13 @@ Each action can have several variants; players rotate between them. Players are 
 The fields:
 
 - `models`: the characters.
-  - `kitMaterial` (optional): part of the name of a material to paint in the team colour, for example the shirt.
-  - Without `kitMaterial`, the character keeps its own clothes. Every player also stands on a ring in the team colour, so the sides are always clear.
+  - By default, real characters get a **team kit painted over their clothes**: shirt with short sleeves, shorts and socks, worked out from the T-pose (see `kit.ts`). Faces, skin, hair and boots stay as they are, and the fabric shading is kept.
+  - `kitMaterial` (optional): instead of painting, recolour the material whose name contains this text, for example a separate shirt material.
+  - `autoKit: false`: keep the character exactly as it is.
   - `tintOthers: true` also paints the remaining materials. This is only for plain mannequins.
+  - `animationsOnly: true`: the file only lends its animations (for example run and walk) and does not appear on the pitch.
+  - Every player also stands on a ring in the team colour, so the sides are always clear.
+  - Character materials are made matte (cloth and skin, not glossy plastic).
 - `diveTo`: the direction of the dive animation; it is mirrored for the other side.
 - `clip`: an animation inside a model file, taken from whichever character has it.
 - `file`: a separate animation file.
@@ -76,13 +80,17 @@ Run `node scripts/anim-timing.mjs "Soccer Pass.fbx" …` from `web/`. It samples
 ## Real human characters from Mixamo (free)
 
 1. Sign in at https://www.mixamo.com with an Adobe account.
-2. Open the **Characters** tab and pick 2–4 realistic people. Sporty or casual clothes work best.
+2. Open the **Characters** tab and pick 2–4 realistic people **wearing a T-shirt and shorts** (or sportswear).
+   - The team kit is painted onto the shirt, shorts and socks areas, so long trousers or dresses end up with coloured bands instead of a kit.
+   - Make sure the character has a body (it shows in the preview): a file of about 1 MB or less with no textures is an animation, not a character.
 3. Download each character:
    - Format **FBX Binary (.fbx)**
    - Pose **T-pose**
    - this includes the skin and textures.
 4. Save each one in `web/public/models/players/` with a simple name, for example `Striker.fbx`.
-5. List them under `"models"` in `manifest.json` and reload the match with Ctrl+F5.
+5. List them under `"models"` in `manifest.json`, keep `{ "file": "player.glb", "animationsOnly": true }` for the run and walk animations, and reload the match with Ctrl+F5.
+
+Textures embedded in model files are read from in-page `blob:` URLs, which the Content Security Policy allows (`connect-src` in `next.config.ts`).
 
 ## Adding Mixamo animations (free)
 

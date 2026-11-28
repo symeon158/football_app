@@ -9,6 +9,8 @@ import type { LiveEvent } from "@/lib/engine/live";
 import { Director, highlightFor, KICK_TIME, PITCH, type Agent, type Highlight, type Side, type Slot } from "@/lib/match3d/director";
 import { MatchSound } from "@/lib/match3d/sound";
 
+import { loadRig, type Rig } from "./rig";
+import { RiggedPlayers } from "./rigged-players";
 import { ballTexture, boardTexture, crowdTexture, nameTagTexture, numberTexture, pitchTexture } from "./textures";
 
 export type ArenaProps = {
@@ -170,6 +172,15 @@ function Scene({
   awayColor: string;
   shadows: boolean;
 }) {
+  // Professional player models, if installed (public/models/players); built-in players meanwhile.
+  const [rig, setRig] = useState<Rig | null>(null);
+  useEffect(() => {
+    let live = true;
+    loadRig().then((r) => live && setRig(r));
+    return () => {
+      live = false;
+    };
+  }, []);
   const textures = useMemo(
     () => ({ pitch: pitchTexture(), ball: ballTexture(), crowd: crowdTexture([homeColor, awayColor, "#ffffff", "#facc15"]), boards: boardTexture() }),
     [homeColor, awayColor],
@@ -270,9 +281,19 @@ function Scene({
       <directionalLight position={[-30, 40, -20]} intensity={0.55} />
 
       <Stadium textures={textures} director={director} shadows={shadows} />
-      {director.agents.map((a) => (
-        <Player key={`${a.side}${a.index}`} agent={a} kit={a.side === "home" ? homeColor : awayColor} shadows={shadows} />
-      ))}
+      {rig ? (
+        <RiggedPlayers
+          rig={rig}
+          director={director}
+          homeColor={homeColor}
+          awayColor={awayColor}
+          height={2.1 * PLAYER_SCALE}
+          shadows={shadows}
+          timeScale={() => (propsRef.current.paused || !propsRef.current.started ? 0 : propsRef.current.speed > 1 ? PACE.fast : PACE.normal)}
+        />
+      ) : (
+        director.agents.map((a) => <Player key={`${a.side}${a.index}`} agent={a} kit={a.side === "home" ? homeColor : awayColor} shadows={shadows} />)
+      )}
       <BallMesh director={director} texture={textures.ball} shadows={shadows} />
       <BallTrail director={director} />
       <NameTag director={director} propsRef={propsRef} />

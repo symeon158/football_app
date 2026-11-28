@@ -46,3 +46,6 @@ next-env.d.ts
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+
+# 3D player models (licensed assets; installed per machine/deployment, see docs/3D-PLAYERS.md)
+/public/models/players/

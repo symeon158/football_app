@@ -5,32 +5,42 @@
  *
  * manifest.json:
  *   {
- *     "model": "player.glb",                       // rigged character (GLB/glTF)
- *     "kitMaterial": "Body",                        // material name (part) recoloured with the team kit
- *     "clips": { "idle": "idle", "run": "run" },    // animations inside the model file, by name
- *     "files": { "kick": "kick.fbx" },              // extra animation files (Mixamo FBX "without skin" or GLB)
- *     "diveTo": "right"                             // which way the dive animation goes
+ *     "model": "player.glb",          // rigged character (GLB/glTF)
+ *     "kitMaterial": "Body",           // material name (part) recoloured with the team kit
+ *     "diveTo": "right",               // which way the dive animation goes (mirrored for the other side)
+ *     "animations": {                  // per action, one or more variants:
+ *       "run":  [{ "clip": "run" }],                                // a clip inside the model file
+ *       "pass": [{ "file": "Soccer Pass.fbx", "contact": 0.43 }]    // a separate file (Mixamo FBX / GLB);
+ *     }                                                             // contact = second the ball is met
  *   }
- * Roles: idle, walk, run, kick, tackle, dive, celebrate. Any of them may be missing.
- * Browser-only.
+ * Every action is optional. Browser-only.
  */
 import * as THREE from "three";
 
-export type Role = "idle" | "walk" | "run" | "kick" | "tackle" | "dive" | "celebrate";
-const ROLES: Role[] = ["idle", "walk", "run", "kick", "tackle", "dive", "celebrate"];
+export const ROLES = [
+  "idle", "walk", "run", "dribble", "jogBack", "strafe", "diagonal",
+  "pass", "chip", "shot", "penalty", "header", "volley", "keeperKick", "receive",
+  "tackle", "fall", "getUp", "dive", "catch", "celebrate",
+] as const;
+export type Role = (typeof ROLES)[number];
 
+type Source = { clip?: string; file?: string; contact?: number };
 type Manifest = {
   model: string;
   kitMaterial?: string;
+  diveTo?: "left" | "right";
+  animations?: Partial<Record<Role, Source[]>>;
+  /** Older, simpler form: one animation per action. */
   clips?: Partial<Record<Role, string>>;
   files?: Partial<Record<Role, string>>;
-  diveTo?: "left" | "right";
 };
+
+export type Variant = { clip: THREE.AnimationClip; contact: number };
 
 export type Rig = {
   scene: THREE.Object3D;
-  clips: Partial<Record<Role, THREE.AnimationClip>>;
-  /** Model units → metres-ish so the player is the same height as the built-in ones. */
+  clips: Partial<Record<Role, Variant[]>>;
+  /** Model units → 1 unit tall (the renderer scales to the wanted height). */
   scale: number;
   kitMaterial: string | null;
   diveTo: "left" | "right";
@@ -58,9 +68,12 @@ export function fitClip(clip: THREE.AnimationClip, bones: Map<string, THREE.Obje
     const track = t.clone();
     track.name = `${bone.name}.${prop}`;
     if (prop === "position") {
-      // In place: keep the rest x/z; scale the height to our model (units may differ between files).
+      // In place: keep the rest x/z. Heights are only converted between units (cm ↔ m), as a clip
+      // may start crouched or lying down (getting up) and must keep its real heights.
       const v = track.values;
-      const ratio = v[1] ? bone.position.y / v[1] : 1;
+      let top = 0;
+      for (let i = 1; i < v.length; i += 3) top = Math.max(top, Math.abs(v[i]));
+      const ratio = top && bone.position.y ? 10 ** Math.round(Math.log10(Math.abs(bone.position.y) / top)) : 1;
       for (let i = 0; i < v.length; i += 3) {
         v[i] = bone.position.x;
         v[i + 1] *= ratio;
@@ -83,6 +96,15 @@ export function loadRig(): Promise<Rig | null> {
   return pending;
 }
 
+/** All the animation sources from a manifest, in either form. */
+export function sourcesOf(m: Manifest): [Role, Source][] {
+  const out: [Role, Source][] = [];
+  for (const [role, list] of Object.entries(m.animations ?? {}) as [Role, Source[]][]) for (const s of list ?? []) out.push([role, s]);
+  for (const [role, clip] of Object.entries(m.clips ?? {}) as [Role, string][]) out.push([role, { clip }]);
+  for (const [role, file] of Object.entries(m.files ?? {}) as [Role, string][]) out.push([role, { file }]);
+  return out.filter(([role]) => (ROLES as readonly string[]).includes(role));
+}
+
 async function load(): Promise<Rig | null> {
   const res = await fetch(`${RIG_DIR}manifest.json`);
   if (!res.ok) return null;
@@ -91,7 +113,7 @@ async function load(): Promise<Rig | null> {
     import("three/examples/jsm/loaders/GLTFLoader.js"),
     import("three/examples/jsm/utils/SkeletonUtils.js"),
   ]);
-  const gltf = await new GLTFLoader().loadAsync(RIG_DIR + m.model);
+  const gltf = await new GLTFLoader().loadAsync(RIG_DIR + encodeURI(m.model));
   const scene = gltf.scene;
 
   const bones = new Map<string, THREE.Object3D>();
@@ -99,29 +121,38 @@ async function load(): Promise<Rig | null> {
     if ((o as THREE.Bone).isBone) bones.set(boneKey(o.name), o);
   });
 
+  const sources = sourcesOf(m);
+  const needsFbx = sources.some(([, s]) => s.file && /\.fbx$/i.test(s.file));
+  const FBX = needsFbx ? (await import("three/examples/jsm/loaders/FBXLoader.js")).FBXLoader : null;
+  // Each file is fetched once even if several actions use it.
+  const files = new Map<string, Promise<THREE.AnimationClip | null>>();
+  const fileClip = (file: string) => {
+    if (!files.has(file)) {
+      const url = RIG_DIR + encodeURIComponent(file);
+      files.set(
+        file,
+        (FBX && /\.fbx$/i.test(file) ? new FBX().loadAsync(url) : new GLTFLoader().loadAsync(url))
+          .then((r) => r.animations[0] ?? null)
+          .catch((e) => {
+            console.warn(`3D player animation "${file}" could not be loaded.`, e);
+            return null;
+          }),
+      );
+    }
+    return files.get(file)!;
+  };
+
+  const loaded = await Promise.all(
+    sources.map(async ([role, s]) => {
+      const raw = s.clip ? gltf.animations.find((a) => a.name === s.clip) ?? null : s.file ? await fileClip(s.file) : null;
+      return raw && fitClip(raw, bones, `${role}:${s.clip ?? s.file}`);
+    }),
+  );
   const clips: Rig["clips"] = {};
-  for (const role of ROLES) {
-    const name = m.clips?.[role];
-    const clip = name ? gltf.animations.find((a) => a.name === name) : undefined;
-    const fitted = clip && fitClip(clip, bones, role);
-    if (fitted) clips[role] = fitted;
-  }
-  // Extra animation files (e.g. downloaded from Mixamo). A missing or broken file is skipped.
-  const files = Object.entries(m.files ?? {}) as [Role, string][];
-  if (files.length) {
-    const { FBXLoader } = await import("three/examples/jsm/loaders/FBXLoader.js");
-    await Promise.all(
-      files.map(async ([role, file]) => {
-        try {
-          const src = /\.fbx$/i.test(file) ? (await new FBXLoader().loadAsync(RIG_DIR + file)).animations : (await new GLTFLoader().loadAsync(RIG_DIR + file)).animations;
-          const fitted = src[0] && fitClip(src[0], bones, role);
-          if (fitted) clips[role] = fitted;
-        } catch (e) {
-          console.warn(`3D player animation "${file}" could not be loaded.`, e);
-        }
-      }),
-    );
-  }
+  sources.forEach(([role, s], i) => {
+    const fitted = loaded[i]; // in manifest order, so each player always gets the same variants
+    if (fitted) (clips[role] ??= []).push({ clip: fitted, contact: Math.min(s.contact ?? 0, fitted.duration) });
+  });
 
   const box = new THREE.Box3().setFromObject(scene);
   const height = box.max.y - box.min.y || 1;

@@ -72,6 +72,9 @@ test.describe("Football Legends — core journeys", () => {
   });
 
   test("matchday: pre-match, touchline orders, key moments, verified result", async ({ page }) => {
+    // Built-in players, as in production (a locally installed player model is far too slow for the
+    // software renderer the tests run on).
+    await page.route("**/models/players/**", (route) => route.fulfill({ status: 404, body: "" }));
     await signUp(page);
     await page.goto("/matches");
     await page.getByRole("button", { name: "Kick off" }).click();

@@ -18,28 +18,54 @@ web/public/models/players/
   celebrate.fbx
 ```
 
-`manifest.json`:
+`manifest.json` (each action can have several variants; players rotate between them):
 
 ```json
 {
   "model": "player.glb",
   "kitMaterial": "HighLimbs",
-  "clips": { "idle": "idle", "walk": "walk", "run": "run" },
-  "files": { "kick": "kick.fbx", "tackle": "tackle.fbx", "dive": "dive.fbx", "celebrate": "celebrate.fbx" },
-  "diveTo": "right"
+  "diveTo": "right",
+  "animations": {
+    "run":  [{ "clip": "run" }],
+    "pass": [{ "file": "Soccer Pass.fbx", "contact": 0.43 }, { "file": "Kick Soccerball.fbx", "contact": 0.23 }]
+  }
 }
 ```
 
 The fields:
 
 - `model`: the rigged character file.
-- `kitMaterial`: part of the name of the material that is painted in the team colour. Every other material gets the shorts colour.
-- `clips`: animations already inside the model file, given by name.
-- `files`: animations in separate files. The game uses seven of them: idle, walk, run, kick, tackle, dive (goalkeepers) and celebrate.
-  - Any of them can be missing. A player without a kick animation keeps running, for example.
-- `diveTo`: the direction the dive animation goes. The game mirrors it for the other side.
+- `kitMaterial`: part of the name of the material that is painted in the team colour.
+- `diveTo`: the direction of the dive animation; it is mirrored for the other side.
+- `clip`: an animation inside the model file.
+- `file`: a separate animation file.
+- `contact`: the second at which the foot, head or hands meet the ball. The game lines this moment up exactly with the ball, so measure it for every kick, header, dive and catch (see below).
 
-Animations are made "in place" automatically, because the match engine moves the players itself.
+Actions (all optional):
+
+| Action | When it plays |
+|---|---|
+| idle, walk, run | standing, walking, running |
+| dribble | running with the ball |
+| jogBack, strafe, diagonal | defenders moving while watching the ball (the clips go back-right, left and forward-left; they are mirrored for the other direction) |
+| pass, chip, shot, penalty | kicks |
+| header, volley | headers and bicycle kicks from crosses |
+| keeperKick | goalkeeper clearances |
+| receive | controlling a pass while standing |
+| tackle | sliding tackles |
+| fall, getUp | a player knocked over by a tackle |
+| dive, catch | goalkeeper saves |
+| celebrate | goal celebrations (*not installed yet*) |
+
+Animations are made "in place" automatically, because the match engine moves the players.
+
+### Measuring contact times
+
+Run `node scripts/anim-timing.mjs "Soccer Pass.fbx" …` from `web/`. It samples each animation and reports:
+
+- the moment of peak foot speed for kicks;
+- peak head speed for headers;
+- peak sideways hip speed for dives.
 
 ## Prototype (local only)
 

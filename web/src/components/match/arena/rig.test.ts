@@ -32,4 +32,14 @@ describe("professional player animations", () => {
     expect(v[1]).toBeCloseTo(104); // height rescaled to the model's units
     expect(v[4]).toBeCloseTo(52); // crouch kept
   });
+
+  it("an animation that starts lying down (getting up) keeps its real heights", () => {
+    const hips = new THREE.Bone();
+    hips.name = "mixamorigHips";
+    hips.position.set(0, 104, 0);
+    const clip = new THREE.AnimationClip("up", 1, [new THREE.VectorKeyframeTrack("mixamorig:Hips.position", [0, 1], [0, 21, 0, 0, 96, 0])]);
+    const v = Array.from(fitClip(clip, new Map([["hips", hips]]), "getUp")!.tracks[0].values);
+    expect(v[1]).toBeCloseTo(21); // still on the ground at the start
+    expect(v[4]).toBeCloseTo(96);
+  });
 });

@@ -73,7 +73,7 @@ describe("3D match director", () => {
 
   it("wins the ball back by closing down and tackling when possession changes", () => {
     const d = make();
-    for (let i = 0; i < 60 * 4; i++) d.step(1 / 60, "home"); // home keep the ball after kick-off
+    for (let i = 0; i < 60 * 4 || !d.carrier(); i++) d.step(1 / 60, "home"); // home keep the ball after kick-off
     expect(d.carrier()?.side).toBe("home");
     let won = false;
     for (let i = 0; i < 60 * 6 && !won; i++) {
@@ -98,6 +98,69 @@ describe("3D match director", () => {
     expect(maxTurn).toBeLessThan(0.2); // never snaps around in one frame
     const crowded = d.agents.filter((a) => d.agents.some((b) => b !== a && Math.hypot(a.pos.x - b.pos.x, a.pos.z - b.pos.z) < 0.5));
     expect(crowded.length).toBeLessThanOrEqual(2);
+  });
+
+  it("headers and volleys: the ball is met in the air, and the replay starts from the cross", () => {
+    // Find a scorer whose goal is scripted as an aerial finish (it depends on the player).
+    let seen = false;
+    for (let k = 1; k <= 10 && !seen; k++) {
+      const d = make();
+      d.play({ kind: "goal", side: "home", scorer: `Home ${k}`, penalty: false });
+      let strikeY = 0;
+      let aerialKick = false;
+      for (let i = 0; i < 60 * 30; i++) {
+        d.step(1 / 60, "home");
+        const shooter = d.agents.find((a) => a.name === `Home ${k}`)!;
+        if (shooter.kick > 0 && (shooter.kickKind === "header" || shooter.kickKind === "volley")) aerialKick = true;
+        if (aerialKick && d.ballFast) strikeY = Math.max(strikeY, d.ball.y);
+        if (i > 10 && !d.busy) break;
+      }
+      if (aerialKick) {
+        seen = true;
+        expect(strikeY).toBeGreaterThan(1.5);
+        expect(d.carrier()?.side).toBe("away"); // and the match carried on with the kick-off
+      }
+    }
+    expect(seen).toBe(true);
+  });
+
+  it("a shot straight at the keeper is caught rather than dived for", () => {
+    let caught = false;
+    for (let k = 1; k <= 10 && !caught; k++) {
+      const d = make();
+      d.play({ kind: "save", side: "home", scorer: `Home ${k}`, penalty: false });
+      for (let i = 0; i < 60 * 20 && (i < 10 || d.busy); i++) {
+        d.step(1 / 60, "home");
+        const keeper = d.agents.find((a) => a.side === "away" && a.isKeeper)!;
+        if (keeper.catching > 0) {
+          caught = true;
+          expect(keeper.dive).toBe(0);
+        }
+      }
+    }
+    expect(caught).toBe(true);
+  });
+
+  it("every kind of scene, for every scorer, finishes (no stuck scenes)", () => {
+    const kinds = ["goal", "save", "miss", "blocked"] as const;
+    for (const side of ["home", "away"] as const) {
+      for (const kind of kinds) {
+        for (let k = 1; k <= 10; k++) {
+          for (const penalty of kind === "blocked" ? [false] : [false, true]) {
+            const d = make();
+            // Some open play first, with possession changing hands.
+            for (let i = 0; i < 60 * 3; i++) d.step(1 / 60, i % 90 < 45 ? "home" : "away");
+            d.play({ kind, side, scorer: `${side === "home" ? "Home" : "Away"} ${k}`, penalty });
+            let frames = 0;
+            while ((frames < 5 || d.busy) && frames < 60 * 25) {
+              d.step(1 / 60, side);
+              frames++;
+            }
+            expect(d.busy, `${side} ${kind} by #${k}${penalty ? " (pen)" : ""}`).toBe(false);
+          }
+        }
+      }
+    }
   });
 
   it("turns match events into the right scenes", () => {

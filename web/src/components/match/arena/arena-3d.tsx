@@ -553,6 +553,16 @@ function Player({ agent, kit, shadows }: { agent: Agent; kit: string; shadows: b
       twist = 0;
     }
 
+    // Knocked over by a tackle: down on the grass, then back up.
+    if (agent.fall > 0) {
+      const down = Math.min(1, agent.fall / 0.6) * Math.min(1, (1.9 - agent.fall) / 0.25);
+      tl = 0.4 * down; kl = -0.6 * down; tr = 0.9 * down; kr = -0.3 * down;
+      al = { x: -1.0 * down, z: 0.8 * down }; ar = { x: 1.0 * down, z: 0.8 * down };
+      lean = 1.35 * down;
+      y = -0.1 * down;
+      twist = 0;
+    }
+
     // Keeper dive: launch sideways, arms stretched above the head.
     A.dive += ((agent.dive ? 1 : 0) - A.dive) * Math.min(1, dt * 9);
     if (agent.isKeeper && A.dive > 0.02) {

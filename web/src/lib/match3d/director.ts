@@ -421,9 +421,9 @@ export class Director {
           : h.kind === "miss"
             ? { x: gx + d * 3, y: r() < 0.4 ? 3.4 : 0.6, z: corner * (4.6 + r() * 3) }
             : { x: gx - d * 14, y: 0.1, z: corner * 4 };
-    // Some chances come from crosses: a header, or (rarely, for goals) a bicycle kick.
+    // Some chances come from crosses and are headed in (or at goal).
     const roll = r();
-    const aerial: Aerial = h.penalty || h.kind === "blocked" ? null : h.kind === "goal" && roll < 0.1 ? "volley" : roll < 0.33 ? "header" : null;
+    const aerial: Aerial = h.penalty || h.kind === "blocked" ? null : roll < 0.33 ? "header" : null;
     this.phase = { kind: "scene", h, step: 0, t: 0, shooter: this.agents.indexOf(shooter), target, replay: false, aerial, snap: null, snapStep: 2 };
     this.possession = h.side;
     this.steal = null;

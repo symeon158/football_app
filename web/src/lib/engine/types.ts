@@ -69,6 +69,9 @@ export type KeyMoment = {
   title: string;
   context: string;
   options: { id: string; label: string; hint: string }[];
+  /** Chances and penalties: who has the ball, and the team-mate a pass would find (for the 3D view). */
+  player?: string;
+  mate?: string;
 };
 
 /** Result of advancing an interactive match with the decisions made so far. */

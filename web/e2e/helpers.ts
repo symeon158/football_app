@@ -43,22 +43,34 @@ export async function playMatch(page: Page, opts: { tactic?: string; difficulty?
 }
 
 const momentLabel = async (page: Page) => {
+  const pad = page.locator("[data-moment]");
+  if (await pad.count()) return `pad ${await pad.getAttribute("data-moment")}`; // a chance or penalty, played with buttons
   const dialog = page.getByRole("dialog");
   if (!(await dialog.count())) return "";
   return (await dialog.innerText()).slice(0, 120); // pre-match screen or "Key moment · 63' …"
 };
 
-/** Plays an interactive match through every key moment (first option each time) until full time. */
+/**
+ * Plays an interactive match through every key moment until full time: chances and penalties
+ * with the A button on the keyboard (shoot), other moments with the first option.
+ */
 export async function playKeyMoments(page: Page) {
   const dialog = page.getByRole("dialog");
+  const pad = page.locator("[data-moment]");
   const skip = page.getByRole("button", { name: /Skip to result|Watch replay/ }); // full time reached
   const next = page.getByRole("button", { name: "Next moment" });
   for (let i = 0; i < 20; i++) {
     // Matchday games: play at 3× speed once the match is under way.
     const faster = page.getByRole("button", { name: "Speed 1×, change speed" });
     if (await faster.isVisible()) await faster.click().catch(() => {});
-    await expect(dialog.or(skip).or(next).first()).toBeVisible({ timeout: 180_000 }); // goals play out in full (slow in software rendering)
+    await expect(dialog.or(pad).or(skip).or(next).first()).toBeVisible({ timeout: 180_000 }); // goals play out in full (slow in software rendering)
     if (await skip.isVisible()) return;
+    if (await pad.isVisible()) {
+      const label = await momentLabel(page);
+      await page.keyboard.press("a"); // A: shoot (or take the penalty)
+      await expect.poll(() => momentLabel(page).catch(() => ""), { timeout: 60_000 }).not.toBe(label);
+      continue;
+    }
     if (await dialog.isVisible()) {
       const label = await momentLabel(page);
       if (!label) continue; // it closed just now (e.g. the match moved on): look again

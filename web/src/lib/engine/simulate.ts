@@ -410,6 +410,8 @@ export function playMatch(
             .sort((a, b) => b.player.shooting - a.player.shooting || a.player.name.localeCompare(b.player.name))[0];
           const choice = ask({
             kind: "chance", minute,
+            player: shooter.player.name,
+            mate: mate?.player.name,
             title: quality > 0.3 ? "Huge chance!" : "Chance on the edge of the box",
             context: `${shooter.player.name} (${shooter.slotPosition}) has the ball with a defender closing in.`,
             options: [
@@ -494,7 +496,7 @@ export function playMatch(
           .sort((a, b) => b.player.shooting - a.player.shooting || a.player.name.localeCompare(b.player.name))[0];
         if (taker) {
           const corner = ask({
-            kind: "penalty", minute, title: "Penalty!",
+            kind: "penalty", minute, title: "Penalty!", player: taker.player.name,
             context: `Foul in the box! ${taker.player.name} (shooting ${taker.player.shooting}) takes it. Pick the spot.`,
             options: [
               { id: "left", label: "Bottom left", hint: "Keepers often dive this way" },

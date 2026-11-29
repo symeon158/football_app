@@ -163,6 +163,50 @@ describe("3D match director", () => {
     }
   }, 30_000); // 140 full scenes: allow time when the whole suite runs in parallel
 
+  it("a key moment waits for the player's button: the carrier drives on, nothing is decided", () => {
+    const d = make();
+    d.focus({ side: "home", player: "Home 9", mate: "Home 10", penalty: false });
+    const cues: string[] = [];
+    for (let i = 0; i < 60 * 20; i++) {
+      d.step(1 / 60, "away"); // whatever the feed says, the moment holds
+      cues.push(...d.takeCues());
+    }
+    expect(d.inFocus).toBe(true);
+    expect(d.outcomes).toBe(0);
+    expect(cues).not.toContain("kick"); // no shot, no pass on its own
+    expect(d.carrier()?.name).toBe("Home 9");
+    expect(d.carrier()!.pos.x).toBeGreaterThan(PITCH.halfLength - 24); // drove towards the box
+    expect(d.busy).toBe(false); // the clock is held by the moment itself, not by a scene
+  });
+
+  it("after the call, the move plays out from where it stood (a pass, then the goal)", () => {
+    const d = make();
+    d.focus({ side: "home", player: "Home 9", mate: "Home 10", penalty: false });
+    for (let i = 0; i < 60 * 3; i++) d.step(1 / 60, "home");
+    d.play({ kind: "goal", side: "home", scorer: "Home 10", penalty: false }); // B: pass to the team-mate
+    let maxX = -99;
+    const cues: string[] = [];
+    for (let i = 0; i < 60 * 30 && (i < 5 || d.busy); i++) {
+      d.step(1 / 60, "home");
+      cues.push(...d.takeCues());
+      maxX = Math.max(maxX, d.ball.pos.x);
+    }
+    expect(cues).toContain("roar");
+    expect(maxX).toBeGreaterThan(PITCH.halfLength);
+    expect(d.inFocus).toBe(false);
+  });
+
+  it("a penalty waits for the kick too, and release() returns to play when nothing follows", () => {
+    const d = make();
+    d.focus({ side: "home", player: "Home 9", penalty: true });
+    for (let i = 0; i < 60 * 10; i++) d.step(1 / 60, "home");
+    expect(d.inFocus).toBe(true);
+    expect(d.ball.flight).toBeNull();
+    d.release();
+    d.step(1 / 60, "home");
+    expect(d.inFocus).toBe(false);
+  });
+
   it("turns match events into the right scenes", () => {
     expect(highlightFor({ type: "goal", side: "home", player: "A", detail: "2–1 (pen)" })).toMatchObject({ kind: "goal", penalty: true, scorer: "A" });
     expect(highlightFor({ type: "save", side: "away", player: "Keeper", detail: "Denies Max Power" })).toMatchObject({ kind: "save", side: "home", scorer: "Max Power" });

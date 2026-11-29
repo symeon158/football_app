@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import type { LiveEvent, LiveSegment } from "@/lib/engine/live";
 import { cn } from "@/lib/utils";
 
+import { ActionPad } from "./action-pad";
 import { describe, EventIcon } from "./match-viewer";
 
 /** The 3D stadium is loaded only on this page, and only in the browser. */
@@ -179,6 +180,8 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, seg, clock, matchId, retry, caughtUp]);
 
+  // Chances and penalties are played with buttons (A shoot · B pass · X dribble), not picked from a list.
+  const playable = Boolean(seg?.moment && (seg.moment.kind === "chance" || seg.moment.kind === "penalty"));
   const choose = (choice: string) => {
     if (!seg?.moment) return;
     const minute = seg.moment.minute;
@@ -261,7 +264,8 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
                 awayTeam={awayName}
                 score={score}
                 speed={speed === SPEEDS[1] ? 3 : 1}
-                paused={paused || deciding}
+                paused={paused || (deciding && !playable)}
+                focus={deciding && playable && seg.moment ? { side: "home", player: seg.moment.player, mate: seg.moment.mate, penalty: seg.moment.kind === "penalty" } : null}
                 started={started}
                 skipBefore={skipBefore}
                 onBusy={setSceneBusy}
@@ -295,7 +299,13 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
               </Overlay>
             )}
 
-            {seg?.moment && deciding && (
+            {seg?.moment && deciding && playable && (
+              <>
+                <ActionPad key={`${seg.moment.index}-${error ?? ""}`} moment={seg.moment} busy={busy} onChoose={choose} />
+                {error && <p role="alert" className="absolute inset-x-0 top-24 mx-auto w-fit rounded-md bg-destructive px-3 py-1 text-sm text-white">{error}</p>}
+              </>
+            )}
+            {seg?.moment && deciding && !playable && (
               <Overlay>
                 <div className="w-full max-w-md rounded-2xl border border-gold/40 bg-slate-950/95 p-4 shadow-2xl motion-safe:animate-in motion-safe:zoom-in-95 sm:p-5" role="dialog" aria-labelledby="moment-h">
                   <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">Key moment · {seg.moment.minute}&apos;</p>

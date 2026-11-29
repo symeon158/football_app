@@ -107,7 +107,11 @@ type Phase =
   | { kind: "play" }
   | { kind: "scene"; h: Highlight; step: number; t: number; shooter: number; target: Target; replay: boolean; aerial: Aerial; snap: Snapshot | null; snapStep: number }
   | { kind: "celebrate"; h: Highlight; t: number; shooter: number; target: Target; aerial: Aerial; snap: Snapshot | null; snapStep: number }
-  | { kind: "reset"; t: number; kickoff: Side; hold: boolean }; // hold: part of a goal sequence (the clock waits)
+  | { kind: "reset"; t: number; kickoff: Side; hold: boolean } // hold: part of a goal sequence (the clock waits)
+  | { kind: "focus"; side: Side; carrier: number; mate: number; t: number; penalty: boolean };
+
+/** A key moment waiting for the player's button (see Director.focus). */
+export type Focus = { side: Side; player?: string; mate?: string; penalty: boolean };
 
 /** Scene timings (seconds of scene time). Kept short so the match flows. */
 const T = { penaltyWalk: 1.0, touches: 0.4, sinkGoal: 0.45, sinkOther: 0.65, blocked: 0.8, celebrate: 2.2, celebrateEnd: 2.6, reset: 1.2 };
@@ -163,6 +167,66 @@ export class Director {
   /** Queue an event to act out (goal / save / miss…). */
   play(h: Highlight) {
     this.queue.push(h);
+  }
+
+  /**
+   * A key moment is waiting for the player's button: cut to the attack. The player on the ball
+   * drives at goal (or the penalty is set up) and keeps going until a decision arrives — nothing
+   * is decided here. The scene that follows starts from these positions.
+   */
+  focus(m: Focus) {
+    if (this.phase.kind === "focus") return;
+    const d = dirOf(m.side);
+    const gx = d * PITCH.halfLength;
+    const attackers = this.team(m.side).filter((a) => !a.isKeeper);
+    const byDepth = [...attackers].sort((p, q) => q.base.x * d - p.base.x * d);
+    const carrier = attackers.find((a) => a.name === m.player) ?? byDepth[0];
+    const mate = attackers.find((a) => a.name === m.mate && a !== carrier) ?? byDepth.find((a) => a !== carrier) ?? carrier;
+    const keeper = this.team(other(m.side)).find((a) => a.isKeeper)!;
+    for (const a of this.agents) this.resetActions(a);
+    const side = Math.sign(carrier.base.z) || 1;
+    if (m.penalty) {
+      const spot = gx - d * (PITCH.halfLength - PITCH.penaltySpot);
+      for (const a of this.agents) {
+        if (a === carrier || a === keeper) continue;
+        a.pos = { x: gx - d * (19 + (a.index % 4) * 2), z: ((a.index % 6) - 2.5) * 5 + (a.side === m.side ? 1.5 : -1.5) };
+        a.vel = { x: 0, z: 0 };
+      }
+      carrier.pos = { x: spot - d * 1.6, z: -0.3 * d };
+      carrier.facing = d > 0 ? 0 : Math.PI;
+      keeper.pos = { x: gx - d * 0.4, z: 0 };
+      this.ball = { pos: { x: spot, z: 0 }, y: 0.11, owner: null, flight: null, spin: 0 };
+      this.cues.push("whistle");
+    } else {
+      // Cut to the attack: the carrier 28 m out, a defender coming across, the team-mate making a run.
+      carrier.pos = { x: gx - d * 28, z: clamp(carrier.base.z * 0.6, -14, 14) };
+      carrier.facing = d > 0 ? 0 : Math.PI;
+      mate.pos = { x: gx - d * 24, z: -side * 9 };
+      for (const a of this.agents) {
+        if (a === carrier || a === mate) continue;
+        const t = a.side === m.side ? this.sceneShape(a, m.side) : { x: gx - d * (6 + (a.index % 5) * 3), z: a.base.z * 0.45 };
+        a.pos = { ...t };
+        a.vel = { x: 0, z: 0 };
+      }
+      keeper.pos = { x: gx - d * 1.5, z: 0 };
+      this.ball = { pos: { x: carrier.pos.x + d * 0.5, z: carrier.pos.z }, y: 0.11, owner: this.agents.indexOf(carrier), flight: null, spin: 0 };
+    }
+    this.phase = { kind: "focus", side: m.side, carrier: this.agents.indexOf(carrier), mate: this.agents.indexOf(mate), t: 0, penalty: m.penalty };
+    this.possession = m.side;
+    this.steal = null;
+    this.camera = "shot";
+  }
+
+  /** The key moment ended without a scene to play (nothing to act out): back to open play. */
+  release() {
+    if (this.phase.kind !== "focus" || this.queue.length) return;
+    this.phase = { kind: "play" };
+    this.camera = "broadcast";
+    this.grace = 1.5;
+  }
+
+  get inFocus() {
+    return this.phase.kind === "focus";
   }
 
   /** Back to kick-off shape (start of a half). */
@@ -241,7 +305,7 @@ export class Director {
       a.fall = Math.max(0, a.fall - dt);
       a.catching = Math.max(0, a.catching - dt);
     }
-    if (this.phase.kind === "play" && this.queue.length) this.startScene(this.queue.shift()!);
+    if ((this.phase.kind === "play" || this.phase.kind === "focus") && this.queue.length) this.startScene(this.queue.shift()!);
     this.busy = this.isBusy();
     if (this.phase.kind === "play" && this.grace <= 0) this.possession = possession;
 
@@ -254,6 +318,9 @@ export class Director {
         break;
       case "celebrate":
         this.celebrateStep(dt, this.phase);
+        break;
+      case "focus":
+        this.focusStep(dt, this.phase);
         break;
       case "reset":
         this.phase.t += dt;
@@ -415,7 +482,37 @@ export class Director {
 
   /* -------------------------------------------------------------- scenes */
 
+  /** Waiting for the player's button: the carrier drives on, jinks, the defence reacts. */
+  private focusStep(dt: number, ph: Extract<Phase, { kind: "focus" }>) {
+    ph.t += dt;
+    const d = dirOf(ph.side);
+    const gx = d * PITCH.halfLength;
+    const carrier = this.agents[ph.carrier], mate = this.agents[ph.mate];
+    const keeper = this.team(other(ph.side)).find((a) => a.isKeeper)!;
+    if (ph.penalty) {
+      // The taker waits behind the ball; the keeper bounces on the line.
+      this.moveAll(dt, (a) => (a === keeper ? { x: gx - d * 0.4, z: Math.sin(ph.t * 2.2) * 0.7 } : a.pos), 0.6);
+      carrier.facing = d > 0 ? 0 : Math.PI;
+      return;
+    }
+    const edge = { x: gx - d * 18, z: carrier.base.z * 0.35 };
+    const defenders = this.team(other(ph.side)).filter((a) => !a.isKeeper);
+    const marker = this.nearest(defenders, carrier.pos);
+    this.moveAll(dt, (a) => {
+      if (a === carrier) {
+        // Drive to the edge of the box, then jink left and right, waiting for the call.
+        const there = Math.abs(carrier.pos.x - edge.x) < 2;
+        return there ? { x: edge.x + d * Math.sin(ph.t * 1.3), z: edge.z + Math.sin(ph.t * 2.1) * 2.2 } : edge;
+      }
+      if (a === mate) return { x: gx - d * 13, z: -Math.sign(edge.z || 1) * 7 + Math.sin(ph.t * 1.1) * 2 };
+      if (a === marker) return { x: carrier.pos.x + d * 2.4, z: carrier.pos.z * 0.9 };
+      if (a === keeper) return { x: gx - d * 1.6, z: clamp(carrier.pos.z * 0.2, -2, 2) };
+      return a.side === ph.side ? this.sceneShape(a, ph.side) : { x: gx - d * (7 + (a.index % 5) * 3), z: a.base.z * 0.45 + carrier.pos.z * 0.2 };
+    }, 1, (a) => (a === carrier ? 0.55 : a === marker ? 0.6 : 0.8));
+  }
+
   private startScene(h: Highlight) {
+    const fromFocus = this.phase.kind === "focus";
     const d = dirOf(h.side);
     const attackers = this.team(h.side).filter((a) => !a.isKeeper);
     const named = h.scorer ? attackers.find((a) => a.name === h.scorer) : undefined;
@@ -433,7 +530,8 @@ export class Director {
             : { x: gx - d * 14, y: 0.1, z: corner * 4 };
     // Some chances come from crosses and are headed in (or at goal).
     const roll = r();
-    const aerial: Aerial = h.penalty || h.kind === "blocked" ? null : roll < 0.33 ? "header" : null;
+    // (Not when the player just made the call on the ball — then the move goes as they chose.)
+    const aerial: Aerial = h.penalty || h.kind === "blocked" || fromFocus ? null : roll < 0.33 ? "header" : null;
     this.phase = { kind: "scene", h, step: 0, t: 0, shooter: this.agents.indexOf(shooter), target, replay: false, aerial, snap: null, snapStep: 2 };
     this.possession = h.side;
     this.steal = null;

@@ -90,6 +90,7 @@ test.describe("Football Legends — core journeys", () => {
     await expect(async () => {
       const moment = page.getByRole("dialog");
       if (await moment.isVisible()) await moment.getByRole("button").first().click();
+      if (await page.locator("[data-moment]").isVisible()) await page.keyboard.press("a"); // a chance: shoot
       expect(await firstOnPitch.isEnabled()).toBe(true);
     }).toPass({ timeout: 90_000 });
     await page.getByRole("button", { name: "Pause" }).click();

@@ -7,7 +7,7 @@ import * as THREE from "three";
 import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 
 import type { LiveEvent } from "@/lib/engine/live";
-import { Director, highlightFor, KICK_TIME, PITCH, type Agent, type Highlight, type Side, type Slot } from "@/lib/match3d/director";
+import { Director, type Focus, highlightFor, KICK_TIME, PITCH, type Agent, type Highlight, type Side, type Slot } from "@/lib/match3d/director";
 import { MatchSound } from "@/lib/match3d/sound";
 
 import { loadRig, type RigSet } from "./rig";
@@ -38,6 +38,8 @@ export type ArenaProps = {
   onReveal: (count: number) => void;
   /** The 3D view could not keep running on this device (the page switches to the classic view). */
   onFail?: () => void;
+  /** A key moment waiting for the player's button (A shoot · B pass · X dribble): act it out live. */
+  focus?: Focus | null;
 };
 
 /** If anything in the 3D view throws, hand over to the classic view instead of a blank screen. */
@@ -56,8 +58,8 @@ class ArenaBoundary extends Component<{ onFail?: () => void; children: ReactNode
 }
 
 /** Which events have been acted out so far (kept outside the 3D canvas so a rebuilt view carries on). */
-type Book = { next: number; waitingOutcome: number; revealed: number; busy: boolean; replay: boolean; bannerUntil: number; lastOutcomes: number; scenes: Highlight[] };
-const newBook = (): Book => ({ next: -1, waitingOutcome: -1, revealed: -1, busy: false, replay: false, bannerUntil: 0, lastOutcomes: 0, scenes: [] });
+type Book = { next: number; waitingOutcome: number; revealed: number; busy: boolean; replay: boolean; bannerUntil: number; lastOutcomes: number; scenes: Highlight[]; unfocused: number };
+const newBook = (): Book => ({ next: -1, waitingOutcome: -1, revealed: -1, busy: false, replay: false, bannerUntil: 0, lastOutcomes: 0, scenes: [], unfocused: 0 });
 
 type Banner = { id: number; text: string; sub: string | null; tone: "goal" | "save" | "miss" } | null;
 
@@ -344,6 +346,14 @@ function Scene({
       b.revealed = b.next;
       p.onReveal(b.revealed);
     }
+
+    // A key moment waiting for the player's button: cut to the attack and let it run live. When the
+    // call is made, the resulting event starts its scene from there; if none follows, back to play.
+    if (p.focus && !director.inFocus && !director.busy) director.focus(p.focus);
+    if (!p.focus && director.inFocus) {
+      b.unfocused += delta;
+      if (b.unfocused > 1.2) director.release();
+    } else b.unfocused = 0;
 
     // Real-time pace even on slow devices: advance in small steps (smooth physics), up to 0.25 s a frame.
     const sceneDt = p.paused || !p.started || !rigReady ? 0 : Math.min(0.25, delta) * (p.speed > 1 ? PACE.fast : PACE.normal);

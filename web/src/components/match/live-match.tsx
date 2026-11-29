@@ -181,9 +181,12 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
   }, [running, seg, clock, matchId, retry, caughtUp]);
 
   // Chances and penalties are played with buttons (A shoot · B pass · X dribble), not picked from a list.
-  const playable = Boolean(seg?.moment && (seg.moment.kind === "chance" || seg.moment.kind === "penalty"));
+  const playable = Boolean(seg?.moment && (seg.moment.kind === "chance" || seg.moment.kind === "penalty" || seg.moment.kind === "defend"));
+  // The button acts on the pitch at once (the 3D view plays it out); the result follows from the server.
+  const [committed, setCommitted] = useState<{ index: number; option: string } | null>(null);
   const choose = (choice: string) => {
     if (!seg?.moment) return;
+    setCommitted({ index: seg.moment.index, option: choice });
     const minute = seg.moment.minute;
     startBusy(async () => handle(await decideMoment(matchId, seg.moment!.index, choice), minute));
   };
@@ -199,6 +202,7 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
   // Ball and player positions for the 2D view.
   const ball = useMemo(() => {
     if (seg?.moment && deciding && (seg.moment.kind === "chance" || seg.moment.kind === "penalty")) return { x: seg.moment.kind === "penalty" ? 89 : 84, y: 50 };
+    if (seg?.moment && deciding && seg.moment.kind === "defend") return { x: 18, y: 48 };
     if (last && last.minute >= clock - 1) {
       if (last.type === "goal") return { x: last.side === "home" ? 99 : 1, y: 50 };
       if (last.type === "chance") return { x: last.side === "home" ? 86 : 14, y: 40 };
@@ -265,7 +269,19 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
                 score={score}
                 speed={speed === SPEEDS[1] ? 3 : 1}
                 paused={paused || (deciding && !playable)}
-                focus={deciding && playable && seg.moment ? { side: "home", player: seg.moment.player, mate: seg.moment.mate, penalty: seg.moment.kind === "penalty" } : null}
+                focus={
+                  deciding && playable && seg.moment
+                    ? {
+                        side: seg.moment.kind === "defend" ? "away" : "home",
+                        player: seg.moment.player,
+                        mate: seg.moment.mate,
+                        defender: seg.moment.defender,
+                        penalty: seg.moment.kind === "penalty",
+                        defend: seg.moment.kind === "defend",
+                        action: committed?.index === seg.moment.index ? committed.option : null,
+                      }
+                    : null
+                }
                 started={started}
                 skipBefore={skipBefore}
                 onBusy={setSceneBusy}

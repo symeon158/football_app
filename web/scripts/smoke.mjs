@@ -75,7 +75,7 @@ async function finishLiveMatch(matchId) {
     if (!shown?.ok) throw new Error(`advance failed: ${JSON.stringify(shown)}`);
     if (shown.done) return moments;
     let decided = false;
-    for (const choice of ["balanced", "shoot", "left"]) {
+    for (const choice of ["balanced", "shoot", "left", "jockey"]) { // talk · chance · penalty · defending
       const r = await callAction(`/matches/${matchId}`, "decideMoment", [matchId, index, choice]);
       if (r?.ok) {
         moments++;

@@ -207,6 +207,79 @@ describe("3D match director", () => {
     expect(d.inFocus).toBe(false);
   });
 
+  /** Steps until idle, collecting sound cues and the furthest the ball went towards the away goal. */
+  const settle = (d: Director) => {
+    const cues: string[] = [];
+    let maxX = -99;
+    for (let i = 0; i < 60 * 30 && (i < 5 || d.busy || d.inFocus); i++) {
+      d.step(1 / 60, "home");
+      cues.push(...d.takeCues());
+      maxX = Math.max(maxX, d.ball.pos.x);
+    }
+    return { cues, maxX };
+  };
+
+  it("A: the shot goes the instant the button is pressed, then becomes the result (goal)", () => {
+    const d = make();
+    d.focus({ side: "home", player: "Home 9", mate: "Home 10", penalty: false });
+    for (let i = 0; i < 60; i++) d.step(1 / 60, "home");
+    d.takeCues();
+    d.commit("power", true);
+    expect(d.takeCues()).toContain("kick"); // same frame as the button
+    for (let i = 0; i < 20; i++) d.step(1 / 60, "home"); // a server round trip later…
+    expect(d.ball.flight?.shot).toBe(true); // …the ball is already flying at goal
+    d.play({ kind: "goal", side: "home", scorer: "Home 9", penalty: false });
+    const { cues, maxX } = settle(d);
+    expect(cues).toContain("net");
+    expect(maxX).toBeGreaterThan(PITCH.halfLength);
+  });
+
+  it("B: the pass is played at once; X: a skill move at once; a lost duel gives the ball away", () => {
+    const pass = make();
+    pass.focus({ side: "home", player: "Home 9", mate: "Home 10", penalty: false });
+    pass.step(1 / 60, "home");
+    pass.takeCues();
+    pass.commit("pass");
+    expect(pass.takeCues()).toContain("kick");
+    pass.play({ kind: "blocked", side: "home", scorer: "Home 9", penalty: false }); // intercepted
+    settle(pass);
+    for (let i = 0; i < 60 && !pass.carrier(); i++) pass.step(1 / 60, "away"); // the ball rolls on to him
+    expect(pass.carrier()?.side).toBe("away");
+
+    const skill = make();
+    skill.focus({ side: "home", player: "Home 9", mate: "Home 10", penalty: false });
+    skill.step(1 / 60, "home");
+    skill.commit("dribble");
+    expect(skill.carrier()?.skill).toBeGreaterThan(0);
+    skill.play({ kind: "save", side: "home", scorer: "Home 9", penalty: false }); // got past him, then saved
+    const { cues } = settle(skill);
+    expect(cues).toContain("save");
+  });
+
+  it("defending: the tackle goes in at once; winning it gives us the ball", () => {
+    const d = make();
+    d.focus({ side: "away", player: "Away 9", defender: "Home 3", penalty: false, defend: true });
+    for (let i = 0; i < 30; i++) d.step(1 / 60, "away");
+    d.commit("tackle");
+    expect(d.agents.find((a) => a.name === "Home 3")!.tackle).toBeGreaterThan(0);
+    d.play({ kind: "blocked", side: "away", scorer: "Away 9", penalty: false });
+    settle(d);
+    expect(d.carrier()?.side).toBe("home");
+  });
+
+  it("penalty: A shoots the chosen corner straight away", () => {
+    const d = make();
+    d.focus({ side: "home", player: "Home 9", penalty: true });
+    for (let i = 0; i < 30; i++) d.step(1 / 60, "home");
+    d.commit("right");
+    for (let i = 0; i < 20; i++) d.step(1 / 60, "home");
+    expect(d.ball.flight?.shot).toBe(true);
+    expect(d.ball.pos.z).toBeGreaterThan(0); // home attacks +x: the taker's right is +z
+    d.play({ kind: "goal", side: "home", scorer: "Home 9", penalty: true });
+    const { cues } = settle(d);
+    expect(cues).toContain("net");
+  });
+
   it("turns match events into the right scenes", () => {
     expect(highlightFor({ type: "goal", side: "home", player: "A", detail: "2–1 (pen)" })).toMatchObject({ kind: "goal", penalty: true, scorer: "A" });
     expect(highlightFor({ type: "save", side: "away", player: "Keeper", detail: "Denies Max Power" })).toMatchObject({ kind: "save", side: "home", scorer: "Max Power" });

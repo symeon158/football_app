@@ -40,7 +40,7 @@ export class RiggedPlayer {
   /** A one-shot animation keeps playing until this many seconds (scene time) have passed. */
   private lock = 0;
   private uses = 0;
-  private last = { kick: 0, tackle: 0, fall: 0, catching: 0, dive: 0, receiving: false };
+  private last = { kick: 0, tackle: 0, fall: 0, catching: 0, dive: 0, skill: 0, receiving: false };
   /** Locomotion changes wait a moment (no flicker between run and side-step). */
   private want: { role: Role; mirror: boolean; t: number } | null = null;
   private readonly units: number;
@@ -185,6 +185,10 @@ export class RiggedPlayer {
     if (a.kick > L.kick + 1e-4) {
       const k = KICKS[a.kickKind];
       this.oneShot([k.role, ...k.fallback], a.contactIn, k.speed, a.contactIn + k.after);
+    } else if (a.skill > L.skill + 1e-4) {
+      // Skill move past the defender (a spin), squeezed into the time it lasts.
+      const clip = this.rig.clips.skill?.[0]?.clip ?? this.rig.clips.dribble?.[0]?.clip;
+      this.oneShot(["skill", "dribble"], 0, (clip?.duration ?? 1) / a.skill, a.skill);
     } else if (a.tackle > L.tackle + 1e-4) {
       this.oneShot(["tackle"], 0.25, 1.3, 0.85);
     } else if (a.fall > L.fall + 1e-4) {
@@ -199,7 +203,7 @@ export class RiggedPlayer {
       L.receiving = true;
     }
     if (d.receiver !== this.index) L.receiving = false;
-    L.kick = a.kick; L.tackle = a.tackle; L.fall = a.fall; L.catching = a.catching; L.dive = a.dive;
+    L.kick = a.kick; L.skill = a.skill; L.tackle = a.tackle; L.fall = a.fall; L.catching = a.catching; L.dive = a.dive;
     if (a.isKeeper && a.dive) this.lock = Math.max(this.lock, 0.15); // hold the dive while it lasts
 
     // Back on their feet after a fall.

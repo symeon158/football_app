@@ -175,6 +175,7 @@ export function playMatch(
   /* ------------------------------------------------------------ key moments */
   const interactive = Boolean(input.keyMoments || input.matchday);
   const matchday = Boolean(input.matchday);
+  const duels = interactive && Boolean(input.duels);
   const orders = matchday ? opts.orders ?? [] : [];
   const untilMinute = matchday ? opts.untilMinute ?? 90 : 90;
   let orderIndex = 0, subsUsed = 0, currentMinute = 0;
@@ -223,6 +224,9 @@ export function playMatch(
   const mrng = new Rng((input.seed ^ 0x2545f491) >>> 0); // decision outcomes only
   const penaltyMinute = interactive && mrng.chance(0.4) ? mrng.int(50, 86) : null;
   let momentIndex = 0, chanceMoments = 0, penaltyTaken = false, lateCallDone = false, lastChanceMoment = -99;
+  let defendMoments = 0;
+  // Defending moments (duels): at most two, from these minutes on, away from other moments.
+  const DEFEND_MOMENT_FROM = [18, 58];
   // Chance moments are spread over the match: not before these minutes, and 15+ minutes apart.
   const CHANCE_MOMENT_FROM = [8, 25, 50];
 
@@ -237,32 +241,39 @@ export function playMatch(
     t.sheet = { ...t.sheet, tactic };
   };
 
-  /** A home shot created at a key moment, resolved with the decision stream. */
-  const homeShot = (minute: number, sh: OnPitch, q: number, assister: OnPitch | undefined) => {
-    const sH = strengths(home, input.homeBonusPct, matchday, homeMods(minute)), sA = strengths(away, input.homeBonusPct, matchday);
-    if (!mrng.chance(TUNING.onTargetBase + q * TUNING.onTargetQuality)) {
-      push({ minute, type: "chance", side: "home", playerId: sh.player.id, playerName: sh.player.name, detail: "Shot off target" });
+  /**
+   * A shot created at a key moment, resolved with the decision stream. A power shot (held A) is
+   * less often on target but harder to save.
+   */
+  const momentShot = (side: Side, minute: number, sh: OnPitch, q: number, assister: OnPitch | undefined, power = false) => {
+    const atk = teams[side], def = teams[other(side)];
+    const sAtk = strengths(atk, input.homeBonusPct, matchday, side === "home" ? homeMods(minute) : undefined);
+    const sDef = strengths(def, input.homeBonusPct, matchday, side === "home" ? undefined : homeMods(minute));
+    const onTarget = (TUNING.onTargetBase + q * TUNING.onTargetQuality) * (power ? 0.78 : 1);
+    if (!mrng.chance(onTarget)) {
+      push({ minute, type: "chance", side, playerId: sh.player.id, playerName: sh.player.name, detail: "Shot off target" });
       return;
     }
-    home.stats.shotsOnTarget++;
-    const finishing = 0.5 * sh.player.shooting + 0.5 * sH.attack;
-    const pGoal = Math.max(0.02, Math.min(0.9, q * TUNING.goalFactor * Math.pow(finishing / Math.max(1, sA.gk), TUNING.goalExponent)));
+    atk.stats.shotsOnTarget++;
+    const finishing = 0.5 * sh.player.shooting + 0.5 * sAtk.attack;
+    const pGoal = Math.max(0.02, Math.min(power ? 0.92 : 0.9, q * TUNING.goalFactor * Math.pow(finishing / Math.max(1, sDef.gk), TUNING.goalExponent) * (power ? 1.4 : 1)));
     if (mrng.chance(pGoal)) {
-      score.home++;
+      score[side]++;
       goals.set(sh.player, (goals.get(sh.player) ?? 0) + 1);
       if (assister) assists.set(assister.player, (assists.get(assister.player) ?? 0) + 1);
       push({
-        minute, type: "goal", side: "home",
+        minute, type: "goal", side,
         playerId: sh.player.id, playerName: sh.player.name,
         assistId: assister?.player.id ?? null, assistName: assister?.player.name ?? null,
         detail: `${score.home}–${score.away}`,
       });
     } else {
-      away.stats.saves++;
-      const keeper = active(away).find((p) => p.slotPosition === "GK");
-      push({ minute, type: "save", side: "away", playerId: keeper?.player.id ?? null, playerName: keeper?.player.name ?? null, detail: `Denies ${sh.player.name}` });
+      def.stats.saves++;
+      const keeper = active(def).find((p) => p.slotPosition === "GK");
+      push({ minute, type: "save", side: def.side, playerId: keeper?.player.id ?? null, playerName: keeper?.player.name ?? null, detail: `Denies ${sh.player.name}` });
     }
   };
+  const homeShot = (minute: number, sh: OnPitch, q: number, assister: OnPitch | undefined, power = false) => momentShot("home", minute, sh, q, assister, power);
 
   const resolveChance = (minute: number, choice: string, shooter: OnPitch, mate: OnPitch | undefined, q: number) => {
     if (choice === "pass" && mate) {
@@ -277,8 +288,25 @@ export function playMatch(
       } else {
         push({ minute, type: "chance", side: "home", playerId: shooter.player.id, playerName: shooter.player.name, detail: "Tackled" });
       }
+    } else if (choice === "late") {
+      // Waited too long: the defender gets there first.
+      push({ minute, type: "chance", side: "home", playerId: shooter.player.id, playerName: shooter.player.name, detail: "Dispossessed" });
     } else {
-      homeShot(minute, shooter, q, undefined);
+      homeShot(minute, shooter, q, undefined, choice === "power");
+    }
+  };
+
+  /** An opposition attack the home manager defends: slide in, or stand him up. */
+  const resolveDefend = (minute: number, choice: string, attacker: OnPitch, defender: OnPitch, q: number) => {
+    if (choice === "tackle") {
+      const pWin = Math.max(0.2, Math.min(0.8, 0.5 + (defender.player.defending - attacker.player.dribbling) / 120));
+      if (mrng.chance(pWin)) {
+        push({ minute, type: "chance", side: "away", playerId: attacker.player.id, playerName: attacker.player.name, detail: "Tackled" });
+      } else {
+        momentShot("away", minute, attacker, Math.min(0.8, q + 0.2), undefined); // skipped past: a clear run at goal
+      }
+    } else {
+      momentShot("away", minute, attacker, Math.max(0.04, q * 0.6), undefined); // shepherded wide: a harder shot
     }
   };
 
@@ -418,9 +446,37 @@ export function playMatch(
               { id: "shoot", label: `Shoot — ${shooter.player.name}`, hint: `Shooting ${shooter.player.shooting}` },
               ...(mate ? [{ id: "pass", label: `Square it to ${mate.player.name}`, hint: `Passing ${shooter.player.passing} → shooting ${mate.player.shooting}` }] : []),
               { id: "dribble", label: "Take on the defender", hint: `Dribbling ${shooter.player.dribbling}` },
+              ...(duels
+                ? [
+                    { id: "power", label: `Power shot — ${shooter.player.name}`, hint: "Harder to save, harder to keep down" },
+                    { id: "late", label: "Too slow", hint: "The defender gets there first" },
+                  ]
+                : []),
             ],
           });
           resolveChance(minute, choice, shooter, mate, quality);
+        } else if (
+          duels && attSide === "away" && shooter && LINE_OF[shooter.slotPosition] !== "GK" && quality >= 0.15 && defendMoments < 2 &&
+          minute >= DEFEND_MOMENT_FROM[defendMoments] && minute - lastChanceMoment >= 10 && minute < 88
+        ) {
+          // Defending moment: the home manager steps in with the nearest defender.
+          defendMoments++;
+          lastChanceMoment = minute;
+          const defender = [...active(def)]
+            .filter((p) => LINE_OF[p.slotPosition] !== "GK")
+            .sort((a, b) => (LINE_OF[a.slotPosition] === "DEF" ? 0 : 1) - (LINE_OF[b.slotPosition] === "DEF" ? 0 : 1) || b.player.defending - a.player.defending || a.player.name.localeCompare(b.player.name))[0];
+          const choice = ask({
+            kind: "defend", minute,
+            player: shooter.player.name,
+            defender: defender.player.name,
+            title: "Danger!",
+            context: `${shooter.player.name} is running at your defence — ${defender.player.name} steps up.`,
+            options: [
+              { id: "tackle", label: `Slide tackle — ${defender.player.name}`, hint: `Defending ${defender.player.defending} vs dribbling ${shooter.player.dribbling}` },
+              { id: "jockey", label: "Stand him up", hint: "Force a harder shot" },
+            ],
+          });
+          resolveDefend(minute, choice, shooter, defender, quality);
         } else if (shooter && rng.chance(TUNING.onTargetBase + quality * TUNING.onTargetQuality)) {
           atk.stats.shotsOnTarget++;
           const finishing = 0.5 * shooter.player.shooting + 0.5 * sAtk.attack;

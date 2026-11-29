@@ -110,6 +110,7 @@ test.describe("Football Legends — core journeys", () => {
   });
 
   test("progression: two matches complete Warm-up, which pays once", async ({ page }) => {
+    test.setTimeout(300_000); // two whole matches, with defending moments too
     await signUp(page);
     await playMatch(page);
     await page.waitForTimeout(5500); // match cooldown
@@ -146,6 +147,7 @@ test.describe("Football Legends — core journeys", () => {
   });
 
   test("challenge: play another manager's squad; they see the result and can challenge back", async ({ page, browser }) => {
+    test.setTimeout(300_000); // a whole match, with defending moments too
     const other = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 1440, height: 1500 } });
     const op = await other.newPage();
     const { username: opponent } = await signUp(op, "def");

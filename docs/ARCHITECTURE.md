@@ -336,6 +336,15 @@ replay (`data-match-live`) so the reward can't spoil the result.
   rates; non-finite positions are reset. Optional rigged models: see docs/3D-PLAYERS.md
   (animations retargeted between skeletons with different rest orientations).
 
+- **Played moments (input.duels, new matchday matches).**
+  - Chances and penalties are played with buttons, not picked from a list: A shoot (tap placed, hold for a power shot), B pass, X skill move. The penalty aim sweeps across the goal and A shoots where it points.
+  - Some opposition attacks become **defending moments** (at most two per match): A slide tackle, B stand him up.
+  - A 5-second countdown keeps the match moving. Running out loses the ball on a chance and means standing off when defending; penalties wait.
+  - The engine (server) decides every outcome: `power` is less often on target but harder to save; `late` means dispossessed; `tackle` wins the ball with a chance set by defending vs dribbling, otherwise the attacker gets a clearer shot; `jockey` forces a harder shot.
+  - Older matches (no `duels` flag) replay unchanged.
+  - The 3D view acts the button out at once (`Director.commit`): a struck shot slows near goal until the result steers it to goal, save or miss; a pass or skill move plays on; a lost duel hands the ball over.
+  - Keyboard, Gamepad API (A/B/X) and on-screen buttons all work (`components/match/action-pad.tsx`).
+
 ## 3. Database schema
 
 All tables live in `public` with RLS enabled, except `private.audit_log`.

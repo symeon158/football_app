@@ -41,6 +41,11 @@ export type MatchInput = {
   keyMoments?: boolean;
   /** Matchday mode (implies key moments): touchline orders at any minute, fatigue, no automatic home subs. */
   matchday?: boolean;
+  /**
+   * Played moments (matchday): chances offer a power shot and can be lost by waiting too long, and
+   * some opposition attacks become defending moments (tackle or stand him up). Absent on older matches.
+   */
+  duels?: boolean;
 };
 
 /** A touchline order. It is given at a revealed minute and applies from the next minute on. */
@@ -59,7 +64,7 @@ export type HomeState = {
   shoutReadyAt: number;
 };
 
-export type KeyMomentKind = "chance" | "penalty" | "team_talk" | "late_call";
+export type KeyMomentKind = "chance" | "penalty" | "team_talk" | "late_call" | "defend";
 
 /** A decision point offered to the home manager. */
 export type KeyMoment = {
@@ -72,6 +77,8 @@ export type KeyMoment = {
   /** Chances and penalties: who has the ball, and the team-mate a pass would find (for the 3D view). */
   player?: string;
   mate?: string;
+  /** Defending moments: the home defender facing the attacker (`player`). */
+  defender?: string;
 };
 
 /** Result of advancing an interactive match with the decisions made so far. */

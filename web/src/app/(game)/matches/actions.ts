@@ -84,7 +84,7 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     away = generateOpponent(seed, opponentRating);
   }
   const homeBonusPct = homeBonus(stadium.levels, stadium.costs);
-  const input: MatchInput = { seed, home: built.sheet, away, homeBonusPct, matchday: true };
+  const input: MatchInput = { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true };
 
   const admin = createAdminClient();
   const { data: matchId, error } = await admin.rpc("start_match", {
@@ -173,7 +173,10 @@ export async function decideMoment(matchId: string, index: number, choice: strin
       p_index: parsed.data.index,
       p_choice: parsed.data.choice,
     });
-    if (error) return { ok: false, message: toUserMessage(error) };
+    if (error) {
+      console.error("record_match_decision refused", { matchId: parsed.data.matchId, index: parsed.data.index, code: error.message });
+      return { ok: false, message: toUserMessage(error) };
+    }
     match.decisions.push(parsed.data.choice);
   }
   return advance(userId, parsed.data.matchId, match, match.revealed);
@@ -254,7 +257,10 @@ async function advance(userId: string, matchId: string, match: LiveRow, target: 
     // Record how far the manager has now seen BEFORE showing it.
     if (step.minute > match.revealed) {
       const { error } = await admin.rpc("reveal_match_minute", { p_user_id: userId, p_match: matchId, p_minute: step.minute });
-      if (error) return { ok: false, message: toUserMessage(error) };
+      if (error) {
+        console.error("reveal_match_minute refused", { matchId, minute: step.minute, code: error.message });
+        return { ok: false, message: toUserMessage(error) };
+      }
     }
     return { ok: true, done: false, segment: liveSegment(step) };
   }
@@ -263,7 +269,10 @@ async function advance(userId: string, matchId: string, match: LiveRow, target: 
     p_match: matchId,
     p_payload: resultPayload(step.result, match.stats),
   });
-  if (error) return { ok: false, message: toUserMessage(error) };
+  if (error) {
+    console.error("finish_match refused", { matchId, code: error.message });
+    return { ok: false, message: toUserMessage(error) };
+  }
   refresh(); // the top bar's coins/XP (masked on screen until the result is revealed)
   return { ok: true, done: true, segment: null };
 }

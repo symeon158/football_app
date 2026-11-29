@@ -350,6 +350,7 @@ function Scene({
     // A key moment waiting for the player's button: cut to the attack and let it run live. When the
     // call is made, the resulting event starts its scene from there; if none follows, back to play.
     if (p.focus && !director.inFocus && !director.busy) director.focus(p.focus);
+    if (p.focus?.action && director.inFocus) director.commit(p.focus.action); // the button, acted out at once
     if (!p.focus && director.inFocus) {
       b.unfocused += delta;
       if (b.unfocused > 1.2) director.release();
@@ -758,6 +759,8 @@ function Player({ agent, kit, shadows }: { agent: Agent; kit: string; shadows: b
     set(armL, al.z, al.x); set(armR, ar.z, ar.x);
     set(elbowL, el); set(elbowR, er);
     torso.current.rotation.set(0, twist, 0);
+    // Skill move: a full spin past the defender.
+    body.current.rotation.y = agent.skill > 0 ? (1 - agent.skill / 0.8) * Math.PI * 2 : 0;
     body.current.position.y += (y - body.current.position.y) * Math.min(1, dt * 18);
     body.current.rotation.z += (lean - body.current.rotation.z) * Math.min(1, dt * 12);
     body.current.rotation.x += (roll - body.current.rotation.x) * Math.min(1, dt * 12);

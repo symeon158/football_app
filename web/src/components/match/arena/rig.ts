@@ -24,7 +24,7 @@ import { addKitZones, matte } from "./kit";
 export const ROLES = [
   "idle", "walk", "run", "dribble", "jogBack", "strafe", "diagonal",
   "pass", "chip", "shot", "penalty", "header", "volley", "keeperKick", "receive",
-  "tackle", "fall", "getUp", "dive", "catch", "celebrate",
+  "tackle", "fall", "getUp", "dive", "catch", "celebrate", "skill",
 ] as const;
 export type Role = (typeof ROLES)[number];
 

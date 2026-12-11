@@ -58,8 +58,8 @@ class ArenaBoundary extends Component<{ onFail?: () => void; children: ReactNode
 }
 
 /** Which events have been acted out so far (kept outside the 3D canvas so a rebuilt view carries on). */
-type Book = { next: number; waitingOutcome: number; revealed: number; busy: boolean; replay: boolean; bannerUntil: number; lastOutcomes: number; scenes: Highlight[]; unfocused: number };
-const newBook = (): Book => ({ next: -1, waitingOutcome: -1, revealed: -1, busy: false, replay: false, bannerUntil: 0, lastOutcomes: 0, scenes: [], unfocused: 0 });
+type Book = { next: number; waitingOutcome: number; revealed: number; busy: boolean; replay: boolean; bannerUntil: number; lastOutcomes: number; scenes: Highlight[]; unfocused: number; cuts: number };
+const newBook = (): Book => ({ next: -1, waitingOutcome: -1, revealed: -1, busy: false, replay: false, bannerUntil: 0, lastOutcomes: 0, scenes: [], unfocused: 0, cuts: 0 });
 
 type Banner = { id: number; text: string; sub: string | null; tone: "goal" | "save" | "miss" } | null;
 
@@ -137,6 +137,8 @@ export default function Arena3D(props: ArenaProps) {
   const [muted, setMuted] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
   const [replay, setReplay] = useState(false);
+  // The broadcast cut away (restart, replay, key moment): a TV-style wipe covers the change of shot.
+  const [wipe, setWipe] = useState(0);
 
   // Browsers only allow audio after a user gesture: start on the first click/tap/key.
   useEffect(() => {
@@ -171,6 +173,7 @@ export default function Arena3D(props: ArenaProps) {
             sound={sound}
             setBanner={setBanner}
             setReplay={setReplay}
+            onCut={() => setWipe((n) => n + 1)}
             homeColor={props.homeColor}
             awayColor={props.awayColor}
             shadows={shadows}
@@ -202,6 +205,16 @@ export default function Arena3D(props: ArenaProps) {
         </div>
       )}
 
+      {wipe > 0 && (
+        <div key={wipe} className="fl-wipe pointer-events-none absolute inset-0 flex items-center justify-center" aria-hidden>
+          <span className="rounded-md bg-slate-950/80 px-4 py-1.5 text-sm font-black uppercase italic tracking-[0.3em] text-gold sm:text-lg">Football Legends</span>
+        </div>
+      )}
+      <style>{`
+        .fl-wipe { background: linear-gradient(100deg, #0b1a33 0%, #14532d 55%, #facc15 56%, #0b1a33 58%); animation: fl-wipe 0.55s ease-in forwards; }
+        @keyframes fl-wipe { 0% { clip-path: inset(0 0 0 0); } 35% { clip-path: inset(0 0 0 0); } 100% { clip-path: inset(0 0 0 100%); } }
+        @media (prefers-reduced-motion: reduce) { .fl-wipe { animation: fl-wipe-fade 0.4s ease-in forwards; } @keyframes fl-wipe-fade { from { opacity: 1; } to { opacity: 0; } } }
+      `}</style>
       {replay && (
         <div className="pointer-events-none absolute right-12 top-2 rounded-md bg-red-600/90 px-2.5 py-1 text-[11px] font-black uppercase italic tracking-widest text-white shadow-lg motion-safe:animate-pulse sm:top-3 sm:text-sm">
           Replay
@@ -254,6 +267,7 @@ function Scene({
   sound,
   setBanner,
   setReplay,
+  onCut,
   homeColor,
   awayColor,
   shadows,
@@ -266,6 +280,8 @@ function Scene({
   sound: MatchSound;
   setBanner: (b: Banner) => void;
   setReplay: (on: boolean) => void;
+  /** The director put the ball somewhere off camera (a cut). */
+  onCut: () => void;
   homeColor: string;
   awayColor: string;
   shadows: boolean;
@@ -383,6 +399,10 @@ function Scene({
       setBanner(null);
     }
 
+    if (director.cuts !== b.cuts) {
+      b.cuts = director.cuts;
+      onCut();
+    }
     const replaying = director.camera === "replay";
     if (replaying !== b.replay) {
       b.replay = replaying;

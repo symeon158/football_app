@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { basePosition, Director, highlightFor, PITCH, type Slot } from "./director";
+import { BALL_REST, basePosition, type Ball, Director, groundSpeedFor, highlightFor, PITCH, restingBall, type Slot, stepBall } from "./director";
 
 const SLOTS: Slot[] = [[50, 6], [15, 28], [37, 24], [63, 24], [85, 28], [30, 50], [50, 46], [70, 50], [18, 76], [50, 84], [82, 76]].map(([x, y]) => ({ x, y }));
 const names = (p: string) => SLOTS.map((_, i) => `${p} ${i}`);
@@ -73,7 +73,7 @@ describe("3D match director", () => {
 
   it("wins the ball back by closing down and tackling when possession changes", () => {
     const d = make();
-    for (let i = 0; i < 60 * 4 || !d.carrier(); i++) d.step(1 / 60, "home"); // home keep the ball after kick-off
+    for (let i = 0; i < 60 * 4 || (!d.carrier() && i < 60 * 20); i++) d.step(1 / 60, "home"); // home keep the ball after kick-off
     expect(d.carrier()?.side).toBe("home");
     let won = false;
     for (let i = 0; i < 60 * 6 && !won; i++) {
@@ -201,7 +201,7 @@ describe("3D match director", () => {
     d.focus({ side: "home", player: "Home 9", penalty: true });
     for (let i = 0; i < 60 * 10; i++) d.step(1 / 60, "home");
     expect(d.inFocus).toBe(true);
-    expect(d.ball.flight).toBeNull();
+    expect(Math.hypot(d.ball.vel.x, d.ball.vel.z)).toBe(0); // the ball waits on the spot
     d.release();
     d.step(1 / 60, "home");
     expect(d.inFocus).toBe(false);
@@ -225,10 +225,14 @@ describe("3D match director", () => {
     for (let i = 0; i < 60; i++) d.step(1 / 60, "home");
     d.takeCues();
     d.commit("power", true);
-    expect(d.takeCues()).toContain("kick"); // same frame as the button
-    for (let i = 0; i < 20; i++) d.step(1 / 60, "home"); // a server round trip later…
-    expect(d.ball.flight?.shot).toBe(true); // …the ball is already flying at goal
+    const shooter = d.agents.find((a) => a.name === "Home 9")!;
+    expect(shooter.kick).toBeGreaterThan(0); // the swing starts on the button…
+    for (let i = 0; i < 20; i++) d.step(1 / 60, "home"); // …in slow motion while the result is on its way
+    expect(d.timeScale).toBeLessThan(1);
+    expect(d.ball.shot).toBe(false); // the ball is struck when the result is known (no mid-air steering)
     d.play({ kind: "goal", side: "home", scorer: "Home 9", penalty: false });
+    for (let i = 0; i < 90 && !d.ball.shot; i++) d.step(1 / 60, "home");
+    expect(d.ball.shot).toBe(true); // struck straight away
     const { cues, maxX } = settle(d);
     expect(cues).toContain("net");
     expect(maxX).toBeGreaterThan(PITCH.halfLength);
@@ -240,7 +244,7 @@ describe("3D match director", () => {
     pass.step(1 / 60, "home");
     pass.takeCues();
     pass.commit("pass");
-    expect(pass.takeCues()).toContain("kick");
+    expect(pass.agents.find((a) => a.name === "Home 9")!.kick).toBeGreaterThan(0); // the pass is under way
     pass.play({ kind: "blocked", side: "home", scorer: "Home 9", penalty: false }); // intercepted
     settle(pass);
     for (let i = 0; i < 60 && !pass.carrier(); i++) pass.step(1 / 60, "away"); // the ball rolls on to him
@@ -272,12 +276,80 @@ describe("3D match director", () => {
     d.focus({ side: "home", player: "Home 9", penalty: true });
     for (let i = 0; i < 30; i++) d.step(1 / 60, "home");
     d.commit("right");
-    for (let i = 0; i < 20; i++) d.step(1 / 60, "home");
-    expect(d.ball.flight?.shot).toBe(true);
-    expect(d.ball.pos.z).toBeGreaterThan(0); // home attacks +x: the taker's right is +z
     d.play({ kind: "goal", side: "home", scorer: "Home 9", penalty: true });
+    for (let i = 0; i < 120 && !d.ball.shot; i++) d.step(1 / 60, "home");
+    expect(d.ball.shot).toBe(true);
+    expect(d.ball.vel.z).toBeGreaterThan(0); // home attacks +x: the taker's right is +z
     const { cues } = settle(d);
     expect(cues).toContain("net");
+  });
+
+  it("THE BALL NEVER MOVES BY ITSELF: every change is physics, a touch, or a cut", () => {
+    const d = make();
+    const copy = (b: Ball): Ball => ({ ...b, pos: { ...b.pos }, vel: { ...b.vel } });
+    const script: Array<[number, () => void]> = [
+      [60 * 6, () => d.play({ kind: "goal", side: "home", scorer: "Home 9", penalty: false })],
+      [60 * 30, () => d.play({ kind: "save", side: "away", scorer: "Away 10", penalty: false })],
+      [60 * 45, () => d.play({ kind: "miss", side: "home", scorer: "Home 8", penalty: false })],
+      [60 * 55, () => d.focus({ side: "home", player: "Home 9", mate: "Home 10", penalty: false })],
+      [60 * 58, () => d.commit("pass")],
+      [60 * 59, () => d.play({ kind: "goal", side: "home", scorer: "Home 10", penalty: false })],
+    ];
+    let checked = 0, touched = 0;
+    for (let i = 0; i < 60 * 80; i++) {
+      for (const [at, act] of script) if (at === i) act();
+      const before = copy(d.ball), touches = d.touches, cuts = d.cuts;
+      d.step(1 / 60, Math.floor(i / 400) % 2 ? "away" : "home");
+      if (d.touches !== touches || d.cuts !== cuts) {
+        touched++;
+        continue;
+      }
+      const expected = copy(before);
+      stepBall(expected, (1 / 60) * d.timeScale);
+      expect(d.ball.pos.x).toBeCloseTo(expected.pos.x, 9);
+      expect(d.ball.pos.z).toBeCloseTo(expected.pos.z, 9);
+      expect(d.ball.y).toBeCloseTo(expected.y, 9);
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(1000);
+    expect(touched).toBeGreaterThan(50);
+  });
+
+  it("ball physics: a ground pass rolls, slows and stops where it was aimed; a lofted ball falls and bounces", () => {
+    const b: Ball = restingBall({ x: 0, z: 0 });
+    b.vel = { x: groundSpeedFor(20, 0.05), z: 0 };
+    for (let i = 0; i < 60 * 15; i++) stepBall(b, 1 / 60);
+    expect(b.pos.x).toBeGreaterThan(18.5);
+    expect(b.pos.x).toBeLessThan(21.5);
+    expect(Math.abs(b.vel.x)).toBeLessThan(0.01);
+    const lob: Ball = restingBall({ x: 0, z: 0 });
+    lob.vel = { x: 12, z: 0 };
+    lob.vy = 8;
+    let peak = 0, bounces = 0, wasDown = false;
+    for (let i = 0; i < 60 * 6; i++) {
+      stepBall(lob, 1 / 60);
+      peak = Math.max(peak, lob.y);
+      const down = lob.y <= BALL_REST + 1e-6;
+      if (down && !wasDown && i > 0) bounces++;
+      wasDown = down;
+    }
+    expect(peak).toBeGreaterThan(3);
+    expect(bounces).toBeGreaterThanOrEqual(2);
+    expect(lob.y).toBeCloseTo(BALL_REST, 5);
+  });
+
+  it("the net holds the ball; the boards stop it", () => {
+    const into: Ball = restingBall({ x: PITCH.halfLength - 5, z: 0 });
+    into.vel = { x: 30, z: 0 };
+    for (let i = 0; i < 60 * 3; i++) stepBall(into, 1 / 60);
+    expect(into.netted).toBe(true);
+    expect(into.pos.x).toBeGreaterThan(PITCH.halfLength);
+    expect(into.pos.x).toBeLessThan(PITCH.halfLength + 2.1);
+    const wide: Ball = restingBall({ x: PITCH.halfLength - 5, z: 10 });
+    wide.vel = { x: 30, z: 0 };
+    for (let i = 0; i < 60 * 3; i++) stepBall(wide, 1 / 60);
+    expect(wide.netted).toBe(false);
+    expect(wide.pos.x).toBeLessThan(PITCH.halfLength + 4.7);
   });
 
   it("turns match events into the right scenes", () => {

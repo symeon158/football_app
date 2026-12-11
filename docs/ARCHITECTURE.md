@@ -345,6 +345,13 @@ replay (`data-match-live`) so the reward can't spoil the result.
   - The 3D view acts the button out at once (`Director.commit`): a struck shot slows near goal until the result steers it to goal, save or miss; a pass or skill move plays on; a lost duel hands the ball over.
   - Keyboard, Gamepad API (A/B/X) and on-screen buttons all work (`components/match/action-pad.tsx`).
 
+- **Ball physics (3D view).**
+  - The ball is a physical object (`stepBall`): gravity, air drag, bounce, grass friction, the net and the boards.
+  - It moves only when touched: kicks are impulses solved to reach their target (ground passes from the rolling-friction formula, lofted balls and shots ballistically). Dribbling is touches timed to the player's stride, and players win the ball only by reaching it. The receiver of a pass runs to the interception point on the predicted path and can control it with chest or thigh.
+  - Restarts, replays and the cut to a key moment place the ball "off camera", covered by a TV wipe.
+  - A pressed button starts the move in slow motion, and the kick is struck when the server's result arrives, so the ball never changes course in mid-air.
+  - A unit test checks, frame by frame over long simulated play, that every change of the ball's motion is physics, a counted touch or a cut.
+
 ## 3. Database schema
 
 All tables live in `public` with RLS enabled, except `private.audit_log`.

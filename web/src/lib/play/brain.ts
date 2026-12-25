@@ -26,7 +26,7 @@ export function threat(dir: number, p: Vec) {
  * losing it is worse than anything.
  */
 function worth(dir: number, p: Vec, safe: number, bold: number) {
-  const have = 0.02 + (0.14 * (p.x * dir + L)) / (2 * L) + threat(dir, p);
+  const have = 0.02 + (0.36 * (p.x * dir + L)) / (2 * L) + threat(dir, p);
   return safe * have - (1 - safe) * (0.01 + 0.8 * threat(-dir, p)) * (1 - 0.6 * bold);
 }
 
@@ -133,7 +133,7 @@ function attack(g: Game, side: Side, at: Vec) {
   let last = -L;
   for (const o of foes) last = Math.max(last, o.a.pos.x * d);
   const front = clamp(Math.max(last - 0.5, u), 2, L - 6);
-  const top = Math.min(front, Math.max(u + 18, -4)), back = clamp(u - 22, -33, 9);
+  const top = Math.min(front, Math.max(u + 24, 2)), back = clamp(u - 17, -33, 12);
   const s = at.z >= 0 ? 1 : -1, cross = u > 24 && Math.abs(at.z) > 12;
   const order = [...men].sort((p, q) => q.line - p.line || p.i - q.i).filter((p) => p.i !== g.ball.owner);
   const spots: Vec[] = [];
@@ -151,7 +151,7 @@ function attack(g: Game, side: Side, at: Vec) {
       // Full-backs join in once the ball is in the other half.
       const line = clamp(p.line + (flank && p.line < 0.3 && u > -4 ? 0.36 : 0), 0, 1);
       const x = mix(back, top, line), z = clamp(p.a.base.z * 1.12 + at.z * 0.2, -W + 2, W - 2);
-      const run = p.line > 0.45 && u > -20 && g.ball.owner !== null && (g.now * 0.23 + p.i * 0.381966) % 1 < (p.line > 0.62 ? 0.42 : 0.18);
+      const run = p.line > 0.45 && u > -20 && g.ball.owner !== null && (g.now * 0.23 + p.i * 0.381966) % 1 < (p.line > 0.62 ? 0.5 : 0.3);
       if (run) {
         to = { x: Math.min(L - 8, Math.max(last, u) + 8) * d, z: z * 0.72 };
         pace = g.topSpeed(p);
@@ -303,7 +303,7 @@ export function carry(g: Game, p: Body) {
     const rx = o.a.pos.x - p.a.pos.x, rz = o.a.pos.z - p.a.pos.z, along = rx * p.heading.x + rz * p.heading.z;
     if (along > 0 && Math.abs(rx * p.heading.z - rz * p.heading.x) < 1.6) room = Math.min(room, along);
   }
-  const v = room > 6 ? g.topSpeed(p) * 0.95 : clamp(2.6 + room * 0.55, 3, p.skill.run);
+  const v = room > 6 ? g.topSpeed(p) * 0.95 : clamp(3.4 + room * 0.6, 4, p.skill.run);
   p.want = { x: p.heading.x * v, z: p.heading.z * v };
 }
 
@@ -319,7 +319,7 @@ function decide(g: Game, p: Body): boolean {
   }
 
   // The longer they have had the ball, the more they risk to get forward with it.
-  const bold = clamp((g.now - g.won) / 14, 0, 1);
+  const bold = clamp((g.now - g.won) / 7, 0, 1);
 
   // Which way to run: towards goal, but where there is room.
   let way = p.heading, run = -Infinity;
@@ -356,8 +356,8 @@ function decide(g: Game, p: Body): boolean {
     for (const up of far > 17 ? [false, true] : [false]) {
       const { at, t } = meet(g, m, up);
       const safe = safety(g, p.side, at, t, up) * (up ? 0.8 : 1);
-      // Not straight back to where it came from, and backwards only in need.
-      const v = worth(d, at, safe, bold) - (m.i === p.from ? 0.015 : 0) - (at.x * d < u - 4 ? 0.012 + 0.02 * bold : 0);
+      // Not straight back to where it came from; sideways and backwards only in need, and less and less.
+      const v = worth(d, at, safe, bold) - (m.i === p.from ? 0.015 : 0) - clamp((3 - at.x * d + u) / 6, 0, 1) * (0.015 + 0.045 * bold) - clamp((u - 6 - at.x * d) / 10, 0, 1) * 0.08;
       if (v > pv) [pv, to, high] = [v, m, up];
     }
   }

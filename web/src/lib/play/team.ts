@@ -104,8 +104,9 @@ export type Mind = {
   duel: number;
   keep: number;
   speed: number;
-  /** Errors in passes and shots (1 = as the card). */
+  /** Errors in passes and shots (1 = as the card), and how much larger they are in front of goal. */
   error: number;
+  wild: number;
   /** Shoots when the chance of scoring is at least this. */
   trigger: number;
   /** How well he sees his team-mates: below 1 he rather runs with the ball. */
@@ -120,9 +121,9 @@ export type Mind = {
 };
 
 export const MINDS: Record<Level, Mind> = {
-  easy: { think: 0.8, patience: 1.8, duel: 0.45, keep: 0.82, speed: 0.9, error: 1.7, trigger: 0.16, eye: 0.7, mark: 0.55, react: 0.6, slide: 0.01, help: 0.5 },
-  normal: { think: 0.5, patience: 0.9, duel: 0.75, keep: 1, speed: 0.95, error: 1.3, trigger: 0.17, eye: 0.9, mark: 0.75, react: 0.42, slide: 0.025, help: 2.5 },
-  hard: { think: 0.24, patience: 0.35, duel: 1.05, keep: 1.1, speed: 1, error: 1, trigger: 0.18, eye: 1, mark: 0.95, react: 0.25, slide: 0.04, help: 6 },
+  easy: { think: 0.55, patience: 1.8, duel: 0.38, keep: 0.72, speed: 0.95, error: 1.5, wild: 3, trigger: 0.07, eye: 0.85, mark: 0.45, react: 0.6, slide: 0.01, help: 3 },
+  normal: { think: 0.42, patience: 0.9, duel: 0.7, keep: 0.95, speed: 0.97, error: 1.25, wild: 1.2, trigger: 0.13, eye: 0.9, mark: 0.75, react: 0.42, slide: 0.025, help: 4 },
+  hard: { think: 0.24, patience: 0.35, duel: 1.05, keep: 1.1, speed: 1, error: 1, wild: 1, trigger: 0.15, eye: 1, mark: 0.95, react: 0.25, slide: 0.04, help: 6 },
 };
 /** The user's own team-mates and goalkeeper: the same at every level. */
-export const MATES: Mind = { think: 0.3, patience: 0.8, duel: 0.85, keep: 1, speed: 0.98, error: 1, trigger: 0.18, eye: 1, mark: 0.8, react: 0.4, slide: 0.012, help: 0 };
+export const MATES: Mind = { think: 0.3, patience: 1.3, duel: 0.7, keep: 1, speed: 0.98, error: 1, wild: 1, trigger: 0.18, eye: 1, mark: 0.8, react: 0.4, slide: 0.012, help: 0 };

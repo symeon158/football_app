@@ -164,6 +164,45 @@ describe("the user's player", () => {
     expect(me.i).not.toBe(right.i);
   });
 
+  /** An opponent has the ball at `x`, `z`; the user has the defender `i`, who stands at `at`. */
+  const defending = (i: number, at: Vec, x: number, z: number) => {
+    const g = make({ level: "easy" }), foe = g.bodies[17], me = g.bodies[i];
+    alone(g, -30, 20);
+    Object.assign(foe.a, { pos: { x, z }, vel: { x: 0, z: 0 }, facing: Math.PI });
+    me.a.pos = { ...at };
+    Object.assign(g.ball, { owner: null, pos: { x: x - 0.5, z }, vel: { x: 0, z: 0 } });
+    g.me = i;
+    g.take(foe);
+    return { g, me };
+  };
+  it("stays the same man while he is steered near the ball, and stands still when the stick is let go", () => {
+    const { g, me } = defending(6, { x: -8, z: 6 }, 0, 0);
+    const seen = new Set<number>();
+    for (let i = 0; i < 90 && g.state === "play" && g.possession === "away"; i++) {
+      g.step(pack(-1, 0, 0));
+      seen.add(g.me);
+    }
+    expect([...seen]).toEqual([me.i]);
+    if (g.possession === "away") {
+      play(g, 0.6);
+      expect(g.me).toBe(me.i);
+      expect(Math.hypot(me.a.vel.x, me.a.vel.z)).toBeLessThan(0.5);
+    }
+  });
+
+  it("is in for it when he does not defend: the opponents go for goal at every level", () => {
+    for (const level of ["easy", "normal", "hard"] as const) {
+      let shots = 0;
+      for (const seed of [1, 2, 3]) {
+        const g = make({ level, seed, half: 60 });
+        g.start();
+        while (g.state !== "half") g.step(IDLE);
+        shots += g.stats.away.shots;
+      }
+      expect(shots, level).toBeGreaterThanOrEqual(3);
+    }
+  }, 30_000);
+
   /** Goals out of 40 shots into the corner. */
   const scored = (x: number, power: number) => {
     let n = 0;

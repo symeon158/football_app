@@ -117,6 +117,9 @@ export class Game implements Stage {
   private queued: { key: number; t: number; till: number } | null = null;
   private steered = false;
   private switched = 0;
+  /** The user has moved this man since he got him; and where the stick pointed when the game gave him a new man. */
+  private used = false;
+  private carried: Vec | null = null;
   /** The team-mate the user's next pass goes to (−1 when none). */
   mate = -1;
   /** The defender who is dealing with the man on the ball, for each side (−1 when none). */
@@ -434,17 +437,23 @@ export class Game implements Stage {
     plan(this);
   }
 
-  /** Without the ball the user gets the player who can do most about it. */
+  /**
+   * Without the ball the user gets the player who can do most about it: at once when the ball is
+   * lost, later only when it really helps. A man he is steering is not taken from him unless the
+   * play is far away from that man.
+   */
   private followPlay() {
     if (this.auto || this.ball.held) return;
     const b = this.ball, me = this.bodies[this.me];
     if (b.owner !== null && this.bodies[b.owner].side === "home") return;
     if (this.receiver >= 0 && this.bodies[this.receiver].side === "home") return;
     const best = this.first.home ? this.bodies[this.first.home.i] : this.defender();
-    if (!best || best === me || this.now - this.switched < 0.6) return;
+    if (!best || best === me) return;
     const at = b.owner !== null ? this.agents[b.owner].pos : (this.first.home?.at ?? b.pos);
-    const busy = me.a.tackle > 0 || (this.keys & (A | B)) !== 0;
-    if (me.a.isKeeper || (!busy && this.timeTo(best, at) + (b.owner === null ? 0.35 : 0.9) < this.timeTo(me, at))) this.control(best);
+    if (me.a.isKeeper) return this.control(best);
+    if (me.a.tackle > 0 || (this.keys & (A | B)) !== 0) return;
+    const gain = this.timeTo(me, at) - this.timeTo(best, at), since = this.now - this.switched, loose = b.owner === null && this.receiver < 0;
+    if (b.owner !== null && this.now - this.lost < 0.2 ? gain > 0.4 : this.used && this.pointing() ? since > 2 && gain > 1.4 && dist(me.a.pos, at) > 15 : since > 1.2 && gain > (loose ? 0.5 : 1)) this.control(best);
   }
 
   /** The home player best placed against the man on the ball: near him, and rather goal-side. */
@@ -459,8 +468,12 @@ export class Game implements Stage {
     return best;
   }
 
-  private control(b: Body) {
-    if (b.i !== this.me) this.switched = this.now;
+  private control(b: Body, chosen = false) {
+    if (b.i !== this.me) {
+      this.switched = this.now;
+      this.used = false;
+      this.carried = chosen ? null : this.pointing();
+    }
     this.me = b.i;
   }
 
@@ -494,13 +507,18 @@ export class Game implements Stage {
       if (pressed & A) this.slideIn(me, dir);
       if (pressed & X) {
         const next = this.defender(this.me);
-        if (next) this.control(next);
+        if (next) this.control(next, true);
       }
     }
 
     // A pass on its way is met without help; everything else is up to the stick.
     if (!dir || this.receiver === this.me || b.held) return;
     if (!mine && input.keys & B && this.possession === "away") return; // standing him up: see the plan
+    // A key still held for the last man does not send the new one the wrong way: for a moment he does what he was doing.
+    const c = this.carried;
+    if (c && !ours && this.now - this.switched < 0.35 && dir.x * c.x + dir.z * c.z > 0.9) return;
+    this.carried = null;
+    this.used = true;
     this.steered = true;
     me.want = this.steering(me);
     me.watch = false;
@@ -660,7 +678,7 @@ export class Game implements Stage {
     const far = dist(from, { x: gx, z: 0 });
     const z0 = aim === null ? this.farSide(keeper, from) * (this.byHand(b) ? 2.35 : 1.5 + 1.7 * this.dice.next()) : aim * 3.05;
     const run = clamp(len(b.a.vel.x, b.a.vel.z) / 9, 0, 1), calm = kind === "penalty" ? 0.6 : 1;
-    const e = calm * (1.35 - 0.85 * b.skill.shot) * (1 + 0.5 * this.pressure(b) + 0.2 * run) * (this.byHand(b) ? 0.85 : this.mind(b).error);
+    const e = calm * (1.35 - 0.85 * b.skill.shot) * (1 + 0.5 * this.pressure(b) + 0.2 * run) * (this.byHand(b) ? 0.85 : this.mind(b).error * this.mind(b).wild);
     // The harder he hits it, the less he knows where it goes.
     const wild = e * (0.75 + 0.5 * power * power) * (kind === "header" ? 0.6 : 1);
     const z = z0 + this.dice.error() * wild * (0.2 + 0.045 * far);
@@ -1086,7 +1104,11 @@ export class Game implements Stage {
       } else if (this.receiver === p.i && !this.swing) this.meetPass(p);
       else if (this.first[p.side]?.i === p.i && (!p.a.isKeeper || this.receiver < 0) && !this.unread(p.side)) this.chaseLoose(p);
       else if (p.i === this.me && this.jockey) press(this, p, this.now - this.standing > 0.45 ? 0.3 : 1.2);
-      else if (p.job) press(this, p, p.job === "press" ? 1.3 : p.i === this.me ? 3 : 5);
+      else if (this.byHand(p) && this.used) {
+        // Hands off the stick: he stands and watches the ball.
+        p.want = { x: 0, z: 0 };
+        p.watch = true;
+      } else if (p.job) press(this, p, p.job === "press" ? 1.3 : p.i === this.me ? 3 : 5);
       else this.go(p, p.spot, p.pace);
     }
     this.move();

@@ -45,7 +45,7 @@ jobs:
 
   integration:
     name: Database tests + end-to-end (local Supabase)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # the newest that this Playwright version can install its browser on
     needs: [web]
     steps:
       - uses: actions/checkout@v4

@@ -291,32 +291,39 @@ describe("3D match director", () => {
     return { cues, maxX };
   };
 
-  it("A: the shot goes the instant the button is pressed, then becomes the result (goal)", () => {
+  it("A: he sets himself at once, and the leg swings only when the result is there: nobody kicks the air", () => {
     const d = make();
     d.focus({ side: "home", player: "Home 9", mate: "Home 10", penalty: false });
     for (let i = 0; i < 60; i++) d.step(1 / 60, "home");
     d.takeCues();
     d.commit("power", true);
     const shooter = d.agents.find((a) => a.name === "Home 9")!;
-    expect(shooter.kick).toBeGreaterThan(0); // the swing starts on the button…
-    for (let i = 0; i < 20; i++) d.step(1 / 60, "home"); // …in slow motion while the result is on its way
-    expect(d.timeScale).toBeLessThan(1);
-    expect(d.ball.shot).toBe(false); // the ball is struck when the result is known (no mid-air steering)
+    // The server takes its time: slow motion, the ball stays with him, the leg stays down.
+    for (let i = 0; i < 60 * 8; i++) {
+      d.step(1 / 60, "home");
+      expect(d.timeScale).toBeLessThan(1);
+      expect([shooter.kick, d.ball.shot]).toEqual([0, false]);
+    }
     d.play({ kind: "goal", side: "home", scorer: "Home 9", penalty: false });
-    for (let i = 0; i < 90 && !d.ball.shot; i++) d.step(1 / 60, "home");
-    expect(d.ball.shot).toBe(true); // struck straight away
+    let swing = 0;
+    for (let i = 0; i < 60 * 2 && !d.ball.shot; i++) {
+      d.step(1 / 60, "home");
+      if (shooter.kick > 0) swing++;
+    }
+    expect(d.ball.shot).toBe(true);
+    expect(swing).toBeGreaterThan(10); // a full swing, then the strike
+    expect(Math.hypot(d.ball.pos.x - shooter.pos.x, d.ball.pos.z - shooter.pos.z)).toBeLessThan(1.2);
     const { cues, maxX } = settle(d);
     expect(cues).toContain("net");
     expect(maxX).toBeGreaterThan(PITCH.halfLength);
   });
 
-  it("B: the pass is played at once; X: a skill move at once; a lost duel gives the ball away", () => {
+  it("B: a pass; X: a skill move at once; a lost duel gives the ball away", () => {
     const pass = make();
     pass.focus({ side: "home", player: "Home 9", mate: "Home 10", penalty: false });
     pass.step(1 / 60, "home");
     pass.takeCues();
     pass.commit("pass");
-    expect(pass.agents.find((a) => a.name === "Home 9")!.kick).toBeGreaterThan(0); // the pass is under way
     pass.play({ kind: "blocked", side: "home", scorer: "Home 9", penalty: false }); // intercepted
     settle(pass);
     for (let i = 0; i < 60 && !pass.carrier(); i++) pass.step(1 / 60, "away"); // the ball rolls on to him
@@ -427,7 +434,7 @@ describe("3D match director", () => {
   it("turns match events into the right scenes", () => {
     expect(highlightFor({ type: "goal", side: "home", player: "A", detail: "2–1 (pen)" })).toMatchObject({ kind: "goal", penalty: true, scorer: "A" });
     expect(highlightFor({ type: "save", side: "away", player: "Keeper", detail: "Denies Max Power" })).toMatchObject({ kind: "save", side: "home", scorer: "Max Power" });
-    expect(highlightFor({ type: "chance", side: "home", player: "B", detail: "Tackled" })).toMatchObject({ kind: "blocked" });
+    expect(highlightFor({ type: "chance", side: "home", player: "B", detail: "Tackled" })).toMatchObject({ kind: "blocked", how: "Tackled!" });
     expect(highlightFor({ type: "yellow_card", side: "home", player: "C", detail: null })).toBeNull();
   });
 });

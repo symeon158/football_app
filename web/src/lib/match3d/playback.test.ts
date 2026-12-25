@@ -98,7 +98,8 @@ describe("playback: from the match feed to the pitch", () => {
     expect(director.carrier()?.name).toBe("Home 9");
     p.focus = { ...p.focus, action: "shoot" };
     run(0.2);
-    expect(director.agents[9].kick).toBeGreaterThan(0);
+    expect(director.timeScale).toBeLessThan(1); // he sets himself, in slow motion
+    expect(director.agents[9].kick).toBe(0); // and swings when the result is there
     p.focus = null;
     run(2);
     expect(director.inFocus).toBe(false);

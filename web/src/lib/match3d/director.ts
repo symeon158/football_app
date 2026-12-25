@@ -76,7 +76,9 @@ export type Ball = {
 };
 
 export type HighlightKind = "goal" | "save" | "miss" | "blocked";
-export type Highlight = { kind: HighlightKind; side: Side; scorer: string | null; penalty: boolean };
+/** `how`: in which way the ball was lost ("blocked"). */
+export type Highlight = { kind: HighlightKind; side: Side; scorer: string | null; penalty: boolean; how?: string };
+const LOST: Record<string, string> = { "Pass intercepted": "Intercepted!", Tackled: "Tackled!", Dispossessed: "Too late!" };
 
 /**
  * "line-up": the teams side by side before the match; "kickoff": the first whistle, seen from the
@@ -310,7 +312,7 @@ export class Director {
   private released = { agent: -1, until: 0 };
   /** Where the player on the ball wants to go (his touches steer the ball that way). */
   private ownerAim: Vec | null = null;
-  /** A pressed button is waiting for the server's result (slow motion, kick held back). */
+  /** A pressed button is waiting for the server's result (slow motion). */
   private awaiting = false;
   private cues: SoundCue[] = [];
   private queue: Highlight[] = [];
@@ -446,9 +448,9 @@ export class Director {
   }
 
   /**
-   * The button was pressed: the move starts NOW — the wind-up of the kick, the spin, the slide —
-   * in slow motion, and the ball is struck when the server's result arrives (so the ball never
-   * has to change course in mid-air).
+   * The button was pressed: the move starts NOW, in slow motion — the ball is set up for the kick,
+   * the spin, the slide — and it is finished when the server's result arrives. The leg swings only
+   * then (`carryOn`): nobody kicks the air, and the ball never has to change course in flight.
    *  chance:  shoot · power · pass · dribble · late (too slow)   penalty: left · centre · right
    *  defend:  tackle · jockey
    */
@@ -457,34 +459,19 @@ export class Director {
     if (ph.kind !== "focus" || ph.action) return;
     ph.action = action;
     ph.power = power || action === "power";
-    const d = dirOf(ph.side);
-    const gx = d * PITCH.halfLength;
     const carrier = this.agents[ph.carrier], marker = this.agents[ph.marker];
-    const setUp = () => {
-      // The last touch before the strike: the ball is set at his feet (a real touch).
-      if (this.ball.owner === ph.carrier) {
-        this.ball.vel = { x: carrier.vel.x * 0.5, z: carrier.vel.z * 0.5 };
-        this.touches++;
-      }
-    };
-    const windUp = (kind: KickKind, toward: Vec) => {
-      setUp();
-      carrier.kick = WINDUP[kind] + KICK_TIME;
-      carrier.kickKind = kind;
-      carrier.contactIn = WINDUP[kind];
-      carrier.aim = Math.atan2(-(toward.z - this.ball.pos.z), toward.x - this.ball.pos.x);
-    };
     switch (action) {
       case "shoot":
       case "power":
       case "left":
       case "centre":
       case "right":
-        windUp(ph.penalty ? "penalty" : "shot", { x: gx, z: 0 });
-        this.awaiting = true;
-        break;
       case "pass":
-        windUp("pass", this.agents[ph.mate].pos);
+        // The last touch before the kick: the ball is set at his feet (a real touch).
+        if (this.ball.owner === ph.carrier && !ph.penalty) {
+          this.ball.vel = { x: carrier.vel.x * 0.5, z: carrier.vel.z * 0.5 };
+          this.touches++;
+        }
         this.awaiting = true;
         break;
       case "dribble":
@@ -724,8 +711,7 @@ export class Director {
     this.grace -= dt;
     this.touchCooldown -= dt;
     for (const a of this.agents) {
-      // While the result is on its way, the kick is held just before the foot meets the ball.
-      a.kick = this.awaiting && a.kick > 0 ? Math.max(KICK_TIME + 0.03, a.kick - dt) : Math.max(0, a.kick - dt);
+      a.kick = Math.max(0, a.kick - dt);
       a.tackle = Math.max(0, a.tackle - dt);
       a.fall = Math.max(0, a.fall - dt);
       a.catching = Math.max(0, a.catching - dt);
@@ -1143,8 +1129,8 @@ export class Director {
   }
 
   /**
-   * The result arrived for a move the player already started: finish it from here. The kick that
-   * was held back is struck now, at the right target; a lost duel gives the ball to the defender.
+   * The result arrived for a move the player already started: finish it from here. The kick comes
+   * now, at the right target; a lost duel gives the ball to the defender.
    */
   private carryOn(focus: Extract<Phase, { kind: "focus" }>, ph: Extract<Phase, { kind: "scene" }>, h: Highlight, shooter: Agent) {
     const carrier = this.agents[focus.carrier], marker = this.agents[focus.marker], mate = this.agents[focus.mate];
@@ -1154,10 +1140,13 @@ export class Director {
       // Intercepted / tackled / too slow: the defender gets to the ball and comes away with it.
       if (focus.action === "pass") {
         // An under-hit pass that the defender reads.
-        const b = this.ball;
-        const u = unit(marker.pos.x - b.pos.x, marker.pos.z - b.pos.z);
-        const v = groundSpeedFor(dist(b.pos, marker.pos), 1.5);
-        this.strikeBall({ x: u.x * v, z: u.z * v }, 0);
+        this.plan = {
+          kicker: focus.carrier, kind: "pass", at: Infinity, started: false, made: this.time, toward: () => marker.pos,
+          strike: () => {
+            const b = this.ball, u = unit(marker.pos.x - b.pos.x, marker.pos.z - b.pos.z), v = groundSpeedFor(dist(b.pos, marker.pos), 1.5);
+            this.strikeBall({ x: u.x * v, z: u.z * v }, 0);
+          },
+        };
       } else if (focus.action === "dribble" || focus.action === "tackle") {
         // The slide meets the ball and pokes it to the defender's feet.
         const b = this.ball;
@@ -1176,21 +1165,14 @@ export class Director {
       return;
     }
     if (shot) {
-      // The shot that was held back: struck now, at the result.
-      this.planShot(carrier, ph.target, focus.penalty ? 0.42 : focus.power ? 0.4 : 0.55, focus.penalty ? "penalty" : "shot");
-      this.plan!.started = true;
-      this.plan!.at = this.time;
-      this.keeperReads(ph, this.team(other(h.side)).find((a) => a.isKeeper)!, 0.55);
-      ph.snap = null; // replays start from the strike
-      ph.step = 3;
+      // The shot: a full swing at the ball, towards the result (step 2).
+      ph.step = 2;
       ph.t = 0;
       return;
     }
     if (focus.action === "pass") {
-      // The pass that was held back: played now; the scene carries on from the team-mate.
+      // The pass is played now; the scene carries on from the team-mate.
       this.planPass(carrier, shooter === carrier ? mate : shooter, "ground");
-      this.plan!.started = true;
-      this.plan!.at = this.time;
     } else if (focus.action === "dribble") {
       // Got past him: knock it beyond the defender and go.
       const b = this.ball;
@@ -1729,7 +1711,7 @@ export function highlightFor(e: { type: string; side: Side | null; player: strin
     return { kind: "save", side: other(e.side), scorer: m?.[1] ?? null, penalty: detail.includes("penalty") };
   }
   if (e.type === "chance") {
-    if (detail === "Pass intercepted" || detail === "Tackled" || detail === "Dispossessed") return { kind: "blocked", side: e.side, scorer: e.player, penalty: false };
+    if (LOST[detail]) return { kind: "blocked", side: e.side, scorer: e.player, penalty: false, how: LOST[detail] };
     return { kind: "miss", side: e.side, scorer: e.player, penalty: detail === "Penalty missed" };
   }
   return null;

@@ -44,7 +44,7 @@ type Graphics = { shot: string; face: number };
 const headlineFor = (h: Highlight | null, id: number): Headline => {
   if (h?.kind === "goal") return { id, text: h.penalty ? "Penalty goal!" : "Goal!", sub: h.scorer, goal: true };
   if (h?.kind === "save") return { id, text: "Saved!", sub: h.penalty ? "Penalty saved" : null, goal: false };
-  return { id, text: h?.kind === "blocked" ? "Blocked!" : "So close!", sub: null, goal: false };
+  return { id, text: h?.kind === "blocked" ? (h.how ?? "Blocked!") : "So close!", sub: null, goal: false };
 };
 
 /** From this window width on, the pre-match panel sits beside the teams (see `PreMatch`). */

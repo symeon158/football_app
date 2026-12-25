@@ -33,3 +33,15 @@ test("mobile: tap-to-place in the team builder", async ({ page }) => {
   await expect(page.locator(`[aria-label^="GK: ${name},"]`)).toHaveCount(1);
   await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible(); // sticky save bar
 });
+
+test("mobile: the match starts on the screen, not above it", async ({ page }) => {
+  await signUp(page, "mob");
+  await page.goto("/matches");
+  await page.getByRole("button", { name: "Kick off" }).click();
+  await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
+  const start = page.getByRole("button", { name: "Start match" });
+  await expect(start).toBeInViewport(); // right under the teams, no scrolling
+  expect(await noHorizontalOverflow(page), "the match page overflows horizontally").toBeLessThanOrEqual(0);
+  await start.tap();
+  await expect(page.getByRole("region", { name: "Live pitch" })).toBeInViewport({ ratio: 0.95 }); // the kick-off is in sight
+});

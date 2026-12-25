@@ -1,6 +1,6 @@
 "use client";
 
-import { FastForward, Loader2, Megaphone, Pause, Play, Repeat2, SkipForward } from "lucide-react";
+import { FastForward, Loader2, Maximize, Megaphone, Minimize, Pause, Play, Repeat2, SkipForward } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, useTransition } from "react";
@@ -9,32 +9,16 @@ import { advanceMatch, decideMoment, giveOrder, resumeMatch, type MomentResult, 
 import { SERIES_COLORS } from "@/components/players/series-colors";
 import { Button } from "@/components/ui/button";
 import type { LiveEvent, LiveSegment } from "@/lib/engine/live";
+import { graphicsCard } from "@/lib/match3d/device";
 import { cn } from "@/lib/utils";
 
 import { ActionPad } from "./action-pad";
 import { describe, EventIcon } from "./match-viewer";
 
 /** The 3D stadium is loaded only on this page, and only in the browser. */
-const Arena3D = dynamic(() => import("./arena/arena-3d"), { ssr: false, loading: () => <div className="aspect-video w-full animate-pulse bg-emerald-950" /> });
+const Arena3D = dynamic(() => import("./arena/arena-3d"), { ssr: false, loading: () => <div className="aspect-square max-h-[calc(100dvh-9.5rem)] w-full animate-pulse bg-emerald-950 sm:aspect-video" /> });
 const noSubscribe = () => () => {};
-/**
- * Can this device draw 3D? Checked ONCE per page and the test context released straight away:
- * browsers allow only ~16 WebGL contexts, and creating one per render made them drop the match's
- * own 3D view (black screen, then a fall back to 2D).
- */
-let webglSupport: boolean | null = null;
-const hasWebGL = () => {
-  if (webglSupport !== null) return webglSupport;
-  try {
-    const c = document.createElement("canvas");
-    const gl = (c.getContext("webgl2") ?? c.getContext("webgl")) as WebGLRenderingContext | null;
-    webglSupport = Boolean(gl);
-    gl?.getExtension("WEBGL_lose_context")?.loseContext();
-  } catch {
-    webglSupport = false;
-  }
-  return webglSupport;
-};
+const hasWebGL = () => graphicsCard() !== null;
 
 /** The viewer's choice of 3D or classic (2D) match view, remembered on this device. */
 const VIEW_KEY = "fl-match-view";
@@ -60,6 +44,14 @@ const setView = (v: "2d" | "3d") => {
     /* private mode: the choice just isn't remembered */
   }
   window.dispatchEvent(new Event("fl-view"));
+};
+
+/** Full screen (not offered by every phone browser). */
+const canFullScreen = () => Boolean(document.fullscreenEnabled);
+const isFullScreen = () => document.fullscreenElement !== null;
+const subscribeFullScreen = (cb: () => void) => {
+  document.addEventListener("fullscreenchange", cb);
+  return () => document.removeEventListener("fullscreenchange", cb);
 };
 
 const HOME = SERIES_COLORS[0];
@@ -109,9 +101,10 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
   const [subOn, setSubOn] = useState<string | null>(null);
   const fetching = useRef(false);
   // 3D view: the clock waits while a scene plays, and events are shown only once acted out.
-  const canWebgl = useSyncExternalStore(noSubscribe, hasWebGL, () => false);
+  // (While the page loads 3D is assumed, so the classic pitch does not flash up first.)
+  const canWebgl = useSyncExternalStore(noSubscribe, hasWebGL, () => true);
   const view = useSyncExternalStore(subscribeView, readView, () => "3d" as const);
-  // The 3D view gave up on this device (lost graphics, an error): classic view until asked again.
+  // The 3D view did not work here and the viewer chose the classic view: until 3D is asked for again.
   const [failed3d, setFailed3d] = useState(false);
   const webgl = canWebgl && view === "3d" && !failed3d;
   const [sceneBusy, setSceneBusy] = useState(false);
@@ -154,6 +147,27 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
     startBusy(async () => handle(await resumeMatch(matchId), 80));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [needsFinish, matchId]);
+
+  const pitch = useRef<HTMLElement>(null);
+  const showPitch = () => pitch.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  const fullPossible = useSyncExternalStore(noSubscribe, canFullScreen, () => false);
+  const full = useSyncExternalStore(subscribeFullScreen, isFullScreen, () => false);
+  const toggleFull = async () => {
+    try {
+      if (isFullScreen()) return await document.exitFullscreen();
+      await pitch.current?.requestFullscreen();
+      // On a phone the pitch fits best sideways (only some browsers can turn the picture).
+      await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape");
+    } catch {
+      /* refused by the browser: the match simply stays as it is */
+    }
+  };
+  // A decision is waiting and its countdown runs: make sure it is on the screen.
+  useEffect(() => {
+    if (!deciding) return;
+    const r = pitch.current?.getBoundingClientRect();
+    if (r && (r.top < 0 || r.bottom > window.innerHeight)) showPitch();
+  }, [deciding]);
 
   // The clock: one minute per tick, up to what the server has revealed.
   useEffect(() => {
@@ -222,37 +236,41 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
   const momentDue = Boolean(seg?.moment);
   const controlsDisabled = !started || busy || deciding || momentDue || !seg || seg.minute >= 90;
 
+  const board = (
+    <section aria-label="Scoreboard" className="rounded-3xl border bg-gradient-to-b from-slate-900 to-emerald-950/70 p-4 sm:p-5">
+      <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
+        <p className="truncate text-right text-base font-bold sm:text-2xl">
+          <span className="mr-2 inline-block size-3 rounded-full align-middle" style={{ background: HOME }} aria-hidden />
+          {homeName}
+        </p>
+        <p className="text-center" aria-live="polite">
+          <span key={`${score.home}-${score.away}`} className="block text-4xl font-black tabular-nums motion-safe:animate-in motion-safe:zoom-in-90 sm:text-5xl">
+            {score.home} – {score.away}
+          </span>
+          <span className="mt-1 block text-xs font-semibold uppercase tracking-widest text-gold">
+            {!started ? "Pre-match" : `${clock <= 45 ? "First half" : "Second half"} · ${clock}'`}
+          </span>
+        </p>
+        <p className="truncate text-base font-bold sm:text-2xl">
+          {awayName}
+          <span className="ml-2 inline-block size-3 rounded-full align-middle" style={{ background: AWAY }} aria-hidden />
+        </p>
+      </div>
+      <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
+        <div className="h-full rounded-full bg-gold transition-[width] duration-300" style={{ width: `${(clock / 90) * 100}%` }} />
+      </div>
+    </section>
+  );
+
   return (
     <div className="space-y-4 sm:space-y-6">
-      {/* Scoreboard */}
-      <section aria-label="Scoreboard" className="rounded-3xl border bg-gradient-to-b from-slate-900 to-emerald-950/70 p-4 sm:p-5">
-        <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 sm:gap-6">
-          <p className="truncate text-right text-base font-bold sm:text-2xl">
-            <span className="mr-2 inline-block size-3 rounded-full align-middle" style={{ background: HOME }} aria-hidden />
-            {homeName}
-          </p>
-          <p className="text-center" aria-live="polite">
-            <span key={`${score.home}-${score.away}`} className="block text-4xl font-black tabular-nums motion-safe:animate-in motion-safe:zoom-in-90 sm:text-5xl">
-              {score.home} – {score.away}
-            </span>
-            <span className="mt-1 block text-xs font-semibold uppercase tracking-widest text-gold">
-              {!started ? "Pre-match" : `${clock <= 45 ? "First half" : "Second half"} · ${clock}'`}
-            </span>
-          </p>
-          <p className="truncate text-base font-bold sm:text-2xl">
-            {awayName}
-            <span className="ml-2 inline-block size-3 rounded-full align-middle" style={{ background: AWAY }} aria-hidden />
-          </p>
-        </div>
-        <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10" aria-hidden>
-          <div className="h-full rounded-full bg-gold transition-[width] duration-300" style={{ width: `${(clock / 90) * 100}%` }} />
-        </div>
-      </section>
+      {/* The 3D picture has its own score graphic, so it comes first and the scoreboard goes below it. */}
+      {!webgl && board}
 
       <div className="grid gap-4 sm:gap-6">
         <div className="space-y-4 sm:space-y-6">
           {/* Pitch */}
-          <section aria-label="Live pitch" className="relative overflow-hidden rounded-2xl border bg-emerald-900">
+          <section ref={pitch} aria-label="Live pitch" className="@container relative scroll-mt-20 overflow-hidden rounded-2xl border bg-slate-950 [&:fullscreen]:rounded-none [&:fullscreen]:border-0">
             {webgl && scouting && seg ? (
               <Arena3D
                 events={clockEvents}
@@ -309,10 +327,24 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
               </div>
             )}
 
+            {/* Beside the teams lining up on the pitch; below them on a phone (see BESIDE in arena-3d). */}
             {!started && seg && (
-              <Overlay>
-                <PreMatch homeName={homeName} awayName={awayName} scouting={scouting} xi={seg.home.onPitch} onStart={() => setStarted(true)} />
-              </Overlay>
+              <div className={cn("p-3 md:absolute md:inset-y-0 md:right-0 md:flex md:w-1/2 md:justify-center md:bg-gradient-to-l md:from-black/60 md:to-transparent md:p-4 lg:p-6", webgl ? "md:items-center" : "md:items-start")}>
+                <PreMatch homeName={homeName} awayName={awayName} scouting={scouting} xi={seg.home.onPitch} onStart={() => { setStarted(true); showPitch(); }} />
+              </div>
+            )}
+
+            {webgl && scouting && seg && fullPossible && (
+              <div className="absolute right-12 top-2 z-10 flex gap-2">
+                {full && started && !deciding && (
+                  <button type="button" onClick={() => setPaused((p) => !p)} aria-label={paused ? "Resume" : "Pause"} className="rounded-full bg-black/60 p-2 text-white hover:bg-black/75">
+                    {paused ? <Play className="size-4" /> : <Pause className="size-4" />}
+                  </button>
+                )}
+                <button type="button" onClick={toggleFull} aria-label={full ? "Exit full screen" : "Full screen"} className="rounded-full bg-black/60 p-2 text-white hover:bg-black/75">
+                  {full ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
+                </button>
+              </div>
             )}
 
             {seg?.moment && deciding && playable && (
@@ -348,6 +380,8 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
             )}
           </section>
 
+          {webgl && board}
+
           {/* Playback controls */}
           {started && seg && (
             <div className="flex flex-wrap items-center gap-2">
@@ -367,7 +401,8 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
                   <SkipForward className="size-3.5" /> Next moment
                 </Button>
               )}
-              {failed3d && <span className="text-sm text-muted-foreground">The 3D view stopped on this device, so you’re watching the classic view.</span>}
+              {failed3d && <span className="text-sm text-muted-foreground">The 3D view had a problem on this device, so you’re watching the classic view.</span>}
+              {!canWebgl && <span className="text-sm text-muted-foreground">This browser can’t show 3D (WebGL is off or missing), so you’re watching the classic view.</span>}
               {error && !deciding && <span role="alert" className="text-sm text-destructive">{error}</span>}
             </div>
           )}
@@ -448,7 +483,7 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
           )}
 
           {/* Commentary */}
-          <section aria-labelledby="feed-h" className="rounded-2xl border bg-card/70 p-4 backdrop-blur">
+          <section aria-labelledby="feed-h" className="rounded-2xl border bg-card/70 p-4">
             <h2 id="feed-h" className="mb-3 font-semibold">Live commentary</h2>
             <ol className="max-h-[22rem] space-y-1.5 overflow-y-auto pr-1">
               {[...visible].reverse().map((e: LiveEvent, i) => (
@@ -471,7 +506,11 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
 }
 
 function Overlay({ children }: { children: React.ReactNode }) {
-  return <div className="absolute inset-0 flex items-center justify-center bg-black/55 p-3 backdrop-blur-[2px]">{children}</div>;
+  return (
+    <div className="absolute inset-0 flex overflow-y-auto bg-black/65 p-3">
+      <div className="m-auto flex w-full justify-center">{children}</div>
+    </div>
+  );
 }
 
 function PreMatch({ homeName, awayName, scouting, xi, onStart }: {
@@ -484,9 +523,11 @@ function PreMatch({ homeName, awayName, scouting, xi, onStart }: {
   const danger = scouting ? [...scouting.players].sort((a, b) => b.overall - a.overall).slice(0, 3) : [];
   const avg = (ps: { overall: number }[]) => (ps.length ? Math.round(ps.reduce((s, p) => s + p.overall, 0) / ps.length) : 0);
   return (
-    <div className="w-full max-w-lg rounded-2xl border bg-slate-950/95 p-4 text-sm shadow-2xl sm:p-5" role="dialog" aria-labelledby="prematch-h">
+    <div className="flex w-full flex-col rounded-2xl border border-white/15 bg-slate-950/90 p-4 text-sm shadow-2xl md:max-h-full md:max-w-lg md:overflow-y-auto md:bg-slate-950/85 lg:p-5" role="dialog" aria-labelledby="prematch-h">
       <p className="text-xs font-semibold uppercase tracking-[0.2em] text-primary">Pre-match</p>
       <h2 id="prematch-h" className="mt-1 text-xl font-bold">{homeName} vs {awayName}</h2>
+      {/* On a small screen straight under the names, so it is always in sight; otherwise it closes the panel. */}
+      <Button className="mt-3 w-full shrink-0 gap-2 [@media(min-width:768px)_and_(min-height:560px)]:order-last" onClick={onStart}><Play className="size-4" /> Start match</Button>
       <div className="mt-3 grid gap-4 sm:grid-cols-2">
         <div>
           <p className="text-xs font-medium text-muted-foreground">Scouting report</p>
@@ -508,7 +549,6 @@ function PreMatch({ homeName, awayName, scouting, xi, onStart }: {
         </div>
       </div>
       <p className="mt-3 text-xs text-muted-foreground">From the touchline you can change tactics, shout instructions and make up to 5 substitutions. Big moments are your call.</p>
-      <Button className="mt-4 w-full gap-2" onClick={onStart}><Play className="size-4" /> Start match</Button>
     </div>
   );
 }

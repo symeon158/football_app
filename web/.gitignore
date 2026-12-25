@@ -47,5 +47,5 @@ next-env.d.ts
 /blob-report/
 /playwright/.cache/
 
-# 3D player models (licensed assets; installed per machine/deployment, see docs/3D-PLAYERS.md)
+# Original Mixamo files: only for rebuilding the movements, and not to be passed on (docs/3D-PLAYERS.md)
 /public/models/players/

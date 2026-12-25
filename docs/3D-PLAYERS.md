@@ -1,117 +1,70 @@
-# Professional 3D players
+# The 3D footballers
 
-The 3D match can draw every player with professional rigged characters and motion-captured animations.
-If none is installed, the built-in players are used, so nothing breaks.
+The 3D match shows realistic footballers: 16 different faces, team kits with crest, sponsor, name and
+number, and motion-captured movement. They ship with the game in `web/public/models/footballers/`
+(about 4 MB), so the live site and every computer show the same players. Nothing has to be installed.
 
-Model files are **not stored in git**, because they are licensed assets. `web/public/models/players/` is ignored.
-Put the files in that folder on each machine. For production, see "Going live" below.
+## Sources and licences
 
-## Folder layout
+| What | Source | Licence |
+|---|---|---|
+| Body, heads, textures, walking, running, standing, celebrating | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | MIT: free, also in products that are sold, as long as the licence text goes with it (`LICENSE.txt` in the folder) |
+| Kicks, headers, tackles, saves, side and back steps | [Mixamo](https://www.mixamo.com) | Royalty-free in commercial games according to [Adobe's FAQ](https://helpx.adobe.com/creative-cloud/faq/mixamo-faq.html); the original files may not be passed on |
+| Kits, crest, boards, grass, crowd, ball, sound | Made by the game itself | — |
 
-```
-web/public/models/players/
-  manifest.json        settings (below)
-  Striker.fbx          one or more rigged characters (FBX with skin, or GLB), Mixamo skeleton
-  Defender.fbx
-  Soccer Pass.fbx      animations (FBX "without skin", or GLB)
-  …
-```
+The original Mixamo files therefore stay out of git: `web/public/models/players/` is ignored, and only a
+rebuild of the movements needs it. The game never loads that folder.
 
-## manifest.json
+## What is in the folder
 
-Each action can have several variants; players rotate between them. Players are spread across the characters for variety.
+- `squad.json`: the list of contents, and a version (a fingerprint of the other files). Browsers check
+  only this file on every visit and keep the rest until the version changes.
+- `squad.bin`: the body and the heads.
+- `motion.bin`: 43 movements on the game's own 22-bone skeleton.
+- `*.webp`: skin, face and hair textures.
 
-```json
-{
-  "models": [
-    { "file": "Striker.fbx" },
-    { "file": "Defender.fbx", "kitMaterial": "Top" }
-  ],
-  "diveTo": "right",
-  "animations": {
-    "run":  [{ "clip": "run" }],
-    "pass": [{ "file": "Soccer Pass.fbx", "contact": 0.43 }, { "file": "Kick Soccerball.fbx", "contact": 0.23 }]
-  }
-}
-```
+## Where the code is
 
-The fields:
-
-- `models`: the characters.
-  - By default, real characters get a **team kit painted over their clothes**: shirt with short sleeves, shorts and socks, worked out from the T-pose (see `kit.ts`). Faces, skin, hair and boots stay as they are, and the fabric shading is kept.
-  - `kitMaterial` (optional): instead of painting, recolour the material whose name contains this text, for example a separate shirt material.
-  - `autoKit: false`: keep the character exactly as it is.
-  - `tintOthers: true` also paints the remaining materials. This is only for plain mannequins.
-  - `animationsOnly: true`: the file only lends its animations (for example run and walk) and does not appear on the pitch.
-  - Every player also stands on a ring in the team colour, so the sides are always clear.
-  - Character materials are made matte (cloth and skin, not glossy plastic).
-- `diveTo`: the direction of the dive animation; it is mirrored for the other side.
-- `clip`: an animation inside a model file, taken from whichever character has it.
-- `file`: a separate animation file.
-- `contact`: the second at which the foot, head or hands meet the ball. The game lines this moment up exactly with the ball (see "Measuring contact times").
-
-Every animation is retargeted to each character's own skeleton, so characters with different rest poses all work. Animations are also made "in place", because the match engine moves the players.
-
-### Actions
-
-All actions are optional.
-
-| Action | When it plays |
+| File (in `web/src/`) | Does |
 |---|---|
-| idle, walk, run | standing, walking, running |
-| dribble | running with the ball |
-| jogBack, strafe, diagonal | defenders moving while watching the ball (the clips go back-right, left and forward-left; they are mirrored for the other direction) |
-| pass, chip, shot, penalty | kicks |
-| header | headers from crosses |
-| keeperKick | goalkeeper clearances |
-| receive | controlling a pass while standing |
-| tackle | sliding tackles |
-| dive, catch | goalkeeper saves |
-| celebrate | goal celebrations (*not installed yet*) |
+| `lib/match3d/director.ts` | Decides who runs where and when the ball is struck (never the result: that is the server's) |
+| `lib/match3d/playback.ts` | Feeds the match events to the director: line-up, kick-off, scenes, pace, no spoilers |
+| `lib/match3d/footballer.ts` | Turns "runs, kicks, dives" into a full-body pose: blended steps, planted feet, foot meets ball |
+| `lib/match3d/motion.ts` | Skeleton, blending of movements, leg placement |
+| `components/match/arena/squad.ts` | Loads this folder |
+| `components/match/arena/people.ts`, `kits.ts` | The players on the pitch: faces, hair, cloth, kits |
+| `components/match/arena/stadium.ts`, `crowd.ts`, `light.ts`, `extras.ts` | Ground, stands, fans, light and picture, ball, name tag, confetti |
+| `components/match/arena/cameras.ts` | The TV cameras: line-up, kick-off, main stand, celebration, replays |
+| `components/match/arena/show.ts` | Puts it together and picks the quality |
+| `components/match/arena/arena-3d.tsx` | The React component with the TV graphics |
 
-### Measuring contact times
+## Quality levels
 
-Run `node scripts/anim-timing.mjs "Soccer Pass.fbx" …` from `web/`. It samples each animation and reports:
+`show.ts` starts with a level that suits the graphics card and steps down once if the picture is not smooth.
 
-- the moment of peak foot speed for kicks;
-- peak head speed for headers;
-- peak sideways hip speed for dives.
+| Level | Picture |
+|---|---|
+| 3 | everything: glow, colour grading, blurred backgrounds, soft shadows |
+| 2 | no picture effects |
+| 1 | no shadows |
+| 0 | for computers without a graphics card (and the automated tests) |
 
-## Real human characters from Mixamo (free)
+## Rebuilding the files
 
-1. Sign in at https://www.mixamo.com with an Adobe account.
-2. Open the **Characters** tab and pick 2–4 realistic people **wearing a T-shirt and shorts** (or sportswear).
-   - The team kit is painted onto the shirt, shorts and socks areas, so long trousers or dresses end up with coloured bands instead of a kit.
-   - Make sure the character has a body (it shows in the preview): a file of about 1 MB or less with no textures is an animation, not a character.
-3. Download each character:
-   - Format **FBX Binary (.fbx)**
-   - Pose **T-pose**
-   - this includes the skin and textures.
-4. Save each one in `web/public/models/players/` with a simple name, for example `Striker.fbx`.
-5. List them under `"models"` in `manifest.json`, keep `{ "file": "player.glb", "animationsOnly": true }` for the run and walk animations, and reload the match with Ctrl+F5.
+Only needed to change a face, the kit cut or a movement. You need Node and ffmpeg. Run from `web/`, with a
+cache folder outside the project:
 
-Textures embedded in model files are read from in-page `blob:` URLs, which the Content Security Policy allows (`connect-src` in `next.config.ts`).
+```
+node scripts/footballers/fetch.mjs C:/temp/rocketbox      # downloads the originals (about 530 MB)
+node scripts/footballers/build.mjs C:/temp/rocketbox      # or only: meshes | textures | motion
+```
 
-## Adding Mixamo animations (free)
+`motion` also needs the Mixamo files named in `scripts/footballers/clips.mjs`. Download each one from
+Mixamo as FBX Binary, 30 fps, without skin, and save it under that name in `web/public/models/players/`.
 
-1. On the **Animations** tab, search for each animation you want.
-2. For each one:
-   - tick **In Place** if the option is shown;
-   - click **Download** and choose Format **FBX Binary**, Skin **Without Skin**, 30 fps.
-3. Add the files under `"animations"` in `manifest.json`.
-
-## Using a bought or commissioned model
-
-- **Format:** GLB or FBX with the skeleton.
-  - A Mixamo-compatible bone naming (`mixamorig:Hips` …) lets the Mixamo animations work unchanged.
-  - Characters uploaded to Mixamo get this skeleton automatically.
-- **Size:** keep it under about 15k triangles and about 2k textures, because 22 players run in a browser.
-- **Kit:** give the shirt its own material and set `kitMaterial` to part of its name.
-- **Licence:** it must allow commercial, real-time and **web** use. Model files are downloaded by the browser, so the licence has to allow that.
-
-## Going live
-
-The folder is not in git, so production needs the files delivered separately. Choose one when the final assets are chosen:
-
-- Commit them, if the licence allows the files to be in the repository.
-- Host them on Supabase Storage or a CDN and point `RIG_DIR` in `web/src/components/match/arena/rig.ts` there.
+- **Another face:** add a line to `heads.mjs` (the Rocketbox avatar and its texture prefix) and build
+  `meshes textures`.
+- **Another movement:** add a line to `clips.mjs`. For kicks, headers and saves, `contact` is the second at
+  which the foot, head or hands meet the ball. Then build `motion` and use the name in `footballer.ts`.
+- `npx vitest run src/lib/match3d` checks the result: no sliding or sinking feet, no snapping joints, and
+  the foot is at the ball when it is struck.

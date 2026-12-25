@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BALL_REST, basePosition, type Ball, Director, groundSpeedFor, highlightFor, PITCH, restingBall, type Slot, stepBall } from "./director";
+import { BALL_REST, basePosition, type Ball, Director, groundSpeedFor, highlightFor, LINE_UP_Z, PITCH, restingBall, type Slot, stepBall } from "./director";
 
 const SLOTS: Slot[] = [[50, 6], [15, 28], [37, 24], [63, 24], [85, 28], [30, 50], [50, 46], [70, 50], [18, 76], [50, 84], [82, 76]].map(([x, y]) => ({ x, y }));
 const names = (p: string) => SLOTS.map((_, i) => `${p} ${i}`);
@@ -139,6 +139,78 @@ describe("3D match director", () => {
       }
     }
     expect(caught).toBe(true);
+  });
+
+  it("nobody shoots from far out: every chance comes from an attack in the last third", () => {
+    for (const kind of ["goal", "save", "miss"] as const) {
+      for (let k = 1; k <= 10; k++) {
+        const d = make();
+        const scorer = d.agents[k].name;
+        for (let i = 0; i < 60 * (1 + (k % 4) * 2); i++) d.step(1 / 60, "home");
+        d.play({ kind, side: "home", scorer, penalty: false });
+        let t = 0;
+        while (!d.ball.shot && t < 12) {
+          d.step(1 / 60, "home");
+          t += 1 / 60;
+        }
+        const range = Math.hypot(PITCH.halfLength - d.ball.pos.x, d.ball.pos.z);
+        expect(range, `${kind} by ${scorer}`).toBeLessThan(24);
+        if (d.ball.y > 1.2) expect(range, `header by ${scorer}`).toBeLessThan(12.5);
+        expect(t, `${kind} by ${scorer} takes too long`).toBeLessThan(9);
+      }
+    }
+  });
+
+  it("lines the teams up before the match, then kicks off from the centre spot", () => {
+    const d = make();
+    d.lineUp();
+    expect(d.liningUp).toBe(true);
+    expect(d.busy).toBe(false);
+    for (let i = 0; i < 120; i++) d.step(1 / 60, "home");
+    for (const a of d.agents) {
+      expect(a.pos.z).toBe(LINE_UP_Z);
+      expect(Math.sign(a.pos.x)).toBe(a.side === "home" ? -1 : 1);
+      expect(Math.hypot(a.vel.x, a.vel.z)).toBe(0);
+    }
+    d.start("home");
+    expect(d.liningUp).toBe(false);
+    const cues: string[] = [];
+    let first = -1;
+    for (let i = 0; i < 60 * 8 && first < 0; i++) {
+      d.step(1 / 60, "home");
+      cues.push(...d.takeCues());
+      if (cues.includes("kick")) first = i / 60;
+      else expect(Math.hypot(d.ball.pos.x, d.ball.pos.z)).toBeLessThan(1.5); // the ball waits on the spot
+    }
+    expect(cues[0]).toBe("whistle");
+    expect(first).toBeGreaterThan(3);
+    expect(d.busy).toBe(false);
+  });
+
+  it("the referee stays on the pitch, near the play, and never touches the ball", () => {
+    const d = make();
+    const gaps: number[] = [];
+    for (let i = 0; i < 60 * 60; i++) {
+      if (i === 900) d.play({ kind: "goal", side: "home", scorer: null, penalty: false });
+      d.step(1 / 60, i % 2400 < 1200 ? "home" : "away");
+      const r = d.referee.pos;
+      expect(Math.abs(r.x)).toBeLessThan(PITCH.halfLength);
+      expect(Math.abs(r.z)).toBeLessThan(PITCH.halfWidth);
+      gaps.push(Math.hypot(r.x - d.ball.pos.x, r.z - d.ball.pos.z));
+      expect(Math.hypot(d.referee.vel.x, d.referee.vel.z)).toBeLessThan(9);
+    }
+    expect(d.agents).not.toContain(d.referee);
+    expect(gaps.reduce((s, x) => s + x, 0) / gaps.length).toBeLessThan(22);
+  });
+
+  it("a substitute takes over the position (and scores under their own name)", () => {
+    const d = make();
+    expect(d.substitute(9, d.agents[9].name, 14)).toBe(false);
+    expect(d.substitute(9, "Nikos Fresh", 14)).toBe(true);
+    expect(d.agents[9]).toMatchObject({ name: "Nikos Fresh", number: 14 });
+    d.play({ kind: "goal", side: "home", scorer: "Nikos Fresh", penalty: false });
+    for (let i = 0; i < 60 * 12 && d.camera !== "celebrate"; i++) d.step(1 / 60, "home");
+    expect(d.hero?.name).toBe("Nikos Fresh");
   });
 
   it("every kind of scene, for every scorer, finishes (no stuck scenes)", () => {

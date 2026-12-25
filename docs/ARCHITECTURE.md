@@ -318,23 +318,33 @@ replay (`data-match-live`) so the reward can't spoil the result.
   unchanged. Clubs may set a public `stadiums.area` (Latin/Greek letters, 2–30, owner-updatable column)
   used by `get_area_table` (wins per area, grouped case-insensitively) and `get_manager_area`
   (local-derby badge on challenges, area on profiles).
-- **3D match view.** The live match is acted out in WebGL (`three` + `@react-three/fiber`, loaded only
-  on the match page; classic 2D view as fallback and as a per-device toggle). `lib/match3d/director.ts`
-  (pure, unit-tested) turns each server event into a scene — build-up, strike, goal/save/miss/block,
-  celebration and slow-motion replay — and moves 22 agents and the ball; it never changes results.
-  The match clock waits while a scene plays, and the scoreboard/commentary reveal an event only when its
-  scene reaches the outcome (no spoilers). Procedural canvas textures (pitch, ball, numbers, crowd,
-  boards) and Web Audio synthesised sounds (whistle, kicks, crowd, roar) — no image or audio assets.
-  Open play uses steering (arrive, separation, smooth turning), rolling ground passes chosen by
-  forward value and free space, attacking runs, a compact defensive line, and ball-winning by closing
-  down and tackling when the feed's possession changes. Articulated players (knees, elbows) with
-  run/kick/slide/dive/celebration poses; real-time shadows on devices with more than 4 CPU cores;
-  TV score graphic, replay badge, shot trail and goal camera shake.
-  Resilience: lost WebGL contexts rebuild the view (bookkeeping kept, no scene acted out twice);
-  repeated losses or any render error fall back to the classic view; slow devices drop shadows and
-  resolution; the director advances in sub-steps so the match keeps real-time pace at low frame
-  rates; non-finite positions are reset. Optional rigged models: see docs/3D-PLAYERS.md
-  (animations retargeted between skeletons with different rest orientations).
+- **3D match view.** The live match is acted out in WebGL (plain `three`, loaded only on the match page;
+  classic 2D view as a per-device choice). It never changes results.
+  - `lib/match3d/director.ts` (pure, unit-tested) turns each server event into a scene: build-up, strike,
+    goal/save/miss/block, celebration and slow-motion replay. It moves 22 players, the referee and the
+    ball. A scene that starts far from goal cuts to an attack in the last third, so nobody shoots from
+    far out and headers come from a cross.
+  - `lib/match3d/playback.ts` (pure, unit-tested) feeds it. The match clock waits while a scene plays,
+    and the scoreboard and commentary reveal an event only when its scene reaches the outcome (no
+    spoilers).
+  - **Kick-off ceremony.** Before a new match the teams line up and the cameras show the stadium, then
+    walk along the faces with name and number. "Start match" brings a swoop to the centre circle, the
+    whistle and the first pass. The pre-match panel sits beside the teams (below them on a phone).
+  - **Footballers.** 16 faces, team kits with names and numbers and 43 motion-captured movements ship
+    with the game (`public/models/footballers`, free licences, see docs/3D-PLAYERS.md).
+    `lib/match3d/footballer.ts` (pure, unit-tested) blends them so that feet do not slide and the foot,
+    head or hands meet the ball at the moment the director says.
+  - Stadium, crowd, grass, kits and boards are drawn by the game; sounds are synthesised with Web Audio.
+  - Open play uses steering (arrive, separation, smooth turning), rolling ground passes chosen by
+    forward value and free space, attacking runs, a compact defensive line, and ball-winning by closing
+    down and tackling when the feed's possession changes.
+  - **Quality.** Four levels chosen by graphics card and processor; one step down if the frame rate is
+    too low.
+  - **Resilience.** Lost graphics or an error rebuild a lighter view (nothing is acted out twice). If that
+    happens three times, or the player files cannot be loaded, the match waits and the viewer chooses
+    between trying again and the classic view; it never switches by itself. The director advances in
+    sub-steps while the players' poses are worked out once a picture, so the match keeps its pace at low
+    frame rates; non-finite positions are reset.
 
 - **Played moments (input.duels, new matchday matches).**
   - Chances and penalties are played with buttons, not picked from a list: A shoot (tap placed, hold for a power shot), B pass, X skill move. The penalty aim sweeps across the goal and A shoots where it points.

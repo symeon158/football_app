@@ -72,11 +72,8 @@ test.describe("Football Legends — core journeys", () => {
   });
 
   test("matchday: pre-match, touchline orders, key moments, verified result", async ({ page }) => {
-    // A whole 3D match, rendered in software on test machines: allow more than the default 2 minutes.
+    // A whole match in 3D, with its scenes and replays: allow more than the default 2 minutes.
     test.setTimeout(480_000);
-    // Built-in players, as in production (a locally installed player model is far too slow for the
-    // software renderer the tests run on).
-    await page.route("**/models/players/**", (route) => route.fulfill({ status: 404, body: "" }));
     await signUp(page);
     await page.goto("/matches");
     await page.getByRole("button", { name: "Kick off" }).click();
@@ -101,6 +98,9 @@ test.describe("Football Legends — core journeys", () => {
     await page.getByRole("button", { name: "Attacking" }).click();
     await expect(page.getByRole("button", { name: "Attacking" })).toBeDisabled({ timeout: 30_000 }); // now the active tactic
     await page.getByRole("button", { name: "Resume" }).click();
+    // GitHub's machines have no graphics card and draw 3D very slowly: there the rest is played in the classic view.
+    const classic = page.getByRole("button", { name: "Classic view" });
+    if (process.env.CI && (await classic.isVisible())) await classic.click();
     await playKeyMoments(page);
     await skipToResult(page);
     await expect(page.getByText("Man of the match")).toBeVisible();

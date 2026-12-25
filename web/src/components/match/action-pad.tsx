@@ -190,7 +190,7 @@ export function ActionPad({ moment, busy, onChoose }: { moment: KeyMoment; busy:
 
   return (
     <div className="pointer-events-none absolute inset-0 flex flex-col justify-between p-3 sm:p-4" data-moment={`${moment.index}`} role="group" aria-label={`Key moment ${moment.minute}': your move`}>
-      <div className={cn("mx-auto w-full max-w-lg overflow-hidden rounded-2xl bg-slate-950/80 text-center shadow-xl backdrop-blur motion-safe:animate-in motion-safe:slide-in-from-top-4", defend && "ring-2 ring-rose-500/70")}>
+      <div className={cn("mx-auto w-full max-w-lg overflow-hidden rounded-2xl bg-slate-950/85 text-center shadow-xl motion-safe:animate-in motion-safe:slide-in-from-top-4", defend && "ring-2 ring-rose-500/70")}>
         <div className="px-4 py-2">
           <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-gold">Key moment · {moment.minute}&apos;</p>
           <p className="text-base font-black uppercase italic text-white sm:text-xl">{title}</p>

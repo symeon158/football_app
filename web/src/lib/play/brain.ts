@@ -269,8 +269,8 @@ export function press(g: Game, p: Body, stand: number) {
   const b = g.ball, o = b.owner ?? (g.receiver >= 0 ? g.receiver : null);
   const at = b.owner === null && g.receiver >= 0 ? (g.path.find((q) => q.t >= g.arrivalIn) ?? b.pos) : b.pos;
   const v = o === null ? b.vel : g.bodies[o].a.vel, to = unit(-p.dir * L - at.x, -at.z);
-  const off = g.now < p.goTill ? 0.25 : stand;
-  const dx = at.x + v.x * 0.18 + to.x * off - p.a.pos.x, dz = at.z + v.z * 0.18 + to.z * off - p.a.pos.z, far = len(dx, dz);
+  const off = g.now < p.goTill ? 0.25 : stand, soon = off < 0.3 ? 0.08 : 0.18;
+  const dx = at.x + v.x * soon + to.x * off - p.a.pos.x, dz = at.z + v.z * soon + to.z * off - p.a.pos.z, far = len(dx, dz);
   const along = clamp(1 - (far - 2) / 6, 0, 1), top = g.topSpeed(p); // near him, he moves as the man on the ball moves
   let x = v.x * along + dx * 3.2, z = v.z * along + dz * 3.2;
   const s = len(x, z);

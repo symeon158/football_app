@@ -250,7 +250,16 @@ export class Skeleton {
    * direction it was pointing in. `pose` must be solved; it is solved again afterwards.
    */
   reach(pose: Pose, side: "L" | "R", target: Vec3) {
-    const hip = side === "L" ? B.thighL : B.thighR, knee = hip + 1, foot = hip + 2;
+    this.bend(pose, side === "L" ? B.thighL : B.thighR, target);
+  }
+
+  /** The same for a hand: the arm bends (or stretches) until the wrist is there. */
+  grasp(pose: Pose, side: "L" | "R", target: Vec3) {
+    this.bend(pose, side === "L" ? B.armL : B.armR, target);
+  }
+
+  private bend(pose: Pose, hip: number, target: Vec3) {
+    const knee = hip + 1, foot = hip + 2;
     const A = this.position(hip), K = this.position(knee), F = this.position(foot);
     const keep: Quat = [this.wq[foot * 4], this.wq[foot * 4 + 1], this.wq[foot * 4 + 2], this.wq[foot * 4 + 3]];
     const a = Math.hypot(K[0] - A[0], K[1] - A[1], K[2] - A[2]), b = Math.hypot(F[0] - K[0], F[1] - K[1], F[2] - K[2]);

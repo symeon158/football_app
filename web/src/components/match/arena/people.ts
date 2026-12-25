@@ -305,11 +305,12 @@ export class People {
     s.ball = d.ball;
     s.cuts = d.cuts;
     s.scene = d.liningUp ? "line-up" : "play";
-    const owner = d.ball.owner;
+    const owner = d.ball.owner, touch = d.touch ?? null;
     this.persons.forEach((p, i) => {
       const a = p.agent;
       s.onBall = owner !== null && d.agents[owner] === a;
       s.arrivalIn = d.receiver >= 0 && d.agents[d.receiver] === a ? d.arrivalIn : Infinity;
+      s.touch = touch && d.agents[touch.player] === a ? touch : null;
       s.dejected = d.camera === "celebrate" && a.side !== d.possession && i < d.agents.length;
       p.body.step(dt, s, shown);
       if (!shown) return;

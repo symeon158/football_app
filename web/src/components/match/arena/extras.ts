@@ -59,6 +59,10 @@ export class MatchBall {
   private readonly axis = new THREE.Vector3(1, 0, 0);
   private readonly q = new THREE.Quaternion();
   private rate = 0;
+  /** Into the hands and out of them the ball glides, it does not jump: what is left of the way. */
+  private readonly slip = new THREE.Vector3();
+  private inHands = false;
+  private cuts = -1;
 
   constructor(shadows: boolean) {
     this.mesh = new THREE.Mesh(new THREE.SphereGeometry(1, 32, 20), ballMaterial());
@@ -88,6 +92,12 @@ export class MatchBall {
     const b = stage.ball, r = Math.max(BALL_R, Math.min(0.24, px * 3.4));
     if (hands) this.at.set(hands.x, hands.y, hands.z);
     else this.at.set(b.pos.x, Math.max(r, b.y + (r - 0.11)), b.pos.z);
+    if (stage.cuts !== this.cuts) this.slip.set(0, 0, 0);
+    else if (Boolean(hands) !== this.inHands) this.slip.copy(this.last).sub(this.at).clampLength(0, 1.6);
+    else this.slip.multiplyScalar(Math.exp(-dt * 20));
+    this.cuts = stage.cuts;
+    this.inHands = Boolean(hands);
+    this.at.add(this.slip);
     const dx = this.at.x - this.last.x, dz = this.at.z - this.last.z, d = Math.hypot(dx, dz);
     // It rolls over the grass and keeps some of that spin in the air.
     if (!hands && d > 1e-4 && d < 3 && dt > 0) {

@@ -17,7 +17,7 @@ export type Vec = { x: number; z: number };
 export type Slot = { x: number; y: number }; // formation grid 0–100 (x across, y from own goal)
 
 /** What kind of kick a player is making (the renderer picks the matching animation). */
-export type KickKind = "pass" | "chip" | "shot" | "penalty" | "header" | "volley" | "keeper";
+export type KickKind = "pass" | "chip" | "shot" | "penalty" | "header" | "volley" | "keeper" | "punt";
 
 export type Agent = {
   side: Side;
@@ -40,6 +40,10 @@ export type Agent = {
   aim: number | null;
   /** Seconds from the start of the current kick / dive / catch until the ball is met. */
   contactIn: number;
+  /** The foot he kicks with: 1 = left, −1 = right (left out: the one on the ball's side). */
+  foot?: 1 | -1;
+  /** Seconds left of a jab at the ball at an opponent's feet that does not come off. */
+  poke?: number;
   /** Seconds left of a sliding tackle. */
   tackle: number;
   /** Seconds left of a skill move (a spin past the defender). */
@@ -93,7 +97,7 @@ export const TACKLE_TIME = 1.3;
 const SLIDE_TIME = 0.65;
 export const FALL_TIME = 1.9;
 /** Wind-up before the foot meets the ball (seconds). */
-const WINDUP = { pass: 0.22, chip: 0.25, shot: 0.26, penalty: 0.3, header: 0, volley: 0, keeper: 0.3 } as const;
+const WINDUP = { pass: 0.22, chip: 0.25, shot: 0.26, penalty: 0.3, header: 0, volley: 0, keeper: 0.3, punt: 0.3 } as const;
 /** Slow-motion factor for replays. */
 const REPLAY_SLOW = 2.4;
 /** Slow motion while the result of a pressed button is on its way from the server. */

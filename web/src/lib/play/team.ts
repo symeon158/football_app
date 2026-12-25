@@ -76,8 +76,13 @@ export type Body = {
   watch: boolean;
   /** Defending against the man on the ball: goes to him, or stays between him and the goal. */
   job: "press" | "cover" | null;
-  /** He may touch the ball / go in for it / do a skill move again from these moments on. */
+  /** On the ball: when his foot meets it next. Off it: he may touch it again from this moment on. */
   touchAt: number;
+  /** The first touch is still to come: how far the ball will jump off his foot (metres), and the button that waits for it. */
+  trap: { rough: number; then: { key: number; t: number } | null } | null;
+  /** The next touch was not planned (he turns, or stops): he stretches for the ball. */
+  quick: boolean;
+  /** He may go in for the ball / do a skill move again from these moments on. */
   duelAt: number;
   skillAt: number;
   /** Beaten or off balance until then: slow. */
@@ -122,8 +127,8 @@ export type Mind = {
 
 export const MINDS: Record<Level, Mind> = {
   easy: { think: 0.55, patience: 1.8, duel: 0.38, keep: 0.72, speed: 0.95, error: 1.5, wild: 3, trigger: 0.07, eye: 0.85, mark: 0.45, react: 0.6, slide: 0.01, help: 3 },
-  normal: { think: 0.42, patience: 0.9, duel: 0.7, keep: 0.95, speed: 0.97, error: 1.25, wild: 1.2, trigger: 0.13, eye: 0.9, mark: 0.75, react: 0.42, slide: 0.025, help: 4 },
-  hard: { think: 0.24, patience: 0.35, duel: 1.05, keep: 1.1, speed: 1, error: 1, wild: 1, trigger: 0.15, eye: 1, mark: 0.95, react: 0.25, slide: 0.04, help: 6 },
+  normal: { think: 0.5, patience: 1.2, duel: 0.55, keep: 0.85, speed: 0.96, error: 1.35, wild: 1.8, trigger: 0.12, eye: 0.88, mark: 0.6, react: 0.52, slide: 0.02, help: 3.5 },
+  hard: { think: 0.28, patience: 0.45, duel: 0.95, keep: 1.05, speed: 0.99, error: 1.05, wild: 1.1, trigger: 0.14, eye: 0.97, mark: 0.88, react: 0.3, slide: 0.035, help: 5.5 },
 };
 /** The user's own team-mates and goalkeeper: the same at every level. */
 export const MATES: Mind = { think: 0.3, patience: 1.3, duel: 0.7, keep: 1, speed: 0.98, error: 1, wild: 1, trigger: 0.18, eye: 1, mark: 0.8, react: 0.4, slide: 0.012, help: 0 };

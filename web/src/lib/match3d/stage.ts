@@ -28,9 +28,19 @@ export interface Stage {
   readonly hero: Agent | null;
   readonly party: Vec | null;
   carrier(): Agent | null;
+  /** The foot that meets the ball next (a kick, a touch while running, a first touch), or null: so that the leg is there in time. */
+  readonly touch?: Touch | null;
   /** Only in a match played by hand: the player the user steers. */
   readonly pointer?: Pointer | null;
 }
+
+export type Touch = {
+  player: number;
+  /** Seconds until foot and ball meet. */
+  in: number;
+  /** The way the foot pushes the ball (a facing in radians). */
+  way: number;
+};
 
 export type Pointer = {
   /** Index of the player under control. */

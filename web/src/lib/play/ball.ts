@@ -47,6 +47,13 @@ export function flight(b: Ball, to: Vec, y: number, t: number): { vel: Vec; vy: 
   };
 }
 
+/** Where the ball will be a moment (`t` seconds, well under one) from now. */
+export function soon(b: Ball, t: number): Vec {
+  const v = len(b.vel.x, b.vel.z), slow = b.y > 0.2 || b.held ? 0 : BALL_PHYSICS.rollFriction + BALL_PHYSICS.rollDrag * v;
+  const k = v < 1e-3 ? 0 : slow * t < v ? t - (slow * t * t) / (2 * v) : v / (2 * slow);
+  return { x: b.pos.x + b.vel.x * k, z: b.pos.z + b.vel.z * k };
+}
+
 export type Point = { t: number; x: number; z: number; y: number; v: number };
 
 /** Where the ball will be over the next seconds if nobody touches it. */

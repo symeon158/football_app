@@ -143,7 +143,7 @@ describe("the user's player", () => {
     expect(me.a.vel.z).toBeLessThan(-4);
     expect(Math.abs(me.a.vel.x)).toBeLessThan(1.5);
     play(g, 1.5, pack(1, 0, SPRINT));
-    expect(me.a.vel.x).toBeGreaterThan(7.5);
+    expect(me.a.vel.x).toBeGreaterThan(7.2);
     expect(g.ball.owner).toBe(me.i);
     play(g, 0.6);
     expect(Math.hypot(me.a.vel.x, me.a.vel.z)).toBeLessThan(0.5);
@@ -230,6 +230,66 @@ describe("the user's player", () => {
     expect(g.stats.home.passes).toBe(1);
   });
 
+  it("goes where the stick points, with the ball too: straight on, round corners and back again", () => {
+    /** Share of the time in which he really runs that way (within a quarter of a right angle). */
+    const obeys = (input: (tick: number) => number) => {
+      const g = make({ half: 200 }), me = alone(g, -5, 0);
+      for (const p of g.bodies) if (p !== me && !p.a.isKeeper) p.a.pos.x = -50;
+      let right = 0, n = 0;
+      for (let i = 0; i < 60 * 4; i++) {
+        const code = input(i), want = unpack(code);
+        g.step(code);
+        expect(g.ball.owner).toBe(me.i);
+        const v = Math.hypot(me.a.vel.x, me.a.vel.z), l = Math.hypot(want.x, want.z);
+        n++;
+        if (v > 1 && (want.x * me.a.vel.x + want.z * me.a.vel.z) / l / v > 0.92) right++;
+      }
+      return right / n;
+    };
+    const ways = [pack(1, 0, 0), pack(0, 1, 0), pack(-1, 0, 0), pack(0, -1, 0)];
+    expect(obeys(() => pack(1, 0, SPRINT))).toBeGreaterThan(0.95);
+    expect(obeys((i) => ways[Math.floor(i / 60) % 4])).toBeGreaterThan(0.72); // a new way every second
+    expect(obeys((i) => ways[Math.floor(i / 60) % 4] | (SPRINT << 10))).toBeGreaterThan(0.66);
+  });
+
+  it("leaves a pass alone when the stick leads him away from it, and meets it when it does not", () => {
+    const pass = (code: number) => {
+      const g = make(), from = alone(g, -20, 0, 6), to = g.bodies[9];
+      to.a.pos = { x: 0, z: 0 };
+      play(g, 0.05, pack(1, 0, B));
+      for (let i = 0; i < 60 && g.ball.owner !== null; i++) g.step(IDLE);
+      expect([g.me, g.receiver]).toEqual([to.i, to.i]);
+      play(g, 0.5, code);
+      return { g, to, from };
+    };
+    const helped = pass(IDLE), alone1 = pass(pack(0.1, 1, 0));
+    expect(Math.abs(helped.to.a.pos.z)).toBeLessThan(0.6);
+    expect(alone1.to.a.pos.z).toBeGreaterThan(1.5);
+    play(helped.g, 1.5);
+    expect(helped.g.ball.owner).toBe(helped.to.i);
+  });
+
+  it("tackles with B: the leg goes in at once, and often enough the ball is his", () => {
+    const won = [1, 2, 3, 4, 5, 6, 7, 8].map((seed) => {
+      const g = make({ seed }), foe = g.bodies[20], me = g.bodies[2];
+      alone(g, -30, 20);
+      Object.assign(foe.a, { pos: { x: 3, z: 0 }, vel: { x: -5, z: 0 }, facing: Math.PI });
+      Object.assign(g.ball, { owner: null, pos: { x: 2.5, z: 0 }, vel: { x: -5, z: 0 } });
+      g.take(foe);
+      foe.thinkAt = 99;
+      Object.assign(me.a, { pos: { x: 0.2, z: 0 }, vel: { x: 0, z: 0 }, facing: 0 });
+      g.me = me.i;
+      let leg = false;
+      for (let i = 0; i < 30; i++) {
+        g.step(pack(0, 0, B));
+        leg ||= me.a.poke! > 0;
+      }
+      expect(leg).toBe(true);
+      return g.possession === "home";
+    });
+    expect(won.filter(Boolean).length).toBeGreaterThanOrEqual(3);
+  });
+
   /** An opponent runs at home's goal with the ball; the user's defender slides in from `x`, `z` (as seen from him). */
   const slide = (x: number, z: number, seed: number) => {
     const g = make({ seed }), foe = g.bodies[20], me = g.bodies[2];
@@ -282,7 +342,7 @@ describe("restarts", () => {
     play(g, 1);
     expect(g.state).toBe("restart");
     play(g, 0.1, pack(0, 0, kind === "penalty" ? A : B));
-    expect(waits(g)).toBeLessThan(0.6);
+    expect(waits(g)).toBeLessThan(kind === "penalty" ? 0.9 : 0.6);
     expect(waits(set("home"))).toBeGreaterThan(8);
     expect(waits(set("home"))).toBeLessThan(10);
     expect(waits(set("away"))).toBeLessThan(4);

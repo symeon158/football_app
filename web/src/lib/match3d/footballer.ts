@@ -30,6 +30,8 @@ export type Surroundings = {
   scene: "line-up" | "play";
   /** This player's team has just conceded. */
   dejected: boolean;
+  /** His foot meets the ball in so many seconds and pushes it this way (a facing). */
+  touch?: { in: number; way: number } | null;
 };
 
 /** Which clips play a kind of kick, how fast, and how long the follow-through lasts (seconds). */
@@ -41,6 +43,7 @@ const KICKS: Record<KickKind, { clips: string[]; rate: number; after: number }> 
   header: { clips: ["head2", "head1", "head3"], rate: 1.05, after: 0.42 },
   volley: { clips: ["shot"], rate: 1.2, after: 0.6 },
   keeper: { clips: ["place"], rate: 1.1, after: 0.7 },
+  punt: { clips: ["dropKick"], rate: 1.1, after: 0.6 },
 };
 
 /** Forward gaits by speed, slowest first. */
@@ -63,9 +66,21 @@ const TAU = Math.PI * 2;
 const HEEL_Y = 0.012;
 /** A small step on the spot (turning, shuffling): seconds. */
 const STEP = 0.24;
+/** The leg starts reaching for the ball this long before the touch, and is back in its stride this long after it (seconds). */
+const LEAD = 0.17, AFTER = 0.16;
+/** Where in a stride a foot comes through in front of the body (the left one; the right one half a stride later). */
+const THROUGH = 0.88;
+/** From the middle of the ball to the middle of a boot that touches it (metres). */
+const BOOT = 0.15;
 const newFoot = () => ({ on: false, toe: false, x: 0, z: 0, dx: 0, dz: 0, step: 0, sx: 0, sz: 0 });
 
-type Action = { kind: string; clip: Clip; t: number; rate: number; mirror: boolean; end: number; foot: "L" | "R" | null };
+type Action = {
+  kind: string; clip: Clip; t: number; rate: number; mirror: boolean; end: number; foot: "L" | "R" | null;
+  /** A goalkeeper's movement: the moment the hands are at the ball (seconds into the clip), and where they are then (his own space). */
+  met: number; hands: [number, number, number] | null;
+};
+/** A foot on its way to the ball: seconds from the contact (negative before it), how long he has been reaching for it by then, and how far it is led away from its own path. */
+type Lead = { foot: "L" | "R"; t: number; from: number; way: number; act: Action | null; dx: number; dy: number; dz: number; w?: number };
 type Layer = { clip: Clip; t: number; w: number; mirror: boolean };
 
 export class Footballer {
@@ -110,7 +125,7 @@ export class Footballer {
   private feet = { L: newFoot(), R: newFoot() };
   /** While he pivots over a planted foot (a kick), the body stays with the foot, not with the run. */
   private shift = { x: 0, z: 0 };
-  private seen = { kick: 0, tackle: 0, fall: 0, skill: 0, catching: 0, dive: 0, cuts: 0, star: false, celebrate: false, receiving: false, scene: "" };
+  private seen = { kick: 0, poke: 0, tackle: 0, fall: 0, skill: 0, catching: 0, dive: 0, cuts: 0, star: false, celebrate: false, receiving: false, scene: "" };
   private uses: number;
   private armsOut = 0;
   /** A throw-in: how far the arms with the ball are above his head (0–1). */
@@ -118,6 +133,9 @@ export class Footballer {
   private kneel = 0;
   private hands: { x: number; y: number; z: number } | null = null;
   private leap = { x: 0, y: 0, z: 0 };
+  private lead: Lead | null = null;
+  /** Full strides per second right now. */
+  private cadence = 0;
   /** Seconds left of a chest control, and how far into the movement he is (0–1). */
   private chest = 0;
   private chestW = 0;
@@ -211,18 +229,20 @@ export class Footballer {
     this.root.z = a.pos.z + this.shift.z;
     this.root.yaw = a.facing + Math.PI / 2;
     this.gaze(dt, s);
+    this.reachFor(dt, s);
     this.plantFeet(dt, cut);
     this.meetBall(s);
+    this.save(s);
     this.hold(s);
     this.started = true;
   }
 
   /** After a cut: no smoothing from wherever the player was before. */
   private reset(s: Surroundings) {
-    this.action = null;
+    this.action = this.lead = null;
     this.fade = 0;
     this.pendingHandOver = false;
-    this.seen = { ...this.seen, kick: 0, tackle: 0, fall: 0, skill: 0, catching: 0, dive: 0, cuts: s.cuts, star: false, celebrate: false, receiving: false };
+    this.seen = { ...this.seen, kick: 0, poke: 0, tackle: 0, fall: 0, skill: 0, catching: 0, dive: 0, cuts: s.cuts, star: false, celebrate: false, receiving: false };
     this.lastV = { x: this.agent.vel.x, z: this.agent.vel.z };
     this.ax = this.az = 0;
     this.kneel = 0;
@@ -291,12 +311,13 @@ export class Footballer {
   }
 
   /** Starts a one-off movement so that its contact moment comes `contactIn` seconds from now. */
-  private begin(kind: string, name: string, o: { contactIn?: number; rate?: number; after?: number; mirror?: boolean; fade?: number; from?: number } = {}) {
+  private begin(kind: string, name: string, o: { late?: number; contactIn?: number; rate?: number; after?: number; mirror?: boolean; fade?: number; from?: number } = {}) {
     const clip = this.clip(name);
     let rate = o.rate ?? 1, t = o.from ?? 0;
+    const met = (clip.contact ?? 0) + (o.late ?? 0);
     if (clip.contact !== undefined && o.contactIn !== undefined) {
-      if (clip.contact < o.contactIn * rate) rate = Math.max(0.6, clip.contact / o.contactIn);
-      t = Math.max(0, clip.contact - o.contactIn * rate);
+      if (met < o.contactIn * rate) rate = Math.max(0.6, met / o.contactIn);
+      t = Math.max(0, met - o.contactIn * rate);
     }
     const end = o.after !== undefined && clip.contact !== undefined ? Math.min(clip.duration, clip.contact + o.after * rate) : clip.duration;
     let foot: Action["foot"] = null;
@@ -304,7 +325,7 @@ export class Footballer {
       const planted = feetIn(clip, clip.contact, o.mirror);
       foot = planted === 2 ? "L" : "R";
     }
-    this.action = { kind, clip, t, rate, mirror: Boolean(o.mirror), end, foot };
+    this.action = { kind, clip, t, rate, mirror: Boolean(o.mirror), end, foot, met, hands: kind === "dive" || kind === "catch" ? this.handsIn(clip, met, Boolean(o.mirror)) : null };
     this.handOver(o.fade ?? 0.14);
   }
 
@@ -320,12 +341,14 @@ export class Footballer {
     const a = this.agent, L = this.seen;
     if (a.kick > L.kick + 1e-4) {
       const k = KICKS[a.kickKind];
-      const name = k.clips[this.uses++ % k.clips.length];
+      // (A short swing cannot be stretched to fill a long run-up.)
+      const fit = k.clips.filter((c) => (this.clip(c).contact ?? 0) >= a.contactIn * 0.75), from = fit.length ? fit : k.clips;
+      const name = from[this.uses++ % from.length];
       const clip = this.clip(name);
       // The foot on the ball's side strikes it (mirroring the clip when it uses the other one).
       const right = feetIn(clip, clip.contact ?? 0) !== 2;
       const b = this.local(s.ball.pos);
-      const useLeft = a.kickKind === "header" ? false : b.x > 0.08 || (Math.abs(b.x) <= 0.08 && this.leftFooted);
+      const useLeft = a.kickKind === "header" ? false : a.foot ? a.foot > 0 : b.x > 0.08 || (Math.abs(b.x) <= 0.08 && this.leftFooted);
       this.begin("kick", name, { contactIn: a.contactIn, rate: k.rate, after: k.after, mirror: a.kickKind === "header" ? this.uses % 2 === 0 : right === useLeft, fade: Math.min(0.16, Math.max(0.06, a.contactIn * 0.6)) });
     } else if (a.skill > L.skill + 1e-4) {
       const c = this.clip("spin");
@@ -337,7 +360,8 @@ export class Footballer {
       const name = this.uses++ % 2 ? "fall1" : "fall2";
       this.begin("fall", name, { rate: clamp(this.clip(name).duration / a.fall, 0.9, 1.7), mirror: this.uses % 3 === 0, fade: 0.12 });
     } else if (a.isKeeper && a.dive && !L.dive) {
-      this.begin("dive", "dive", { contactIn: a.contactIn, rate: 1.15, mirror: a.dive < 0, fade: 0.12 });
+      // The lower the ball, the later in the dive the hands meet it: he is nearly down by then.
+      this.begin("dive", "dive", { contactIn: a.contactIn, rate: 1.15, mirror: a.dive < 0, fade: 0.12, late: clamp((1.15 - a.reachY) * 0.3, 0, 0.3) });
     } else if (a.catching > L.catching + 1e-4) {
       const y = a.reachY;
       const name = y < 0.7 ? "scoop" : y > 1.75 ? "catchHigh" : "catch";
@@ -351,7 +375,8 @@ export class Footballer {
       L.receiving = true;
     }
     if (!Number.isFinite(s.arrivalIn)) L.receiving = false;
-    // Things that end early: a dive or a tackle is over when the director moves on.
+    // Things that end early: a dive or a tackle is over when the director moves on; a kick when the ball is gone before it.
+    if (this.action?.kind === "kick" && a.kick === 0 && L.kick > 0.2) this.finish(0.2);
     if (this.action?.kind === "dive" && !a.dive) this.finish(0.4);
     if (this.action && a.star && !L.star) this.finish(0.3);
     if (a.celebrate && !L.celebrate && this.action) this.finish(0.3);
@@ -435,7 +460,8 @@ export class Footballer {
     if (v > top) strideLength *= Math.sqrt(v / top);
     // Slow steps are shorter steps.
     const short = clamp(0.5 + v / 2.4, 0.5, 1);
-    this.stride += (dt * v) / (strideLength * short * this.size);
+    this.cadence = v / (strideLength * short * this.size);
+    this.stride += dt * this.cadence * this.inTime(s);
     const calm = 1 - go * short;
     if (calm > 1e-3) this.standStill(dt, s, calm);
     this.warp += (residual * go - this.warp) * (1 - Math.exp(-dt * 9));
@@ -596,12 +622,17 @@ export class Footballer {
     let main = this.layers[0];
     for (const l of this.layers) if (l.w > main.w) main = l;
     const planted = feetIn(main.clip, main.t, main.mirror);
-    const kicking = this.action?.kind === "kick";
+    const kicking = this.action?.kind === "kick", struck = kicking && this.action!.t >= (this.action!.clip.contact ?? 0);
     // How far a planted foot may trail before it has to let go (longer strides at speed).
     const hold = 0.24 + 0.012 * Math.hypot(this.vf, this.vl);
     const still = !kicking && (this.standing > 0.5 || (this.action !== null && this.action.kind !== "skill"));
     for (const S of ["L", "R"] as const) {
       const f = this.feet[S];
+      if (this.lead?.foot === S && Math.abs(this.lead.t) < 0.1) {
+        // On its way to the ball: it carries no weight now.
+        Object.assign(f, { on: false, dx: 0, dz: 0, step: 0 });
+        continue;
+      }
       const ankle = this.skeleton.position(S === "L" ? B.footL : B.footR);
       const heel = this.heel(S), ball = this.skeleton.ballOfFoot(S);
       const hh = heel[1] - HEEL_Y, bh = ball[1] - this.skeleton.joints[B.toeL][1];
@@ -624,6 +655,13 @@ export class Footballer {
           f.toe = toe;
           f.x = at.x + f.dx;
           f.z = at.z + f.dz;
+          if (kicking && !struck) {
+            // The last stride before a kick is a long one: the body arrives over the foot at the strike.
+            const left = ((this.action!.clip.contact ?? 0) - this.action!.t) / this.action!.rate, { vel } = this.agent;
+            const k = Math.min(0.5 * left, 0.22 / Math.max(1e-3, Math.hypot(vel.x, vel.z)));
+            f.x += vel.x * k;
+            f.z += vel.z * k;
+          }
         }
         f.dx = f.x - at.x;
         f.dz = f.z - at.z;
@@ -636,7 +674,7 @@ export class Footballer {
           const ex = f.dx * (1 - hold / l), ez = f.dz * (1 - hold / l);
           f.dx -= ex;
           f.dz -= ez;
-          if (kicking && Math.hypot(this.shift.x + ex, this.shift.z + ez) < 0.5) {
+          if (struck && Math.hypot(this.shift.x + ex, this.shift.z + ez) < 0.5) {
             // Planted for a kick: the body pivots over the foot.
             this.shift.x += ex;
             this.shift.z += ez;
@@ -691,26 +729,150 @@ export class Footballer {
     }
   }
 
-  /** The kicking foot goes to the ball for the strike. */
-  private meetBall(s: Surroundings) {
-    const act = this.action;
-    if (act?.kind === "kick" && this.agent.kickKind === "header") return this.headBall(act, s);
-    if (!act || !act.foot || act.clip.contact === undefined) return;
-    const t = (act.t - act.clip.contact) / act.rate; // seconds from the strike
-    const w = t < 0 ? smooth(-0.13, -0.015, t) : 1 - smooth(0.0, 0.1, t);
-    if (w <= 0.01) return;
-    const b = this.toModel(s.ball.pos.x, s.ball.pos.z);
-    if (t >= 0.02) return; // the ball is on its way
-    const toe = this.skeleton.ballOfFoot(act.foot);
-    const foot = this.skeleton.position(act.foot === "L" ? B.footL : B.footR);
-    let dx = b.x - toe[0], dy = Math.max(0.06, s.ball.y / this.size - 0.04) - toe[1], dz = b.z - 0.17 - toe[2];
-    const l = Math.hypot(dx, dy, dz);
-    if (l > 0.55) {
-      dx *= 0.55 / l;
-      dy *= 0.55 / l;
-      dz *= 0.55 / l;
+  /** Strides a little longer or shorter, so that a foot comes through just when the ball is there. */
+  private inTime(s: Surroundings) {
+    const left = s.touch?.in ?? 0;
+    if (left < 0.04 || left > 0.75 || this.cadence < 0.7) return 1;
+    // Half a stride takes the other foot through: which of the two is nearer?
+    const at = (this.stride + this.cadence * left - THROUGH) * 2, off = (Math.round(at) - at) / 2;
+    return clamp(1 + off / (this.cadence * left), 0.75, 1.3);
+  }
+
+  /** Which foot is best placed for a ball at this place (his own space), `left` seconds from now. */
+  private footFor(x: number, left: number): "L" | "R" {
+    const cost = (side: number) => {
+      const p = this.stride + this.cadence * left - THROUGH - (side > 0 ? 0 : 0.5), off = Math.abs(p - Math.round(p));
+      return Math.abs(x - side * 0.12) + (this.standing > 0.5 ? 0 : 1.6 * off);
+    };
+    return cost(1) <= cost(-1) ? "L" : "R";
+  }
+
+  /** Follows the match's plan for the next contact of foot and ball. */
+  private reachFor(dt: number, s: Surroundings) {
+    const a = this.agent, act = this.action, T = s.touch ?? null, L = this.seen;
+    const jab = (a.poke ?? 0) > L.poke + 1e-4;
+    L.poke = a.poke ?? 0;
+    if (act?.kind === "kick") {
+      if (!act.foot || act.clip.contact === undefined) {
+        this.lead = null;
+        return;
+      }
+      if (this.lead?.act !== act) this.lead = { foot: act.foot, t: 0, from: 0.2, way: 0, act, dx: 0, dy: 0, dz: 0 };
+      this.lead.t = (act.t - act.clip.contact) / act.rate;
+      if (this.lead.t <= 0) this.lead.way = T ? T.way : (a.aim ?? a.facing);
+    } else if (act?.kind === "tackle") {
+      // The leg stretched out in front goes for the ball while it is near.
+      const foot = act.mirror ? "L" : "R", toe = this.skeleton.ballOfFoot(foot), b = this.toModel(s.ball.pos.x, s.ball.pos.z);
+      const far = Math.hypot(b.x - toe[0], b.z - toe[2]), w = act.t < 0.12 || s.ball.held || s.ball.y > 0.8 || b.z < 0.2 ? 0 : 1 - smooth(0.5, 1.3, far);
+      this.lead = w > 0.01 ? { foot, t: 0, from: 0.1, way: a.facing, act, dx: 0, dy: 0, dz: 0, w } : null;
+    } else if (act && act.kind !== "receive" && act.kind !== "skill") this.lead = null;
+    else {
+      let l = this.lead;
+      const at = T && T.in < LEAD ? T.in : jab ? a.contactIn : null, way = T ? T.way : Math.atan2(a.pos.z - s.ball.pos.z, s.ball.pos.x - a.pos.x);
+      if (at !== null && (!l || l.t > 0.04 || l.act)) {
+        const b = this.local(this.meeting(s, at));
+        // (The foot that has just been there needs a moment to come back.)
+        l = this.lead = { foot: this.footFor(b.x, at), t: -at, from: Math.max(at, 0.07), way, act: null, dx: 0, dy: 0, dz: 0 };
+      } else if (at !== null && l) Object.assign(l, { t: -at, way });
+      else if (l) l.t += dt;
     }
-    this.skeleton.reach(this.pose, act.foot, [foot[0] + dx * w, foot[1] + dy * w, foot[2] + dz * w]);
+    if (this.lead && this.lead.t > AFTER + 0.06) this.lead = null;
+  }
+
+  /** Where the ball will be in `left` seconds, as seen from where he will be then. */
+  private meeting(s: Surroundings, left: number) {
+    const { vel } = this.agent, b = s.ball;
+    return { x: b.pos.x + (b.vel.x - vel.x) * left, z: b.pos.z + (b.vel.z - vel.z) * left };
+  }
+
+  /** The foot goes to the ball, for a kick and for every touch on the run; then it swings back into its own movement. */
+  private meetBall(s: Surroundings) {
+    const act = this.action, l = this.lead;
+    if (act?.kind === "kick" && this.agent.kickKind === "header") return this.headBall(act, s);
+    if (!l) return;
+    const w = l.w ?? (l.t < 0 ? smooth(-l.from, -0.012, l.t) : 1 - smooth(0.02, l.act ? AFTER + 0.06 : AFTER, l.t));
+    if (w <= 0.01) return;
+    const left = l.foot === "L", foot = left ? B.footL : B.footR, ankle = this.skeleton.position(foot);
+    if (l.t < 0.5 / 60) {
+      const m = this.meeting(s, Math.max(0, -l.t)), b = this.toModel(m.x, m.z), high = s.ball.y / this.size;
+      const toe = this.skeleton.ballOfFoot(l.foot);
+      const c = Math.cos(l.way - this.agent.facing), n = Math.sin(l.way - this.agent.facing); // the way the ball goes: n to his left, c ahead
+      // The part of the foot that meets it: the tip of the boot straight on, the middle of the foot with the inside.
+      const fx = toe[0] - ankle[0], fz = toe[2] - ankle[2], fl = Math.hypot(fx, fz) || 1, k = 0.5 + 0.8 * Math.abs((fx * n + fz * c) / fl);
+      // Behind the ball; to stop it or drag it back the sole goes on top of it.
+      const d = Math.hypot(b.x, b.z) || 1, back = l.act ? 0 : clamp(-(b.x * n + b.z * c) / d, 0, 1), off = BOOT * (1 - 0.75 * back);
+      let dx = b.x - n * off - ankle[0] - fx * k, dz = b.z - c * off - ankle[2] - fz * k;
+      let dy = Math.max(0.05, high - 0.03) + back * 0.13 - ankle[1] - (toe[1] - ankle[1]) * k;
+      const far = Math.hypot(dx, dy, dz), most = l.act ? 0.6 : 0.75;
+      if (far > most) {
+        dx *= most / far;
+        dy *= most / far;
+        dz *= most / far;
+      }
+      l.dx = dx;
+      l.dy = dy;
+      l.dz = dz;
+    }
+    this.stretch(left, ankle[0] + l.dx * w, ankle[1] + l.dy * w, ankle[2] + l.dz * w);
+  }
+
+  /** Leads an ankle to a point; when the leg is too short the hips go along, over the other foot. */
+  private stretch(left: boolean, x: number, y: number, z: number) {
+    const sk = this.skeleton, hip = left ? B.thighL : B.thighR, h = sk.position(hip), leg = 0.985 * (Math.hypot(...bone(sk, hip + 1)) + Math.hypot(...bone(sk, hip + 2)));
+    const vx = x - h[0], vy = y - h[1], vz = z - h[2], far = Math.hypot(vx, vy, vz);
+    if (far > leg) {
+      const k = Math.min(far - leg, 0.14) / far, other = sk.position(left ? B.footR : B.footL), { p } = this.pose;
+      p[0] += vx * k;
+      p[1] += vy * k;
+      p[2] += vz * k;
+      sk.solve(this.pose);
+      sk.reach(this.pose, left ? "R" : "L", other);
+    }
+    sk.reach(this.pose, left ? "L" : "R", [x, y, z]);
+  }
+
+  /** Where the middle of the two hands is at a moment of a clip (his own space). */
+  private handsIn(clip: Clip, t: number, mirror: boolean): [number, number, number] {
+    this.mixer.begin();
+    this.mixer.add(clip, t, 1, mirror);
+    this.skeleton.solve(this.mixer.end());
+    const l = this.skeleton.position(B.handL), r = this.skeleton.position(B.handR);
+    return [(l[0] + r[0]) / 2, (l[1] + r[1]) / 2, (l[2] + r[2]) / 2];
+  }
+
+  /** A goalkeeper gets his hands to the ball: he throws himself at it with the whole body, and the arms do the rest. */
+  private save(s: Surroundings) {
+    const act = this.action;
+    if (!act?.hands) return;
+    const t = (act.t - act.met) / act.rate, mine = s.ball.held && s.onBall;
+    const near = t < 0 ? smooth(-0.3, 0, t) : 1 - smooth(0.25, 0.8, t);
+    if (near <= 0.01) return;
+    if (t < 0.5 / 60 && !mine) {
+      const left = Math.max(0, -t), m = this.meeting(s, left), b = this.toModel(m.x, m.z), y = Math.max(0.12, s.ball.y + s.ball.vy * left - 4.9 * left * left) / this.size;
+      const dx = b.x - act.hands[0], dy = y - act.hands[1], dz = b.z - 0.08 - act.hands[2], far = Math.hypot(dx, dy, dz), k = far > 0.75 ? 0.75 / far : 1;
+      this.leap.x = dx * k;
+      this.leap.y = dy * k;
+      this.leap.z = dz * k;
+    }
+    const { p } = this.pose;
+    p[0] += this.leap.x * near;
+    p[2] += this.leap.z * near;
+    p[1] = Math.max(0.2, p[1] + this.leap.y * near * (act.kind === "dive" ? 1 : 0.6));
+    this.skeleton.solve(this.pose);
+    if (act.kind === "dive") this.liftOut();
+    else for (const S of ["L", "R"] as const) {
+      // On his feet: they stay on the grass.
+      const f = this.skeleton.position(S === "L" ? B.footL : B.footR);
+      if (f[1] < this.skeleton.ankle) this.skeleton.reach(this.pose, S, [f[0], this.skeleton.ankle, f[2]]);
+    }
+    const w = mine ? 0 : t < 0 ? smooth(-0.2, -0.02, t) : 1 - smooth(0.02, 0.16, t);
+    if (w <= 0.01) return;
+    const m = this.meeting(s, Math.max(0, -t)), b = this.toModel(m.x, m.z), y = s.ball.y / this.size;
+    for (const S of ["L", "R"] as const) {
+      const h = this.skeleton.position(S === "L" ? B.handL : B.handR), side = S === "L" ? 0.1 : -0.1;
+      const v = [b.x + side - h[0], y - h[1], b.z - 0.08 - h[2]], far = Math.hypot(...v), k = (far > 0.6 ? 0.6 / far : 1) * w;
+      this.skeleton.grasp(this.pose, S, [h[0] + v[0] * k, h[1] + v[1] * k, h[2] + v[2] * k]);
+    }
   }
 
   /** A header: he gets his forehead to the ball (a longer leap, a step across), then lands. */
@@ -753,6 +915,9 @@ export class Footballer {
     this.hands = { x: at.x, y: Math.max(0.11, ((l[1] + r[1]) / 2 - 0.02 + 0.09 * this.overhead) * this.size), z: at.z };
   }
 }
+
+/** A bone's length and direction in the rest pose. */
+const bone = (sk: Skeleton, b: number) => [sk.offset[b * 3], sk.offset[b * 3 + 1], sk.offset[b * 3 + 2]] as const;
 
 /* --------------------------------------------------------- posed by hand */
 

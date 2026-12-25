@@ -303,9 +303,9 @@ export default function Arena3D(props: ArenaProps) {
         </div>
       )}
 
-      {/* In a celebration it goes below the scorer: his face is the picture. */}
+      {/* A goal is announced at the bottom, from the first moment to the last: above it is the scorer's face. */}
       {banner && (
-        <div className={cn("pointer-events-none absolute inset-x-0 flex flex-col items-center gap-2", graphics.shot === "celebrate" ? "bottom-[6%]" : "top-[28%]")}>
+        <div className={cn("pointer-events-none absolute inset-x-0 flex flex-col items-center gap-2", banner.tone === "goal" ? "bottom-[6%]" : "top-[28%]")}>
           <span
             key={banner.id}
             className={

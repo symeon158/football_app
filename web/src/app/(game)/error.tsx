@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useEffect } from "react";
 
 import { Button, buttonVariants } from "@/components/ui/button";
+import { reloadIfOutdated } from "@/lib/outdated";
 
 /**
  * Catches unexpected failures in any game page (e.g. a transient database
@@ -13,7 +14,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
  */
 export default function GameError({ error, retry }: { error: unknown; retry: () => void }) {
   useEffect(() => {
-    console.error(error);
+    if (!reloadIfOutdated(error)) console.error(error);
   }, [error]);
 
   return (

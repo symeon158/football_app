@@ -8,7 +8,7 @@
     "start": "next start",
     "lint": "eslint",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "next typegen && tsc --noEmit",
     "smoke": "node scripts/smoke.mjs",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "smoke:account": "node scripts/smoke-account.mjs",

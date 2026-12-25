@@ -65,6 +65,9 @@ export class MatchSound {
       case "net":
         this.burst(now, 0.25, 300, 0.35, "lowpass");
         break;
+      case "post":
+        this.ring(now);
+        break;
       case "save":
         this.burst(now, 0.12, 200, 0.6, "lowpass");
         this.swell(now + 0.05, 1.2, 700, 0.3);
@@ -104,6 +107,21 @@ export class MatchSound {
     lfo.start(t);
     lfo.stop(t + dur);
     gain.connect(this.master!);
+  }
+
+  /** The ball against the woodwork: a short metallic ring. */
+  private ring(t: number) {
+    const ctx = this.ctx!;
+    for (const [f, level, dur] of [[392, 0.3, 0.5], [1046, 0.14, 0.32], [1763, 0.07, 0.2]] as const) {
+      const o = ctx.createOscillator(), gain = ctx.createGain();
+      o.frequency.value = f;
+      gain.gain.setValueAtTime(level, t);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + dur);
+      o.connect(gain).connect(this.master!);
+      o.start(t);
+      o.stop(t + dur);
+    }
+    this.burst(t, 0.06, 1200, 0.5, "lowpass");
   }
 
   private burst(t: number, dur: number, freq: number, level: number, type: BiquadFilterType) {

@@ -5,9 +5,10 @@
  */
 import * as THREE from "three";
 
-import type { Agent, Director, Vec } from "@/lib/match3d/director";
+import type { Agent, Vec } from "@/lib/match3d/director";
 import { Footballer, type Surroundings } from "@/lib/match3d/footballer";
 import { B, BONES, type Skeleton } from "@/lib/match3d/motion";
+import type { Stage } from "@/lib/match3d/stage";
 
 import { hash, kitsFor, paintKit, paintPrints, PRINT, type Kit } from "./kits";
 import type { Head, Squad } from "./squad";
@@ -219,7 +220,7 @@ export class People {
 
   constructor(
     private readonly squad: Squad,
-    private readonly director: Director,
+    private readonly stage: Stage,
     o: PeopleOptions,
   ) {
     const kits = (this.kits = kitsFor(o.homeTeam, o.awayTeam, o.homeColor, o.awayColor));
@@ -232,7 +233,7 @@ export class People {
       awayKeeper: keep(paintKit(kits.awayKeeper, o.awayTeam, px)),
       referee: keep(paintKit(kits.referee, "", 512, false)),
     };
-    const team = (side: "home" | "away") => director.agents.filter((a) => a.side === side);
+    const team = (side: "home" | "away") => stage.agents.filter((a) => a.side === side);
     const prints = (this.prints = { home: keep(paintPrints(team("home"), px)), away: keep(paintPrints(team("away"), px)) });
     const heads = squad.heads.length;
     const faces = { home: pickHeads(team("home").map((a) => a.name), heads), away: pickHeads(team("away").map((a) => a.name), heads) };
@@ -263,7 +264,7 @@ export class People {
       team(side).forEach((a, i) => add(a, a.isKeeper ? `${side}Keeper` : side, faces[side][i], prints[side], i));
     // The referee gets a face nobody else is wearing, if there is one left.
     const free = [...Array(heads).keys()].find((i) => !faces.home.includes(i) && !faces.away.includes(i));
-    add(director.referee, "referee", free ?? hash(o.homeTeam) % heads, null, 0);
+    add(stage.referee, "referee", free ?? hash(o.homeTeam) % heads, null, 0);
 
     const blob = keep(blobTexture());
     const geo = keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
@@ -272,13 +273,13 @@ export class People {
     this.blobs.frustumCulled = false;
     this.blobs.renderOrder = 1;
     this.group.add(this.blobs);
-    this.around = { ball: director.ball, onBall: false, arrivalIn: Infinity, cuts: 0, scene: "play", dejected: false };
+    this.around = { ball: stage.ball, onBall: false, arrivalIn: Infinity, cuts: 0, scene: "play", dejected: false };
   }
 
   /** A substitute has come on for player `i`: his name on the shirt, and another face. */
   substituted(i: number) {
     const p = this.persons[i], side = p.agent.side;
-    const mates = this.director.agents.filter((a) => a.side === side);
+    const mates = this.stage.agents.filter((a) => a.side === side);
     const fresh = paintPrints(mates, this.px); // the names of the whole team are one picture
     this.prints[side].image = fresh.image;
     this.prints[side].needsUpdate = true;
@@ -300,7 +301,7 @@ export class People {
 
   /** Everybody lives through `dt` seconds of match time; their poses are worked out when `shown` (once a picture). */
   update(dt: number, shown: boolean) {
-    const d = this.director, s = this.around;
+    const d = this.stage, s = this.around;
     s.ball = d.ball;
     s.cuts = d.cuts;
     s.scene = d.liningUp ? "line-up" : "play";
@@ -347,7 +348,7 @@ export class People {
       return { k, off: Math.abs((q.x - a.x) * dz - (q.z - a.z) * dx) / Math.sqrt(l) };
     };
     for (const p of this.persons) {
-      if (p.agent === this.director.referee) p.root.visible = false;
+      if (p.agent === this.stage.referee) p.root.visible = false;
       if (p.agent.side === hero.side) continue;
       for (const to of [hero.pos, goal]) {
         const { k, off } = between(eye, to, p.agent.pos);

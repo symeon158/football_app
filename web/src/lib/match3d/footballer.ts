@@ -113,6 +113,8 @@ export class Footballer {
   private seen = { kick: 0, tackle: 0, fall: 0, skill: 0, catching: 0, dive: 0, cuts: 0, star: false, celebrate: false, receiving: false, scene: "" };
   private uses: number;
   private armsOut = 0;
+  /** A throw-in: how far the arms with the ball are above his head (0–1). */
+  private overhead = 0;
   private kneel = 0;
   private hands: { x: number; y: number; z: number } | null = null;
   private leap = { x: 0, y: 0, z: 0 };
@@ -224,6 +226,7 @@ export class Footballer {
     this.lastV = { x: this.agent.vel.x, z: this.agent.vel.z };
     this.ax = this.az = 0;
     this.kneel = 0;
+    this.overhead = s.ball.held && s.onBall && !this.agent.isKeeper ? 1 : 0;
     this.chest = this.chestW = 0;
     this.shift.x = this.shift.z = 0;
     for (const f of [this.feet.L, this.feet.R]) Object.assign(f, { on: false, dx: 0, dz: 0, step: 0 });
@@ -499,6 +502,10 @@ export class Footballer {
     if ((this.action?.kind === "celebrate" && (!a.celebrate || v > 1.3)) || (this.action?.kind === "dejected" && v > 1.0)) this.finish(0.3);
     if (this.armsOut > 0.01) blendPose(this.target, wings(this.agent.seed + this.stride), this.armsOut, this.target, ARMS);
     if (this.kneel > 0.01) blendPose(this.target, KNEEL, this.kneel, this.target);
+    // A throw-in: both hands on the ball, above and behind the head; he lets go and the arms swing down.
+    const up = s.ball.held && s.onBall && !a.isKeeper ? 1 : 0;
+    this.overhead += (up - this.overhead) * (1 - Math.exp(-dt * 8));
+    if (this.overhead > 0.01) blendPose(this.target, OVERHEAD, this.overhead, this.target, ARMS);
     // Chest control: arms out, chest up, leaning back to cushion the ball.
     this.chest = Math.max(0, this.chest - dt);
     this.chestW += ((this.chest > 0 ? 1 : 0) - this.chestW) * (1 - Math.exp(-dt * 11));
@@ -732,7 +739,7 @@ export class Footballer {
     this.skeleton.solve(this.pose);
   }
 
-  /** Where the hands are, for a ball held by the goalkeeper. */
+  /** Where the hands are, for a ball held by the goalkeeper or by the man who throws it in. */
   private hold(s: Surroundings) {
     if (!s.ball.held || !s.onBall) {
       this.hands = null;
@@ -741,8 +748,9 @@ export class Footballer {
     const l = this.skeleton.position(B.handL), r = this.skeleton.position(B.handR);
     const q = this.skeleton.wq, o = B.chest * 4;
     const fz = 1 - 2 * (q[o] ** 2 + q[o + 1] ** 2), fx = 2 * (q[o] * q[o + 2] + q[o + 3] * q[o + 1]);
-    const at = this.toWorld((l[0] + r[0]) / 2 + fx * 0.1, (l[2] + r[2]) / 2 + fz * 0.1);
-    this.hands = { x: at.x, y: Math.max(0.11, ((l[1] + r[1]) / 2 - 0.02) * this.size), z: at.z };
+    const off = 0.1 * (1 - this.overhead); // in front of the chest, or on top of the hands
+    const at = this.toWorld((l[0] + r[0]) / 2 + fx * off, (l[2] + r[2]) / 2 + fz * off);
+    this.hands = { x: at.x, y: Math.max(0.11, ((l[1] + r[1]) / 2 - 0.02 + 0.09 * this.overhead) * this.size), z: at.z };
   }
 }
 
@@ -765,6 +773,7 @@ function pose(turns: Partial<Record<keyof typeof B, [number, number, number]>>, 
   return p;
 }
 
+const OVERHEAD = pose({ clavL: [0, 0, 0.3], armL: [-0.15, 0, 1.95], foreL: [-0.5, 0, 0.55], clavR: [0, 0, -0.3], armR: [-0.15, 0, -1.95], foreR: [-0.5, 0, -0.55] });
 const WINGS_LOW = pose({ armL: [-0.25, 0, 0.35], foreL: [-0.3, -0.5, 0.1], armR: [-0.25, 0, -0.35], foreR: [-0.3, 0.5, -0.1] });
 const WINGS = pose({ clavL: [0, 0, 0.08], armL: [0, -0.1, 0.72], foreL: [0, -0.25, 0.1], clavR: [0, 0, -0.08], armR: [0, 0.1, -0.72], foreR: [0, 0.25, -0.1] });
 /** Arms out like an aeroplane, tilting a little from side to side. */

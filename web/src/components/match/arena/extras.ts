@@ -1,10 +1,11 @@
 /**
- * The ball, the streak behind a hard shot, the name over the player on the ball, and the confetti
- * after a goal. Browser-only (three.js).
+ * The ball, the streak behind a hard shot, the name over the player on the ball (or the one the
+ * user steers), the rings under their feet, and the confetti after a goal. Browser-only (three.js).
  */
 import * as THREE from "three";
 
-import type { Director, Vec } from "@/lib/match3d/director";
+import type { Vec } from "@/lib/match3d/director";
+import type { Stage } from "@/lib/match3d/stage";
 
 /** A real ball has a radius of 11 cm; a touch more reads better on a screen. */
 export const BALL_R = 0.125;
@@ -83,8 +84,8 @@ export class MatchBall {
   }
 
   /** `hands`: where a goalkeeper holds it. `px`: metres per pixel at the ball (it never gets smaller than a few pixels). */
-  update(dt: number, director: Director, hands: { x: number; y: number; z: number } | null, px: number) {
-    const b = director.ball, r = Math.max(BALL_R, Math.min(0.24, px * 3.4));
+  update(dt: number, stage: Stage, hands: { x: number; y: number; z: number } | null, px: number) {
+    const b = stage.ball, r = Math.max(BALL_R, Math.min(0.24, px * 3.4));
     if (hands) this.at.set(hands.x, hands.y, hands.z);
     else this.at.set(b.pos.x, Math.max(r, b.y + (r - 0.11)), b.pos.z);
     const dx = this.at.x - this.last.x, dz = this.at.z - this.last.z, d = Math.hypot(dx, dz);
@@ -170,6 +171,47 @@ export class Streak {
   }
 }
 
+/* ------------------------------------------------------------------- rings */
+
+/** On the grass, in a match played by hand: a ring under the player the user steers, a small one under the team-mate his pass would go to. */
+export class Marks {
+  readonly group = new THREE.Group();
+  private readonly me = ring(0.5, 0.64, "#ffd34d", 0.95);
+  private readonly mate = ring(0.4, 0.48, "#ffffff", 0.75);
+  private t = 0;
+
+  constructor() {
+    this.group.add(this.me, this.mate);
+    this.group.visible = false;
+  }
+
+  update(stage: Stage, dt: number) {
+    const p = stage.pointer, me = p ? stage.agents[p.player] : null, mate = p && p.mate >= 0 ? stage.agents[p.mate] : null;
+    this.group.visible = me !== null;
+    this.mate.visible = mate !== null;
+    this.t += dt;
+    if (me) this.me.position.set(me.pos.x, 0.03, me.pos.z);
+    if (mate) this.mate.position.set(mate.pos.x, 0.03, mate.pos.z);
+    this.me.scale.setScalar(1 + 0.05 * Math.sin(this.t * 6));
+  }
+
+  dispose() {
+    for (const m of [this.me, this.mate]) {
+      m.geometry.dispose();
+      m.material.dispose();
+    }
+  }
+}
+
+function ring(inner: number, outer: number, colour: string, opacity: number) {
+  const m = new THREE.Mesh(
+    new THREE.RingGeometry(inner, outer, 48).rotateX(-Math.PI / 2),
+    new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity, depthWrite: false, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4 }),
+  );
+  m.renderOrder = 3;
+  return m;
+}
+
 /* ---------------------------------------------------------------- name tag */
 
 const TAG = { w: 512, h: 144 };
@@ -208,7 +250,7 @@ function tagPicture(name: string, colour: string) {
   return t;
 }
 
-/** The name over the player on the ball. */
+/** The name over the player on the ball; in a match played by hand, over the player under control. */
 export class NameTag {
   readonly sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
   private readonly pictures = new Map<string, THREE.Texture>();
@@ -222,8 +264,8 @@ export class NameTag {
   }
 
   /** `height`: how many metres tall the label must be to stay readable. */
-  update(dt: number, director: Director, on: boolean, head: (i: number, out: THREE.Vector3) => THREE.Vector3, heightAt: (p: THREE.Vector3) => number, part: number) {
-    const i = director.ball.owner, a = i === null ? null : director.agents[i];
+  update(dt: number, stage: Stage, on: boolean, head: (i: number, out: THREE.Vector3) => THREE.Vector3, heightAt: (p: THREE.Vector3) => number, part: number) {
+    const i = stage.pointer === undefined ? stage.ball.owner : (stage.pointer?.player ?? null), a = i === null ? null : stage.agents[i];
     this.o = Math.max(0, Math.min(1, this.o + (a && on ? dt * 7 : -dt * 5)));
     const s = this.sprite;
     s.visible = this.o > 0.02 && Boolean(a);
@@ -268,17 +310,17 @@ export class Confetti {
     this.mesh.visible = false;
   }
 
-  update(director: Director, eye: THREE.Vector3) {
-    const t = director.sinceGoal, m = this.mesh;
+  update(stage: Stage, eye: THREE.Vector3) {
+    const t = stage.sinceGoal, m = this.mesh;
     m.visible = t < 7;
     if (!m.visible) return;
-    if (this.side !== director.possession || !m.instanceColor) {
-      this.side = director.possession;
-      const c = new THREE.Color(), palette = [this.colours[director.possession], "#ffffff", this.colours[director.possession], "#ffd34d"];
+    if (this.side !== stage.possession || !m.instanceColor) {
+      this.side = stage.possession;
+      const c = new THREE.Color(), palette = [this.colours[stage.possession], "#ffffff", this.colours[stage.possession], "#ffd34d"];
       for (let i = 0; i < PIECES; i++) m.setColorAt(i, c.set(palette[i % palette.length]));
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     }
-    const p = director.party ?? this.spot;
+    const p = stage.party ?? this.spot;
     this.spot = p;
     this.seeds.forEach((s, i) => {
       const y = 1.5 + s.y * 13 - t * 1.7 * s.v;

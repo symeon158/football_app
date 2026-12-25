@@ -11,6 +11,7 @@ test("mobile: every game screen fits the phone width", async ({ page }) => {
     ["/marketplace", "players for sale"],
     ["/stadium", "Construction history"],
     ["/matches", "Season record"],
+    ["/matches/play", "you move the players"],
     ["/challenges", "Daily challenges"],
     ["/leaderboards", "Top managers"],
     ["/profile", "Badges"],
@@ -32,6 +33,26 @@ test("mobile: tap-to-place in the team builder", async ({ page }) => {
   await page.locator('[aria-label^="GK: "]').first().tap();
   await expect(page.locator(`[aria-label^="GK: ${name},"]`)).toHaveCount(1);
   await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible(); // sticky save bar
+});
+
+test("mobile: a match played by hand fills the screen, with a stick and buttons", async ({ page }) => {
+  test.setTimeout(240_000);
+  await signUp(page, "mob");
+  await page.goto("/matches/play?minutes=0.3");
+  const match = page.getByRole("region", { name: "Match", exact: true });
+  await match.getByRole("button", { name: "Kick off" }).tap({ timeout: 90_000 });
+  await expect(match).toHaveAttribute("data-state", "restart", { timeout: 60_000 });
+  const box = (await match.boundingBox())!, view = page.viewportSize()!;
+  expect(box).toMatchObject({ x: 0, y: 0, width: view.width });
+  expect(box.height).toBeGreaterThanOrEqual(view.height - 1); // no menu under the thumbs
+  await expect(match.getByRole("group", { name: /^Stick/ })).toBeVisible();
+  await expect(async () => {
+    await match.getByRole("button", { name: "B: Pass" }).tap();
+    await expect(match).toHaveAttribute("data-state", "play", { timeout: 3_000 });
+  }).toPass({ timeout: 60_000 });
+  await match.getByRole("button", { name: "Pause" }).tap();
+  await expect(match.getByRole("link", { name: "Leave the match" })).toBeVisible();
+  expect(await noHorizontalOverflow(page), "the match overflows horizontally").toBeLessThanOrEqual(0);
 });
 
 test("mobile: the match starts on the screen, not above it", async ({ page }) => {

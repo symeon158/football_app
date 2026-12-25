@@ -74,9 +74,12 @@ export type Ball = {
 export type HighlightKind = "goal" | "save" | "miss" | "blocked";
 export type Highlight = { kind: HighlightKind; side: Side; scorer: string | null; penalty: boolean };
 
-/** "line-up": the teams side by side before the match; "kickoff": the first whistle, seen from the centre circle. */
-export type CameraMode = "broadcast" | "shot" | "celebrate" | "replay" | "line-up" | "kickoff";
-export type SoundCue = "kick" | "whistle" | "whistle-long" | "roar" | "groan" | "save" | "net";
+/**
+ * "line-up": the teams side by side before the match; "kickoff": the first whistle, seen from the
+ * centre circle; "penalty": from behind the taker (only in a match played by hand).
+ */
+export type CameraMode = "broadcast" | "shot" | "celebrate" | "replay" | "line-up" | "kickoff" | "penalty";
+export type SoundCue = "kick" | "whistle" | "whistle-long" | "roar" | "groan" | "save" | "net" | "post";
 
 export const PITCH = { halfLength: 52.5, halfWidth: 34, goalHalf: 3.66, goalHeight: 2.44, penaltySpot: 41.5 } as const;
 export const BALL_REST = 0.11;

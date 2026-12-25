@@ -1,0 +1,40 @@
+import type { Agent, Ball, CameraMode, Side, Vec } from "./director";
+
+/**
+ * What the 3D view needs to know to show a match, whoever is behind it: the `Director`, who acts out
+ * results from the server, or a `Game` that the user plays by hand (lib/play).
+ */
+export interface Stage {
+  /** 22 players: the home side first, each side in formation order (the goalkeeper is number 0). */
+  readonly agents: Agent[];
+  readonly referee: Agent;
+  readonly ball: Ball;
+  readonly camera: CameraMode;
+  readonly possession: Side;
+  /** Seconds since the last goal; large when none. */
+  readonly sinceGoal: number;
+  /** Grows by one whenever the picture cuts to somewhere else. */
+  readonly cuts: number;
+  /** The player a pass is travelling to (−1 when none), and the seconds until he meets it. */
+  readonly receiver: number;
+  readonly arrivalIn: number;
+  /** Slow motion (1 = normal). */
+  readonly timeScale: number;
+  readonly liningUp: boolean;
+  readonly inFocus: boolean;
+  /** A shot is flying fast. */
+  readonly ballFast: boolean;
+  /** The player the pictures are about, and the corner flag he celebrates at. */
+  readonly hero: Agent | null;
+  readonly party: Vec | null;
+  carrier(): Agent | null;
+  /** Only in a match played by hand: the player the user steers. */
+  readonly pointer?: Pointer | null;
+}
+
+export type Pointer = {
+  /** Index of the player under control. */
+  player: number;
+  /** The team-mate a pass would go to right now (−1 when none). */
+  mate: number;
+};

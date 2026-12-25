@@ -305,6 +305,8 @@ const keyMatch = centre.match(/name="key" value="([^"]+)"/);
 check("kick-off form carries a server-rendered idempotency key", Boolean(keyMatch));
 const { data: activeTeam } = await sb.from("teams").select("id").eq("is_active", true).single();
 const balBeforeMatch = (await sb.from("wallets").select("balance").single()).data.balance;
+const byHand = visibleText(await (await get("/matches/play")).text());
+check("the match played by hand is offered and opens", centre.includes("/matches/play") && byHand.includes("you move the players") && !byHand.includes("isn't complete"));
 const kick = await submitForm("/matches", { teamId: activeTeam.id, tactic: "attacking", difficulty: "easy", key: keyMatch[1] });
 const matchUrl = kick.headers.get("location") ?? "";
 const matchId = matchUrl.match(/\/matches\/([0-9a-f-]{36})/)?.[1];

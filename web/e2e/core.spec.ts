@@ -136,6 +136,51 @@ test.describe("Football Legends — core journeys", () => {
     expect(await coinBalance(page)).toBeGreaterThan(1000);
   });
 
+  test("play it yourself: the keyboard moves the match, it can be paused, and it ends without coins", async ({ page }) => {
+    test.setTimeout(300_000); // without a graphics card (GitHub) the pictures come very slowly
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await signUp(page);
+    const coins = await coinBalance(page);
+    await page.goto("/matches");
+    await page.getByRole("link", { name: /Play it yourself/ }).click();
+    await page.waitForURL("**/matches/play");
+    await page.goto("/matches/play?minutes=0.3"); // the shortest of matches
+    const match = page.getByRole("region", { name: "Match", exact: true });
+    const state = (name: string) => expect(match).toHaveAttribute("data-state", name, { timeout: 90_000 });
+    await match.getByRole("button", { name: "Kick off" }).click({ timeout: 90_000 }); // the stadium is ready
+    await state("ceremony");
+    await state("restart");
+    await expect(match.getByText("Press B to pass and start")).toBeVisible();
+    // The kick-off waits for the user (for nine seconds of the match): B passes the ball.
+    await expect(async () => {
+      await page.keyboard.press("b", { delay: 120 });
+      await expect(match).toHaveAttribute("data-state", "play", { timeout: 3_000 });
+    }).toPass({ timeout: 60_000 });
+
+    await page.keyboard.press("p");
+    await expect(match.getByRole("dialog", { name: "Paused" })).toBeVisible();
+    const minute = await match.getAttribute("data-minute");
+    await page.waitForTimeout(1500);
+    expect(await match.getAttribute("data-minute")).toBe(minute);
+    await match.getByRole("button", { name: "Go on" }).click();
+    await page.keyboard.down("ArrowRight");
+    await state("half");
+    await page.keyboard.up("ArrowRight");
+    await match.getByRole("button", { name: "Second half" }).click();
+    await state("over");
+    const result = match.getByRole("dialog", { name: "Full time" });
+    await expect(result.getByText(/You win!|You lose|A draw/)).toBeVisible();
+    await expect(result.getByText("Ball possession")).toBeVisible();
+    await result.getByRole("button", { name: "Play again" }).click();
+    await expect(match.getByRole("button", { name: "Kick off" })).toBeEnabled();
+
+    await page.goto("/matches");
+    await expect(page.getByText("No matches yet")).toBeVisible(); // a friendly: nothing is stored, nothing is paid
+    expect(await coinBalance(page)).toBe(coins);
+    expect(errors).toEqual([]);
+  });
+
   test("progression: two matches complete Warm-up, which pays once", async ({ page }) => {
     test.setTimeout(300_000); // two whole matches, with defending moments too
     await signUp(page);

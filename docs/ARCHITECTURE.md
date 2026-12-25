@@ -355,6 +355,17 @@ replay (`data-match-live`) so the reward can't spoil the result.
   - The 3D view acts the button out at once (`Director.commit`): a struck shot slows near goal until the result steers it to goal, save or miss; a pass or skill move plays on; a lost duel hands the ball over.
   - Keyboard, Gamepad API (A/B/X) and on-screen buttons all work (`components/match/action-pad.tsx`).
 
+  - **A refused answer never freezes the match.** `components/match/patiently.ts` asks the server again after 1.5, 3, 6 and 10 s
+    when it is busy or the connection drops (`retry` in the actions' refusals). After that the match shows "Try again" and goes on where it stopped.
+
+- **Play it yourself (`/matches/play`).** A friendly in which the user moves the footballers, and the goals scored on the pitch are the result. Nothing is stored and nothing is paid, so the server only supplies both teams (`lib/data/play.ts`).
+  - `lib/play/` is the match itself: pure TypeScript, unit-tested, without any drawing. `game.ts` holds rules, restarts, duels and kicks, `brain.ts` the computer's players, `keeper.ts` the goalkeepers, `from-sheet.ts` turns cards (with position and chemistry) into players.
+  - It runs in fixed steps of 1/60 s with one whole number of input per step (`controls.ts`) and its own seeded dice. The same seed and the same `Tape` of buttons give exactly the same match. This prepares paid matches: the server could replay the buttons and check the score.
+  - The user moves the player on the ball or the one closest to it. A shoots or slides, B passes or tackles, X is a skill move or switches player.
+  - `components/play/`: `devices.ts` (keyboard with any layout, game controller, touch), `play-arena.tsx` (screen and panels), `hud.tsx` (labels, gauges, map, touch pad). On a phone the match covers the whole screen.
+  - The 3D view reads both kinds of match through one interface, `lib/match3d/stage.ts` (`Director` for matches that are shown, `Game` for those played by hand). It needs WebGL; there is no classic view.
+  - `?minutes=` (0.2 to 20) sets the length, which the browser tests use.
+
 - **Ball physics (3D view).**
   - The ball is a physical object (`stepBall`): gravity, air drag, bounce, grass friction, the net and the boards.
   - It moves only when touched: kicks are impulses solved to reach their target (ground passes from the rolling-friction formula, lofted balls and shots ballistically). Dribbling is touches timed to the player's stride, and players win the ball only by reaching it. The receiver of a pass runs to the interception point on the predicted path and can control it with chest or thigh.

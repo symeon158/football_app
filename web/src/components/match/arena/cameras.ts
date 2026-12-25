@@ -2,11 +2,13 @@
  * The TV cameras. Open play is filmed the way broadcasters do it: one camera high in the main
  * stand with a long lens, panning ahead of the ball and zooming in near goal. Around it: a walk
  * along the faces of the two teams before the match, a swoop down to the centre circle at
- * kick-off, a camera by the corner flag for celebrations and two replay angles.
+ * kick-off, a camera by the corner flag for celebrations and two replay angles. A match played by
+ * hand has a higher, wider and calmer main camera, and one behind the taker of a penalty.
  */
 import * as THREE from "three";
 
-import { LINE_UP_Z, PITCH, type Director } from "@/lib/match3d/director";
+import { LINE_UP_Z, PITCH } from "@/lib/match3d/director";
+import type { Stage } from "@/lib/match3d/stage";
 
 const L = PITCH.halfLength, W = PITCH.halfWidth;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
@@ -54,7 +56,7 @@ export class CameraCrew {
   reach = 28;
   /** What the picture is about (on the ground). */
   readonly at = new THREE.Vector3();
-  /** Line-up: the player being shown (index in director.agents, −1 = nobody). */
+  /** Line-up: the player being shown (index in stage.agents, −1 = nobody). */
   face = -1;
   private mode = "";
   private cuts = 0;
@@ -69,11 +71,11 @@ export class CameraCrew {
   private readonly pos = new THREE.Vector3();
   private readonly look = new THREE.Vector3();
 
-  constructor(private readonly director: Director, private readonly camera: THREE.PerspectiveCamera) {}
+  constructor(private readonly stage: Stage, private readonly camera: THREE.PerspectiveCamera) {}
 
   /** Moves the cameras on by `dt` seconds. */
   update(dt: number, f: Frame) {
-    const d = this.director;
+    const d = this.stage;
     const mode = d.camera === "shot" ? "broadcast" : d.camera; // the main camera stays on for the shot
     // A cut (another camera, or play that restarts somewhere else): the new picture starts settled.
     const cut = mode !== this.mode || (d.cuts !== this.cuts && mode !== "line-up");
@@ -90,6 +92,8 @@ export class CameraCrew {
     else if (mode === "kickoff") this.kickoff(f);
     else if (mode === "celebrate") this.celebrate(dt, cut);
     else if (mode === "replay") this.replay(dt, cut);
+    else if (mode === "penalty") this.penalty(dt, cut);
+    else if (d.pointer !== undefined) this.play(dt, cut, f);
     else this.main(dt, cut, f);
     this.film(shift);
   }
@@ -120,7 +124,7 @@ export class CameraCrew {
   /* --------------------------------------------------------- open play */
 
   private main(dt: number, cut: boolean, f: Frame) {
-    const d = this.director, b = d.ball, dir = d.possession === "home" ? 1 : -1;
+    const d = this.stage, b = d.ball, dir = d.possession === "home" ? 1 : -1;
     // Follow the player and the ball together, so that touches on the ball do not shake the picture.
     const man = d.carrier();
     const bx = man ? (b.pos.x + man.pos.x) / 2 : b.pos.x, bz = man ? (b.pos.z + man.pos.z) / 2 : b.pos.z;
@@ -154,14 +158,73 @@ export class CameraCrew {
     }
     this.pos.set(this.px.x, 17, W + 18);
     this.look.set(this.x.x, this.y.x, this.z.x);
-    // The stand (and the camera in it) trembles when a goal goes in.
-    if (d.sinceGoal < 0.8) {
-      const k = (1 - d.sinceGoal / 0.8) * 0.09;
-      this.look.x += Math.sin(this.t * 43) * k;
-      this.look.y += Math.sin(this.t * 57) * k;
-    }
+    this.tremble();
     this.soft = 0;
     this.reach = 28;
+  }
+
+  /** The stand (and the camera in it) trembles when a goal goes in. */
+  private tremble() {
+    const t = this.stage.sinceGoal;
+    if (t >= 0.8) return;
+    const k = (1 - t / 0.8) * 0.09;
+    this.look.x += Math.sin(this.t * 43) * k;
+    this.look.y += Math.sin(this.t * 57) * k;
+  }
+
+  /**
+   * A match played by hand: from higher up, with more of the pitch in the picture (where are my
+   * team-mates?), and calm, so that a direction on the stick always means the same on the pitch.
+   */
+  private play(dt: number, cut: boolean, f: Frame) {
+    const d = this.stage, b = d.ball, man = d.carrier(), me = d.pointer ? d.agents[d.pointer.player] : null;
+    // A ball on its way is followed to where it is going, not from behind.
+    const bx = man ? (b.pos.x + man.pos.x) / 2 : clamp(b.pos.x + clamp(b.vel.x * 0.4, -7, 7), -L, L);
+    const bz = man ? (b.pos.z + man.pos.z) / 2 : clamp(b.pos.z + clamp(b.vel.z * 0.5, -7, 7), -W, W);
+    const dir = d.possession === "home" ? 1 : -1;
+    if (cut) this.lead.jump(dir * 3.5);
+    else this.lead.to(dir * 3.5, 2.2, dt);
+    // The player under control belongs in the picture too, as far as that is possible.
+    const mx = me ? clamp(me.pos.x - bx, -14, 14) : 0, mz = me ? clamp(me.pos.z - bz, -14, 14) : 0;
+    // A corner is about what happens in front of goal, not about the man who takes it.
+    const corner = Math.abs(b.pos.x) > L - 3 && Math.abs(b.pos.z) > W - 6;
+    const size = this.tall((f.small ? 14.5 : 17.5) + (corner ? 3.5 : Math.max(0, Math.abs(mx) - 9) * 0.5 + Math.max(0, Math.abs(mz) - 8) * 0.3), corner ? 26 : 21);
+    const tx = corner ? Math.sign(bx) * (L - 11) : clamp(bx + this.lead.x + mx * 0.3, -L + 9, L - 9);
+    const tz = corner ? bz * 0.4 : clamp((bz + mz * 0.3) * 0.9 - 1.5, -W + 9, W - 9);
+    const px = clamp(tx * 0.78, -L * 0.72, L * 0.72), ty = 0.4 + Math.max(0, b.y - 3) * 0.25;
+    if (cut) {
+      this.x.jump(tx);
+      this.y.jump(ty);
+      this.z.jump(tz);
+      this.size.jump(size);
+      this.px.jump(px);
+    } else {
+      this.x.to(tx, b.shot ? 0.5 : 0.75, dt);
+      this.y.to(ty, 0.6, dt);
+      this.z.to(tz, 0.7, dt);
+      this.size.to(size, 1.6, dt);
+      this.px.to(px, 1.3, dt);
+    }
+    this.pos.set(this.px.x, 23.5, W + 18);
+    this.look.set(this.x.x, this.y.x, this.z.x);
+    this.tremble();
+    this.soft = 0;
+    this.reach = 34;
+  }
+
+  /** A penalty: over the taker's shoulder, the whole goal in the picture. Right on the stick is right in the goal. */
+  private penalty(dt: number, cut: boolean) {
+    const b = this.stage.ball, d = b.pos.x > 0 ? 1 : -1;
+    const y = clamp(0.55 + b.y * 0.3, 0.6, 1.5);
+    if (cut) this.y.jump(y);
+    else this.y.to(y, 0.5, dt);
+    this.pos.set(d * (PITCH.penaltySpot - 12), 2.7, -d * 1.9);
+    this.look.set(d * L, this.y.x, 0);
+    this.size.jump(this.tall(7.4, 9.6));
+    this.x.jump(d * L);
+    this.z.jump(0);
+    this.soft = 0.15;
+    this.reach = 18;
   }
 
   /* -------------------------------------------------- before the match */
@@ -186,7 +249,7 @@ export class CameraCrew {
     this.soft = 0.8;
     this.reach = 8;
     let near = 0.55;
-    this.director.agents.forEach((a, i) => {
+    this.stage.agents.forEach((a, i) => {
       const q = Math.abs(a.pos.x - x);
       if (q < near) [near, this.face] = [q, i];
     });
@@ -207,7 +270,7 @@ export class CameraCrew {
 
   /** From beside the corner flag, with a long lens: the scorer comes running towards us. */
   private celebrate(dt: number, cut: boolean) {
-    const d = this.director, hero = d.hero, flag = d.party ?? { x: L - 4, z: W - 5 };
+    const d = this.stage, hero = d.hero, flag = d.party ?? { x: L - 4, z: W - 5 };
     const sx = Math.sign(flag.x), sz = Math.sign(flag.z);
     const p = hero?.pos ?? d.ball.pos;
     const near = Math.hypot(p.x - flag.x, p.z - flag.z);
@@ -232,7 +295,7 @@ export class CameraCrew {
 
   /** Slow motion: by turns from the touchline at grass height and from behind the goal. */
   private replay(dt: number, cut: boolean) {
-    const d = this.director, b = d.ball, dir = d.possession === "home" ? 1 : -1;
+    const d = this.stage, b = d.ball, dir = d.possession === "home" ? 1 : -1;
     const hero = d.hero;
     const low = this.replays % 2 === 1;
     const flying = b.shot || b.netted || !hero;

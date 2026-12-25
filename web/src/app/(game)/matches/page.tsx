@@ -1,4 +1,4 @@
-import { Swords, Trophy } from "lucide-react";
+import { Gamepad2, Swords, Trophy } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -50,6 +50,17 @@ async function MatchesContent() {
           <span className="font-semibold text-gold">Continue →</span>
         </Link>
       )}
+      <Link
+        href="/matches/play"
+        className="group relative flex flex-wrap items-center gap-x-4 gap-y-3 overflow-hidden rounded-2xl border border-primary/40 bg-gradient-to-r from-emerald-900/70 via-emerald-950/60 to-card/70 p-4 hover:border-primary sm:p-5 lg:col-span-2"
+      >
+        <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Gamepad2 className="size-6" /></span>
+        <span className="min-w-0 flex-1 basis-56">
+          <span className="block text-lg font-bold">Play it yourself</span>
+          <span className="block text-sm text-muted-foreground">You move the players: run, pass, tackle and shoot. The goals you score are the result. Friendly match, no coins.</span>
+        </span>
+        <span className={cn(buttonVariants(), "pointer-events-none max-sm:w-full")}>Take the pitch</span>
+      </Link>
       <section aria-label="Kick off" className="rounded-2xl border bg-card/70 p-4 backdrop-blur sm:p-6">
         <KickoffForm
           squads={c.squads.map((s) => ({

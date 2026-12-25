@@ -1,17 +1,18 @@
 /**
  * The broadcast: puts the players, the stadium, the crowd, the lights and the cameras together on
- * one canvas and draws the match the director is staging. It adapts to the device: strong graphics
+ * one canvas and draws what happens on the `Stage`: a match the director acts out, or one that the
+ * user plays by hand. It adapts to the device: strong graphics
  * cards get the full TV picture; weaker ones drop effects first, then shadows and sharpness — so
  * the match always runs smoothly. Browser-only (three.js, no React).
  */
 import * as THREE from "three";
 
 import { graphicsCard, levelFor, type Level } from "@/lib/match3d/device";
-import type { Director } from "@/lib/match3d/director";
+import type { Stage } from "@/lib/match3d/stage";
 
 import { CameraCrew } from "./cameras";
 import { Crowd, photographCrowd } from "./crowd";
-import { Confetti, MatchBall, NameTag, Streak } from "./extras";
+import { Confetti, Marks, MatchBall, NameTag, Streak } from "./extras";
 import { Floodlights, Picture } from "./light";
 import { People } from "./people";
 import type { Squad } from "./squad";
@@ -46,6 +47,7 @@ export class Show {
   private readonly confetti: Confetti;
   private readonly ball: MatchBall;
   private readonly streak = new Streak();
+  private readonly marks = new Marks();
   private readonly lights: Floodlights;
   private picture: Picture | null = null;
   private crowd: Crowd | null = null;
@@ -59,7 +61,7 @@ export class Show {
 
   private constructor(
     private readonly gl: THREE.WebGLRenderer,
-    private readonly director: Director,
+    private readonly stage: Stage,
     public level: Level,
     o: ShowOptions,
   ) {
@@ -70,22 +72,22 @@ export class Show {
     this.scene.background = new THREE.Color("#050912");
     this.scene.fog = new THREE.Fog("#101a2e", 90, 330);
     this.lights = new Floodlights(gl, this.scene, { shadows, reflections: level > 0 });
-    this.crew = new CameraCrew(director, this.camera);
+    this.crew = new CameraCrew(stage, this.camera);
     this.ball = new MatchBall(shadows);
     const colours = { home: o.homeColor, away: o.awayColor };
     this.tag = new NameTag(colours);
     this.confetti = new Confetti(colours);
-    this.scene.add(this.lights.group, this.ball.group, this.streak.mesh, this.tag.sprite, this.confetti.mesh);
+    this.scene.add(this.lights.group, this.ball.group, this.streak.mesh, this.marks.group, this.tag.sprite, this.confetti.mesh);
   }
 
   /**
    * Builds everything step by step (`onPart` hears how far it is, 0–1). Returns null when `wanted`
    * says the page has moved on.
    */
-  static async create(canvas: HTMLCanvasElement, squad: Squad, director: Director, o: ShowOptions, wanted: () => boolean, onPart?: (part: number) => void): Promise<Show | null> {
+  static async create(canvas: HTMLCanvasElement, squad: Squad, stage: Stage, o: ShowOptions, wanted: () => boolean, onPart?: (part: number) => void): Promise<Show | null> {
     const level = Math.min(levelFor(graphicsCard() ?? "", navigator.hardwareConcurrency ?? 8), o.atMost ?? 3) as Level;
     const gl = new THREE.WebGLRenderer({ canvas, antialias: level > 0, powerPreference: "high-performance" });
-    const show = new Show(gl, director, level, o);
+    const show = new Show(gl, stage, level, o);
     let part = 0;
     const go = async () => {
       onPart?.(Math.min(1, part++ / 13));
@@ -96,7 +98,7 @@ export class Show {
       const s = SETTINGS[show.level];
       const look = { homeTeam: o.homeTeam, awayTeam: o.awayTeam, homeColor: o.homeColor, awayColor: o.awayColor, shadows: s.shadows };
       await go();
-      const people = (show.people = new People(squad, director, { ...look, detail: s.detail }));
+      const people = (show.people = new People(squad, stage, { ...look, detail: s.detail }));
       show.scene.add(people.group);
       await go();
       show.stadium = new Stadium(look);
@@ -135,7 +137,7 @@ export class Show {
     this.picture?.resize(this.gl);
   }
 
-  /** `dt` seconds of match time have passed (after every small step of the director, several a picture on slow devices). */
+  /** `dt` seconds of match time have passed (after every small step of the match, several a picture on slow devices). */
   step(dt: number) {
     this.people?.update(dt, false);
   }
@@ -147,7 +149,7 @@ export class Show {
 
   /** Everything around the players: cameras, ball, light, crowd. `delta` real seconds, `sceneDt` seconds of the scene (0 = paused). */
   update(delta: number, sceneDt: number, o: { aside: number; calm?: boolean }) {
-    const { director: d, crew, people } = this;
+    const { stage: d, crew, people } = this;
     if (!people) return;
     people.update(0, true);
     const waiting = d.liningUp;
@@ -164,7 +166,8 @@ export class Show {
     this.ball.update(sceneDt * d.timeScale, d, hands, crew.heightAt(this.ball.at) / this.height);
     this.streak.update(sceneDt, d.ballFast, this.ball.at, this.camera);
     const live = d.camera === "broadcast" || d.camera === "shot";
-    this.tag.update(delta, d, live, (i, out) => people.headOf(i, out), (p) => crew.heightAt(p), Math.max(0.05, Math.min(0.13, 34 / this.height)));
+    this.marks.update(d, sceneDt);
+    this.tag.update(delta, d, live, (i, out) => people.headOf(i, out), (p) => crew.heightAt(p), Math.max(0.05, Math.min(0.13, 34 / this.height)) * (d.pointer === undefined ? 1 : 0.8));
     this.confetti.update(d, this.camera.position);
     // The crowd: up when their side scores, restless when a goal is near, on their feet at kick-off.
     const danger = Math.max(0, (Math.abs(d.ball.pos.x) - 30) / 22) * 0.25;
@@ -219,6 +222,7 @@ export class Show {
     this.photo?.dispose();
     this.ball.dispose();
     this.streak.dispose();
+    this.marks.dispose();
     this.tag.dispose();
     this.confetti.dispose();
     this.lights.dispose();

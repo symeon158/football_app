@@ -13,7 +13,9 @@ import { graphicsCard } from "@/lib/match3d/device";
 import { cn } from "@/lib/utils";
 
 import { ActionPad } from "./action-pad";
+import { useFullScreen } from "./full-screen";
 import { describe, EventIcon } from "./match-viewer";
+import { patiently } from "./patiently";
 
 /** The 3D stadium is loaded only on this page, and only in the browser. */
 const Arena3D = dynamic(() => import("./arena/arena-3d"), { ssr: false, loading: () => <div className="aspect-square max-h-[calc(100dvh-9.5rem)] w-full animate-pulse bg-emerald-950 sm:aspect-video" /> });
@@ -44,14 +46,6 @@ const setView = (v: "2d" | "3d") => {
     /* private mode: the choice just isn't remembered */
   }
   window.dispatchEvent(new Event("fl-view"));
-};
-
-/** Full screen (not offered by every phone browser). */
-const canFullScreen = () => Boolean(document.fullscreenEnabled);
-const isFullScreen = () => document.fullscreenElement !== null;
-const subscribeFullScreen = (cb: () => void) => {
-  document.addEventListener("fullscreenchange", cb);
-  return () => document.removeEventListener("fullscreenchange", cb);
 };
 
 const HOME = SERIES_COLORS[0];
@@ -128,7 +122,18 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
     };
   }, []);
 
+  /** The server is asked again after a refusal ("one moment"); when that does not help, the user is asked. */
+  const [waiting, setWaiting] = useState(false);
+  const [stuck, setStuck] = useState(false);
+  const [retry, setRetry] = useState(0);
+  const tryAgain = () => {
+    setStuck(false);
+    setError(null);
+    setRetry((n) => n + 1);
+  };
+
   const handle = (r: MomentResult, minute: number) => {
+    setWaiting(false);
     if (!r.ok) {
       setError(r.message);
       return;
@@ -144,24 +149,17 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
   // Everything decided (e.g. after a dropped connection): settle and show the result.
   useEffect(() => {
     if (!needsFinish) return;
-    startBusy(async () => handle(await resumeMatch(matchId), 80));
+    startBusy(async () => {
+      const r = await patiently(() => resumeMatch(matchId), () => setWaiting(true));
+      handle(r, 80);
+      setStuck(!r.ok && r.retry === true);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [needsFinish, matchId]);
+  }, [needsFinish, matchId, retry]);
 
   const pitch = useRef<HTMLElement>(null);
   const showPitch = () => pitch.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-  const fullPossible = useSyncExternalStore(noSubscribe, canFullScreen, () => false);
-  const full = useSyncExternalStore(subscribeFullScreen, isFullScreen, () => false);
-  const toggleFull = async () => {
-    try {
-      if (isFullScreen()) return await document.exitFullscreen();
-      await pitch.current?.requestFullscreen();
-      // On a phone the pitch fits best sideways (only some browsers can turn the picture).
-      await (screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }).lock?.("landscape");
-    } catch {
-      /* refused by the browser: the match simply stays as it is */
-    }
-  };
+  const { can: fullPossible, full, toggle: toggleFull } = useFullScreen(pitch);
   // A decision is waiting and its countdown runs: make sure it is on the screen.
   useEffect(() => {
     if (!deciding) return;
@@ -176,21 +174,16 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
     return () => clearInterval(t);
   }, [running, seg, speed]);
 
-  // Caught up with the server: ask it to reveal the next few minutes (retrying if the network drops).
-  const [retry, setRetry] = useState(0);
+  // Caught up with the server: ask it to reveal the next few minutes.
   useEffect(() => {
     if (!running || !seg || seg.moment || clock < seg.minute || fetching.current || !caughtUp) return;
     fetching.current = true;
     const from = clock;
-    advanceMatch(matchId, seg.minute >= 90 ? 90 : seg.minute + CHUNK)
-      .then((r) => handle(r, from))
-      .catch(() => {
-        setError("Connection lost — retrying…");
-        setTimeout(() => setRetry((n) => n + 1), 2000);
-      })
-      .finally(() => {
-        fetching.current = false;
-      });
+    patiently(() => advanceMatch(matchId, seg.minute >= 90 ? 90 : seg.minute + CHUNK), () => setWaiting(true)).then((r) => {
+      fetching.current = false;
+      handle(r, from);
+      setStuck(!r.ok && r.retry === true);
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [running, seg, clock, matchId, retry, caughtUp]);
 
@@ -202,12 +195,13 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
     if (!seg?.moment) return;
     setCommitted({ index: seg.moment.index, option: choice });
     const minute = seg.moment.minute;
-    startBusy(async () => handle(await decideMoment(matchId, seg.moment!.index, choice), minute));
+    startBusy(async () => handle(await patiently(() => decideMoment(matchId, seg.moment!.index, choice), () => setWaiting(true)), minute));
   };
   const order = (o: OrderInput) => {
     const minute = clock;
     startBusy(async () => {
-      handle(await giveOrder(matchId, o), minute);
+      // (Asked only once: an order that did arrive must not be given twice.)
+      handle(await giveOrder(matchId, o).catch(() => ({ ok: false as const, message: "The connection was lost. Please try again." })), minute);
       setSubOff(null);
       setSubOn(null);
     });
@@ -373,9 +367,23 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
                 </div>
               </Overlay>
             )}
-            {!seg && (
+            {waiting && seg && (
+              <p role="status" className="pointer-events-none absolute inset-x-0 top-14 z-10 mx-auto flex w-fit items-center gap-2 rounded-md bg-slate-950/85 px-3 py-1 text-sm font-semibold text-white">
+                <Loader2 className="size-4 animate-spin" /> The server is busy — one moment…
+              </p>
+            )}
+            {!seg && !stuck && (
               <Overlay>
-                {error ? <span role="alert">{error}</span> : <span className="flex items-center gap-2 text-white"><Loader2 className="size-4 animate-spin" /> Final whistle coming up…</span>}
+                {error ? <span role="alert">{error}</span> : <span className="flex items-center gap-2 text-white"><Loader2 className="size-4 animate-spin" /> {waiting ? "The server is busy — one moment…" : "Final whistle coming up…"}</span>}
+              </Overlay>
+            )}
+            {stuck && (
+              <Overlay>
+                <div role="alert" className="w-full max-w-sm rounded-2xl border border-white/15 bg-slate-950/95 p-4 text-center text-white shadow-2xl">
+                  <p className="font-semibold">The match is waiting for the server</p>
+                  <p className="mt-1 text-sm text-white/75">{error} Nothing is lost: it goes on where it stopped.</p>
+                  <Button className="mt-3" onClick={tryAgain}>Try again</Button>
+                </div>
               </Overlay>
             )}
           </section>
@@ -403,7 +411,7 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
               )}
               {failed3d && <span className="text-sm text-muted-foreground">The 3D view had a problem on this device, so you’re watching the classic view.</span>}
               {!canWebgl && <span className="text-sm text-muted-foreground">This browser can’t show 3D (WebGL is off or missing), so you’re watching the classic view.</span>}
-              {error && !deciding && <span role="alert" className="text-sm text-destructive">{error}</span>}
+              {error && !deciding && !stuck && <span role="alert" className="text-sm text-destructive">{error}</span>}
             </div>
           )}
         </div>

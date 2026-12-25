@@ -134,8 +134,10 @@ export function ActionPad({ moment, busy, onChoose }: { moment: KeyMoment; busy:
   // Keyboard and game controller.
   useEffect(() => {
     const key = (e: KeyboardEvent): Button | null => {
-      const k = e.key.toLowerCase();
-      return k === "a" || k === " " || k === "enter" ? "A" : k === "b" ? "B" : k === "x" ? "X" : null;
+      if (e.key === " " || e.key === "Enter") return "A";
+      // By the letter, or by its place on the keyboard when that is not a Latin letter (a Greek layout, for example).
+      const k = /^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : e.code.replace("Key", "");
+      return k === "A" || k === "B" || k === "X" ? k : null;
     };
     const onDown = (e: KeyboardEvent) => {
       if (e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;

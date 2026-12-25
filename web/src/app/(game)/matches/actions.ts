@@ -116,7 +116,9 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
   redirect(`/matches/${matchId}`);
 }
 
-export type MomentResult = { ok: true; done: boolean; segment: LiveSegment | null } | { ok: false; message: string };
+/** `retry`: refused only for now (a busy database); asking the same again may work. */
+type Refusal = { ok: false; message: string; retry?: boolean };
+export type MomentResult = { ok: true; done: boolean; segment: LiveSegment | null } | Refusal;
 
 const matchIdSchema = z.uuid();
 const decisionSchema = z.object({
@@ -131,7 +133,9 @@ const orderSchema = z.discriminatedUnion("kind", [
 ]);
 export type OrderInput = z.infer<typeof orderSchema>;
 
-const NOT_FOUND = { ok: false as const, message: "This match could not be found." };
+const NOT_FOUND: Refusal = { ok: false, message: "This match could not be found." };
+/** The database did not answer in time, or refused: that can be different in a moment. */
+const later = (error: { message?: string }): Refusal => ({ ok: false, message: toUserMessage(error), retry: true });
 
 /**
  * Shows more of the match: plays it on the server up to `toMinute` (or the next key
@@ -142,7 +146,7 @@ export async function advanceMatch(matchId: string, toMinute: number): Promise<M
   const userId = await getUserId();
   if (!userId) return { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
   const match = await loadLiveMatch(userId, matchId);
-  if (!match) return NOT_FOUND;
+  if ("ok" in match) return match;
   if (match.done) return { ok: true, done: true, segment: null };
   return advance(userId, matchId, match, Math.min(90, Math.max(match.revealed, Math.floor(toMinute))));
 }
@@ -157,7 +161,7 @@ export async function decideMoment(matchId: string, index: number, choice: strin
   const userId = await getUserId();
   if (!userId) return { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
   const match = await loadLiveMatch(userId, parsed.data.matchId);
-  if (!match) return NOT_FOUND;
+  if ("ok" in match) return match;
   if (match.done) return { ok: true, done: true, segment: null };
 
   const already = parsed.data.index < match.decisions.length && match.decisions[parsed.data.index] === parsed.data.choice;
@@ -175,7 +179,7 @@ export async function decideMoment(matchId: string, index: number, choice: strin
     });
     if (error) {
       console.error("record_match_decision refused", { matchId: parsed.data.matchId, index: parsed.data.index, code: error.message });
-      return { ok: false, message: toUserMessage(error) };
+      return later(error);
     }
     match.decisions.push(parsed.data.choice);
   }
@@ -189,7 +193,7 @@ export async function giveOrder(matchId: string, order: OrderInput): Promise<Mom
   const userId = await getUserId();
   if (!userId) return { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
   const match = await loadLiveMatch(userId, matchId);
-  if (!match) return NOT_FOUND;
+  if ("ok" in match) return match;
   if (match.done || !match.input.matchday) return { ok: false, message: "The match is over." };
 
   const step = playMatch(match.input, match.decisions, { orders: match.orders, untilMinute: match.revealed });
@@ -231,15 +235,19 @@ type LiveRow = {
   stats: Record<string, unknown>;
 };
 
-async function loadLiveMatch(userId: string, matchId: string): Promise<LiveRow | null> {
+async function loadLiveMatch(userId: string, matchId: string): Promise<LiveRow | Refusal> {
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("matches")
     .select("status, team_snapshot, decisions, orders, revealed_minute, stats")
     .eq("id", matchId)
     .eq("user_id", userId) // only the manager who kicked off can play it
     .maybeSingle();
-  if (!data) return null;
+  if (error) {
+    console.error("live match not readable", { matchId, code: error.message });
+    return later(error);
+  }
+  if (!data) return NOT_FOUND;
   return {
     done: data.status === "completed",
     input: data.team_snapshot as unknown as MatchInput,
@@ -259,7 +267,7 @@ async function advance(userId: string, matchId: string, match: LiveRow, target: 
       const { error } = await admin.rpc("reveal_match_minute", { p_user_id: userId, p_match: matchId, p_minute: step.minute });
       if (error) {
         console.error("reveal_match_minute refused", { matchId, minute: step.minute, code: error.message });
-        return { ok: false, message: toUserMessage(error) };
+        return later(error);
       }
     }
     return { ok: true, done: false, segment: liveSegment(step) };
@@ -271,7 +279,7 @@ async function advance(userId: string, matchId: string, match: LiveRow, target: 
   });
   if (error) {
     console.error("finish_match refused", { matchId, code: error.message });
-    return { ok: false, message: toUserMessage(error) };
+    return later(error);
   }
   refresh(); // the top bar's coins/XP (masked on screen until the result is revealed)
   return { ok: true, done: true, segment: null };

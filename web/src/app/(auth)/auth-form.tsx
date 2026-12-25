@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { Suspense, useActionState, useState } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
@@ -25,8 +26,6 @@ type Mode = "login" | "signup" | "forgot" | "reset";
 type Props = {
   mode: Mode;
   action: (prev: FormState, formData: FormData) => Promise<FormState>;
-  next?: string;
-  notice?: string;
 };
 
 const NEW_PASSWORD_HINT = "8+ characters with a letter and a number";
@@ -81,7 +80,27 @@ const MODES: Record<
   },
 };
 
-export function AuthForm({ mode, action, next, notice }: Props) {
+/**
+ * What the address adds to the sign-in form: the page to open afterwards, and why the player was
+ * sent here. Only this waits for the address. The fields are part of the page from the start and
+ * are never swapped: a form that is replaced while the page loads loses what was already typed.
+ */
+function FromAddress({ answered }: { answered: boolean }) {
+  const address = useSearchParams();
+  return (
+    <>
+      {address.get("error") === "confirmation_failed" && !answered && (
+        <p role="status" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
+          That confirmation link is invalid or has expired. Please sign in or sign up again.
+        </p>
+      )}
+      {/* Checked again on the server (safeNextPath). */}
+      <input type="hidden" name="next" value={address.get("next") ?? ""} />
+    </>
+  );
+}
+
+export function AuthForm({ mode, action }: Props) {
   const config = MODES[mode];
   // React resets the form after each submit; remember what was typed (never passwords) so a
   // failed attempt doesn't make the player retype their e-mail or manager name.
@@ -103,10 +122,10 @@ export function AuthForm({ mode, action, next, notice }: Props) {
 
       <form action={formAction} onSubmit={(e) => rememberTyped(e.currentTarget)} noValidate>
         <CardContent className="space-y-4">
-          {notice && !state.message && (
-            <p role="status" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
-              {notice}
-            </p>
+          {mode === "login" && (
+            <Suspense fallback={null}>
+              <FromAddress answered={Boolean(state.message)} />
+            </Suspense>
           )}
           {state.message && (
             <p
@@ -120,8 +139,6 @@ export function AuthForm({ mode, action, next, notice }: Props) {
               {state.message}
             </p>
           )}
-
-          {next && <input type="hidden" name="next" value={next} />}
 
           {!done &&
             config.fields.map((f) => {

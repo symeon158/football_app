@@ -19,6 +19,33 @@ test.describe("Football Legends — core journeys", () => {
     await expect(page).toHaveURL(/\/login\?next=%2Fcollection/);
   });
 
+  test("sign in: what is typed while the page still loads is kept, and it leads to the page asked for", async ({ page, context }) => {
+    const { username, password } = await signUp(page);
+    const email = `${username}@example.test`;
+    await context.clearCookies();
+    // Faster than any player: fills the field in the very moment it appears, like a password manager.
+    await page.addInitScript((value) => {
+      const watch = new MutationObserver(() => {
+        const field = document.querySelector<HTMLInputElement>("#email");
+        if (!field) return;
+        watch.disconnect();
+        field.value = value;
+        field.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      watch.observe(document, { childList: true, subtree: true });
+    }, email);
+    await page.goto("/collection");
+    await expect(page.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    await expect(page.locator("#email")).toHaveValue(email);
+    await page.fill("#password", password);
+    await page.click("button[type=submit]");
+    await page.waitForURL("**/collection");
+
+    await context.clearCookies();
+    await page.goto("/login?error=confirmation_failed");
+    await expect(page.getByText("That confirmation link is invalid or has expired.")).toBeVisible();
+  });
+
   test("team builder: drag a substitute onto the pitch, auto-pick and save", async ({ page }) => {
     await signUp(page);
     await page.goto("/team");

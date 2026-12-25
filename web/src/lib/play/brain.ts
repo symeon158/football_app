@@ -128,12 +128,12 @@ export function plan(g: Game) {
 const AROUND = [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5], [4, 4], [-4, -4], [4, -4], [-4, 4]] as const;
 
 function attack(g: Game, side: Side, at: Vec) {
-  const men = g.outfield(side), foes = g.outfield(other(side)), d = men[0].dir, u = at.x * d;
+  const men = g.outfield(side), foes = g.outfield(other(side)), d = men[0].dir, u = at.x * d, push = g.push[side];
   // Forwards stay level with the last defender until they run in behind.
   let last = -L;
   for (const o of foes) last = Math.max(last, o.a.pos.x * d);
   const front = clamp(Math.max(last - 0.5, u), 2, L - 6);
-  const top = Math.min(front, Math.max(u + 24, 2)), back = clamp(u - 17, -33, 12);
+  const top = Math.min(front, Math.max(u + 24, 2)), back = clamp(u - 17 + push, -33, 12 + push);
   const s = at.z >= 0 ? 1 : -1, cross = u > 24 && Math.abs(at.z) > 12;
   const order = [...men].sort((p, q) => q.line - p.line || p.i - q.i).filter((p) => p.i !== g.ball.owner);
   const spots: Vec[] = [];
@@ -149,9 +149,9 @@ function attack(g: Game, side: Side, at: Vec) {
       pace = g.topSpeed(p) * 0.92;
     } else {
       // Full-backs join in once the ball is in the other half.
-      const line = clamp(p.line + (flank && p.line < 0.3 && u > -4 ? 0.36 : 0), 0, 1);
+      const line = clamp(p.line + (flank && p.line < 0.3 && u > -4 - push * 2 ? 0.36 + push * 0.04 : 0), 0, 1);
       const x = mix(back, top, line), z = clamp(p.a.base.z * 1.12 + at.z * 0.2, -W + 2, W - 2);
-      const run = p.line > 0.45 && u > -20 && g.ball.owner !== null && (g.now * 0.23 + p.i * 0.381966) % 1 < (p.line > 0.62 ? 0.5 : 0.3);
+      const run = p.line > 0.45 && u > -20 && g.ball.owner !== null && (g.now * 0.23 + p.i * 0.381966) % 1 < (p.line > 0.62 ? 0.5 : 0.3) * (1 + push * 0.07);
       if (run) {
         to = { x: Math.min(L - 8, Math.max(last, u) + 8) * d, z: z * 0.72 };
         pace = g.topSpeed(p);
@@ -194,7 +194,7 @@ function clearWay(foes: Body[], a: Vec, b: Vec) {
 function defend(g: Game, side: Side, at: Vec) {
   const men = g.outfield(side), d = men[0].dir, u = at.x * d, goal = { x: -d * L, z: 0 };
   const user = side === "home" && !g.auto ? g.bodies[g.me] : null;
-  const back = clamp(u * 0.62 - 17, -42, -2), front = back + 27 - 5 * clamp((-u - 20) / 25, 0, 1);
+  const push = g.push[side], back = clamp(u * 0.62 - 17 + push * 0.8, -42, -2 + push), front = back + 27 - 5 * clamp((-u - 20) / 25, 0, 1);
   for (const p of men) {
     p.job = null;
     p.spot = { x: mix(back, front, p.line) * d, z: clamp(p.a.base.z * 0.72 + at.z * 0.34, -W + 2, W - 2) };

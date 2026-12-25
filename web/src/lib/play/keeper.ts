@@ -115,7 +115,7 @@ export function keepGoal(g: Game, k: Body) {
   const gets = (0.5 + 0.35 * k.skill.keep - 0.3 * o.skill.touch) * g.mind(k).keep * (o.a.skill > 0 ? 0.5 : 1);
   if (g.dice.next() < gets) {
     grab(k, b.y);
-    g.stats[k.side].saves++;
+    g.count(k, "saves");
     g.hold(k);
     o.slowTill = g.now + 0.5;
   } else {
@@ -199,7 +199,7 @@ export function finishSave(g: Game, k: Body) {
     const hands = a.pos.z + s.side * ARMS;
     // (Somebody may have deflected it on the way: then he grasps at nothing.)
     if (s.will === "miss" || !b.shot || b.netted || b.owner !== null || Math.abs(b.pos.z - hands) > 0.75) return;
-    g.stats[k.side].saves++;
+    g.count(k, "saves");
     if (s.will === "hold") {
       g.saved(k, "Saved!");
       return g.hold(k);

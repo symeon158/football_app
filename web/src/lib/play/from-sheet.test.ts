@@ -24,4 +24,10 @@ describe("a team sheet on the pitch", () => {
     expect(friends.cards[9].shooting).toBeGreaterThan(strangers.cards[9].shooting);
     expect(friends.cards[9].shooting).toBeLessThan(strangers.cards[9].shooting * 1.15);
   });
+
+  it("is a little stronger in its own stadium", () => {
+    const sum = (bonus: number) => playTeam(sheet, slots, bonus).cards.reduce((n, c) => n + c.overall + c.pace + c.defending, 0);
+    expect(sum(15) / sum(0)).toBeGreaterThan(1.03);
+    expect(sum(15) / sum(0)).toBeLessThan(1.06);
+  });
 });

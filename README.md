@@ -26,7 +26,7 @@ CI (`.github/workflows/ci.yml`) runs every test suite below on each push and pul
 | — | Interactive matches: key moments + matchday touchline (tactics, shouts, subs, fatigue) | ✅ done |
 | — | Neighbourhood theme: home grounds, areas, derbies, area table | ✅ done |
 | — | 3D match view (stadium, animated players, scenes, replays, sound) | ✅ done |
-| — | Play it yourself: a friendly where the user moves the players (keyboard, controller, touch) | ✅ done |
+| — | Play it yourself: the user moves the players (keyboard, controller, touch) and their goals are the result, checked by the server | ✅ done |
 | — | "My Player" character, weekly league, daily streak, training, cup, squad missions, trading | planned |
 
 ## Prerequisites

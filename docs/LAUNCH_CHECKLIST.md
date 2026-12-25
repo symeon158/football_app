@@ -7,7 +7,8 @@ Status legend: ✅ done in the codebase · ⬜ needs an owner decision or accoun
   fails CI if a table lacks RLS, a SECURITY DEFINER function lacks `search_path`, or API roles gain writes.
 - ✅ Coins, cards, stadium levels, match results and rewards only change through validated,
   idempotent database functions; the ledger is append-only and always equals the balance (tested).
-- ✅ Match results can only be recorded by the server (service role); players cannot submit scores.
+- ✅ Match results can only be recorded by the server (service role); players cannot submit scores. A match
+  played by hand is played again by the server from the pressed buttons.
 - ✅ Secret key is server-only (`server-only` imports); verified absent from client bundles.
 - ✅ Security headers: CSP (no-nonce variant, required by Partial Prerendering), frame-ancestors none,
   nosniff, referrer and permissions policies, HSTS on HTTPS.

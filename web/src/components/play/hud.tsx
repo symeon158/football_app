@@ -18,7 +18,7 @@ export type Situation = {
   held: boolean;
   /** Near enough to shoot. */
   close: boolean;
-  /** A restart the user takes, or a penalty against him. */
+  /** A restart the user takes, or a penalty against them. */
   restart: RestartKind | null;
   against: boolean;
 };
@@ -74,7 +74,7 @@ export function ButtonHints({ labels }: { labels: Labels }) {
   );
 }
 
-/** How far the thumb travels for full speed (pixels); beyond that he sprints. */
+/** How far the thumb travels for full speed (pixels); beyond that the player sprints. */
 const REACH = 46;
 
 /** Touch: the stick appears where the left thumb lands, the buttons are under the right one. Below the picture, or over it when the phone is held sideways. */

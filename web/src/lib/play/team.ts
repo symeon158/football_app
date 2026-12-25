@@ -1,4 +1,5 @@
 /** The players of a match played by hand: their cards, what those mean on the pitch, and how well the computer plays. */
+import type { Tactic } from "../engine/types";
 import type { Agent, Side, Slot, Vec } from "../match3d/director";
 import type { Save } from "./keeper";
 import { clamp } from "./maths";
@@ -12,12 +13,17 @@ export type PlayCard = {
   dribbling: number;
   defending: number;
   physicality: number;
+  /** For the match report: the card in the user's collection, and the position on the team sheet. */
+  id?: string | null;
+  position?: string;
 };
 
-/** Eleven cards and their formation spots, in the same order; the goalkeeper comes first. */
-export type PlayTeam = { name: string; slots: Slot[]; cards: PlayCard[] };
+/** Eleven cards and their formation spots, in the same order; the goalkeeper comes first. The tactic says how far up the pitch they play. */
+export type PlayTeam = { name: string; slots: Slot[]; cards: PlayCard[]; tactic?: Tactic };
 
 export type Level = "easy" | "normal" | "hard";
+/** Real minutes a match can take. */
+export const LENGTHS = [3, 6, 10] as const;
 
 export const other = (s: Side): Side => (s === "home" ? "away" : "home");
 /** The penalty area: metres from the goal line, and to each side of the middle. */
@@ -53,6 +59,10 @@ export function skillOf(c: PlayCard): Skill {
     keep: part(c.overall),
   };
 }
+
+/** What a player has done in the match so far. */
+export type Deeds = { passes: number; found: number; shots: number; onTarget: number; won: number; saves: number };
+export const noDeeds = (): Deeds => ({ passes: 0, found: 0, shots: 0, onTarget: 0, won: 0, saves: 0 });
 
 /** One player: his picture (`a`, what the 3D view shows) and everything the match knows about him. */
 export type Body = {
@@ -97,6 +107,7 @@ export type Body = {
   goTill: number;
   slide: { won: boolean; hit: boolean } | null;
   save: Save | null;
+  did: Deeds;
 };
 
 /** How well the computer plays, on top of its cards. */

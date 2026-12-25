@@ -17,7 +17,13 @@ export type ViewerEvent = {
   assist: string | null;
   detail: string | null;
 };
-type Stats = { possession: number; shots: number; shotsOnTarget: number; xg: number; yellowCards: number; redCards: number; saves: number };
+/** What was counted differs: cards and expected goals in a managed match, passes and balls won in one played by hand. */
+const NUMBERS = [
+  ["Possession", "possession", "%"], ["Shots", "shots", ""], ["On target", "shotsOnTarget", ""], ["Expected goals (xG)", "xg", ""], ["Passes", "passes", ""],
+  ["Passes that arrived", "passesFound", ""], ["Balls won", "won", ""], ["Saves", "saves", ""], ["Corners", "corners", ""], ["Fouls", "fouls", ""],
+  ["Yellow cards", "yellowCards", ""], ["Red cards", "redCards", ""],
+] as const;
+type Stats = Partial<Record<(typeof NUMBERS)[number][1], number>>;
 type Rating = { side: "home" | "away"; name: string; position: string; rating: number; goals: number; assists: number };
 
 type Props = {
@@ -36,6 +42,8 @@ type Props = {
   live: boolean;
   /** Live replay starts at this minute (continuing an interactive match after its last decision). */
   startMinute?: number;
+  /** The timeline can be watched again, minute by minute. */
+  replay?: boolean;
 };
 
 const HOME = SERIES_COLORS[0];
@@ -57,7 +65,9 @@ export function describe(e: Pick<ViewerEvent, "type" | "player" | "assist" | "de
     case "kickoff": return "Kick-off";
     case "half_time": return `Half time · ${e.detail}`;
     case "full_time": return `Full time · ${e.detail}`;
-    case "goal": return `GOAL! ${e.player}${e.assist ? ` (assist ${e.assist})` : ""}`;
+    case "goal":
+      if (e.detail?.endsWith("(own goal)")) return `Own goal · ${e.player}`;
+      return `GOAL! ${e.player}${e.assist ? ` (assist ${e.assist})` : e.detail?.endsWith("(pen)") ? " (penalty)" : ""}`;
     case "yellow_card": return `Yellow card · ${e.player}`;
     case "red_card": return `Red card · ${e.player}${e.detail ? ` (${e.detail.toLowerCase()})` : ""}`;
     case "substitution": return `${e.player} on, ${e.assist} off`;
@@ -67,7 +77,7 @@ export function describe(e: Pick<ViewerEvent, "type" | "player" | "assist" | "de
   }
 }
 
-export function MatchViewer({ homeName, awayName, events, stats, ratings, manOfTheMatch, rewards, levelUp, live, defendingAgainst, challengeOpponent, startMinute = 0 }: Props) {
+export function MatchViewer({ homeName, awayName, events, stats, ratings, manOfTheMatch, rewards, levelUp, live, defendingAgainst, challengeOpponent, startMinute = 0, replay = true }: Props) {
   const lastIndex = events.length - 1;
   // Playback = match clock + number of events revealed, advanced together by one pure update.
   const [{ clock, shown }, setPlayback] = useState(() => {
@@ -163,11 +173,11 @@ export function MatchViewer({ homeName, awayName, events, stats, ratings, manOfT
                 <SkipForward className="size-3.5" /> Skip to result
               </Button>
             </>
-          ) : (
+          ) : replay ? (
             <Button size="sm" variant="ghost" onClick={restart} className="gap-1.5">
               <RotateCcw className="size-3.5" /> Watch replay
             </Button>
-          )}
+          ) : null}
         </div>
       </section>
 
@@ -209,11 +219,9 @@ export function MatchViewer({ homeName, awayName, events, stats, ratings, manOfT
                   </span>
                 </h2>
                 <dl className="space-y-3">
-                  {([
-                    ["Possession", "possession", "%"], ["Shots", "shots", ""], ["On target", "shotsOnTarget", ""],
-                    ["Expected goals (xG)", "xg", ""], ["Saves", "saves", ""], ["Yellow cards", "yellowCards", ""], ["Red cards", "redCards", ""],
-                  ] as const).map(([label, key, unit]) => {
+                  {NUMBERS.map(([label, key, unit]) => {
                     const h = stats.home[key], a = stats.away[key];
+                    if (h === undefined || a === undefined) return null;
                     const total = h + a || 1;
                     return (
                       <div key={key}>

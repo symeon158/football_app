@@ -7,6 +7,7 @@ import { Suspense } from "react";
 import { EmptyState } from "@/components/dashboard/panel";
 import { LiveMatch } from "@/components/match/live-match";
 import { MatchViewer } from "@/components/match/match-viewer";
+import { PlayMatch } from "@/components/play/play-match";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getMatch } from "@/lib/data/matches";
@@ -43,6 +44,10 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
     if (defending) {
       return <EmptyState icon={<Hourglass className="size-5" />} title="This match is being played right now" body="Check back in a minute for the result." />;
     }
+    if (match.fixture) {
+      const { home, away, seed, minutes, level } = match.fixture;
+      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} counts={{ id: match.id, level }} />;
+    }
     return (
       <LiveMatch
         matchId={match.id}
@@ -77,7 +82,8 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         manOfTheMatch={match.stats.manOfTheMatch}
         rewards={{ coins: match.reward_coins, xp: match.xp_gained, rewarded: match.rewarded }}
         levelUp={levelUp}
-        live={live}
+        live={live && !match.fixture}
+        replay={!match.fixture}
         startMinute={startMinute}
         defendingAgainst={defending ? challenger : null}
         challengeOpponent={opponentUsername}
@@ -94,7 +100,11 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
           <span>Your rating {match.stats.homeOverall} · chemistry {match.stats.homeChemistry} · opponent {match.opponent_rating}</span>
         )}
         <span>Home advantage +{match.stats.homeBonusPct}%</span>
-        {match.verification === "verified" ? (
+        {match.verification === "played" ? (
+          <span className="flex items-center gap-1 text-primary" title="Our server played the match again from the buttons that were pressed: the same result">
+            <ShieldCheck className="size-3.5" /> {defending ? "Played by hand" : "You played it yourself"} · result checked
+          </span>
+        ) : match.verification === "verified" ? (
           <span className="flex items-center gap-1 text-primary" title={`Re-simulated from seed ${match.seed} with engine ${match.engine_version}: identical result`}>
             <ShieldCheck className="size-3.5" /> Verified replay (seed {match.seed})
           </span>

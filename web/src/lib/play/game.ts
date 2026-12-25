@@ -20,7 +20,7 @@ import { attackerFor, carry, choosePass, plan, press, restartBy } from "./brain"
 import { A, B, SPRINT, unpack, X, type Input } from "./controls";
 import { finishSave, keepGoal, readCross, readTime } from "./keeper";
 import { ahead, clamp, Dice, dist, facingOf, len, mix, PI, unit, wrap } from "./maths";
-import { BOX, MATES, MINDS, other, skillOf, type Body, type Level, type Mind, type PlayTeam } from "./team";
+import { BOX, MATES, MINDS, noDeeds, other, skillOf, type Body, type Deeds, type Level, type Mind, type PlayTeam } from "./team";
 
 const L = PITCH.halfLength, W = PITCH.halfWidth, G = PITCH.goalHalf;
 /** A ball this close to his foot is his (metres); this close the foot gets to it in his stride, and this close when he stretches for it. */
@@ -42,8 +42,11 @@ const SWING = { pass: 0.18, chip: 0.25, shot: 0.3, penalty: 0.66, header: 0.36, 
 /** A goal is shown again: from this long before it, at this part of normal speed. */
 const REPLAY = { before: 3.4, after: 0.5, speed: 0.45 };
 
-export type Goal = { side: Side; minute: number; name: string; assist: string | null; own: boolean; penalty: boolean };
-export type Stats = { shots: number; onTarget: number; passes: number; found: number; tackles: number; saves: number; corners: number; fouls: number; ball: number };
+/** `by` and `mate`: the scorer and the man who set him up (index; −1 = nobody). */
+export type Goal = { side: Side; minute: number; name: string; assist: string | null; own: boolean; penalty: boolean; by: number; mate: number };
+/** What else is worth telling: a save, or a shot that went just wide or hit the woodwork. */
+export type Note = { minute: number; kind: "save" | "chance"; by: number; text: string };
+export type Stats = { shots: number; onTarget: number; passes: number; found: number; won: number; saves: number; corners: number; fouls: number; ball: number };
 
 export type RestartKind = "kickoff" | "throw" | "corner" | "goalkick" | "free" | "penalty";
 export type Restart = { kind: RestartKind; side: Side; spot: Vec; taker: number };
@@ -68,12 +71,17 @@ export type GameOptions = {
   half: number;
   /** The computer plays the home side as well (tests). */
   auto?: boolean;
+  /** Nobody is watching (the match is only played again to see how it ends): no film, no pictures in between. The match itself is the same. */
+  unseen?: boolean;
 };
 
 /** Match seconds per real second: a touch faster than life, as on television games. */
 export const PACE = 1.15;
 
-const newStats = (): Stats => ({ shots: 0, onTarget: 0, passes: 0, found: 0, tackles: 0, saves: 0, corners: 0, fouls: 0, ball: 0 });
+/** What the tactic does: metres further up the pitch, or further back. */
+const PUSH = { defensive: -4, balanced: 0, attacking: 4 } as const;
+
+const newStats = (): Stats => ({ shots: 0, onTarget: 0, passes: 0, found: 0, won: 0, saves: 0, corners: 0, fouls: 0, ball: 0 });
 /** Numbers kept per player and tick for the replay of a goal. */
 const KEPT = 16, TAIL = 11, FRAMES = 60 * 6;
 
@@ -95,6 +103,7 @@ export class Game implements Stage {
 
   readonly score = { home: 0, away: 0 };
   readonly goals: Goal[] = [];
+  readonly notes: Note[] = [];
   readonly stats: Record<Side, Stats> = { home: newStats(), away: newStats() };
   half: 1 | 2 = 1;
   /** Steps played so far, seconds of the match so far, and seconds of the current half that count. */
@@ -149,7 +158,10 @@ export class Game implements Stage {
   private readonly minds: Record<Side, Mind>;
   /** Nobody is at the controls: the computer plays both sides. */
   readonly auto: boolean;
-  private readonly film = new Float32Array(FRAMES * (22 * KEPT + TAIL));
+  private readonly unseen: boolean;
+  /** How much further up the pitch each side plays than usual (metres). */
+  readonly push: Record<Side, number>;
+  private readonly film: Float32Array;
   private filmed = 0;
   private readonly before = new Float64Array(23 * 3 + 3);
   private readonly after = new Float64Array(23 * 3 + 3);
@@ -160,7 +172,10 @@ export class Game implements Stage {
     this.dice = new Dice(o.seed);
     this.half0 = o.half;
     this.auto = Boolean(o.auto);
+    this.unseen = Boolean(o.unseen);
+    this.film = new Float32Array(o.unseen ? 0 : FRAMES * (22 * KEPT + TAIL));
     this.minds = { home: MATES, away: MINDS[o.level] };
+    this.push = { home: PUSH[o.home.tactic ?? "balanced"], away: PUSH[o.away.tactic ?? "balanced"] };
     const agent = (side: Side, i: number, name: string, base: Vec): Agent => ({
       side, index: i, number: i + 1, name, isKeeper: i === 0, base, pos: { ...base }, vel: { x: 0, z: 0 }, facing: side === "home" ? 0 : PI,
       dive: 0, celebrate: false, star: false, kick: 0, kickKind: "pass", aim: null, contactIn: 0, foot: -1, poke: 0, tackle: 0, skill: 0, fall: 0, catching: 0, reachY: 1.1,
@@ -170,7 +185,7 @@ export class Game implements Stage {
       i: (side === "home" ? 0 : 11) + i, side, dir: side === "home" ? 1 : -1, skill: skillOf(c),
       a: agent(side, i, c.name, basePosition(t.slots[i], side)), line: clamp((t.slots[i].y - 20) / 62, 0, 1),
       energy: 1, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 }, spot: { x: 0, z: 0 }, pace: 0, watch: false, job: null, from: -1, touchAt: 0, trap: null, quick: false, duelAt: 0, skillAt: 0, slowTill: 0,
-      thinkAt: 0, heading: { x: side === "home" ? 1 : -1, z: 0 }, waited: 0, goTill: 0, slide: null, save: null,
+      thinkAt: 0, heading: { x: side === "home" ? 1 : -1, z: 0 }, waited: 0, goTill: 0, slide: null, save: null, did: noDeeds(),
     }));
     this.bodies = [...team("home", o.home), ...team("away", o.away)];
     this.agents = this.bodies.map((b) => b.a);
@@ -247,6 +262,19 @@ export class Game implements Stage {
     const c = this.cues;
     this.cues = [];
     return c;
+  }
+
+  /** One more for him and for his side. */
+  count(b: Body, what: keyof Deeds) {
+    this.stats[b.side][what]++;
+    b.did[what]++;
+  }
+  private note(kind: Note["kind"], by: number, text: string) {
+    this.notes.push({ minute: this.minuteOf(), kind, by, text });
+  }
+  /** The minute for the record: the first one of a half is the 1st or the 46th. */
+  private minuteOf() {
+    return Math.max(this.half === 2 ? 46 : 1, this.minute);
   }
 
   /* --------------------------------------------- facts for the computer */
@@ -708,7 +736,7 @@ export class Game implements Stage {
     this.receiver = to.i;
     this.meetAt = this.now + t;
     this.passer = from.i;
-    this.stats[from.side].passes++;
+    this.count(from, "passes");
     if (to.side === "home" && !this.auto) this.control(to);
   }
 
@@ -723,7 +751,7 @@ export class Game implements Stage {
         const { speed } = rolling(far, 2);
         this.strike(from, { x: way.x * speed, z: way.z * speed }, 0);
       }
-      this.stats[from.side].passes++;
+      this.count(from, "passes");
     });
   }
 
@@ -751,9 +779,8 @@ export class Game implements Stage {
       const ball = this.ball, to = { x: gx, z };
       const f = flight(ball, to, y, clamp(dist(ball.pos, to) / speed, 0.12, 2.4));
       this.strike(b, f.vel, f.vy, true);
-      const s = this.stats[b.side];
-      s.shots++;
-      if (Math.abs(z) < G && y < PITCH.goalHeight) s.onTarget++;
+      this.count(b, "shots");
+      if (Math.abs(z) < G && y < PITCH.goalHeight) this.count(b, "onTarget");
     });
   }
 
@@ -969,7 +996,7 @@ export class Game implements Stage {
     if (this.swing) chance *= 0.6; // he is already between them, about to kick
     chance *= hand ? (this.jockey ? 1.2 : 1) : this.mind(p).duel;
     if (this.dice.next() < clamp(chance, 0.06, 0.92)) {
-      this.stats[p.side].tackles++;
+      this.count(p, "won");
       o.slowTill = this.now + 0.4;
       o.duelAt = this.now + 0.6;
       o.touchAt = this.now + 0.6;
@@ -1049,6 +1076,7 @@ export class Game implements Stage {
   }
 
   saved(k: Body, text: string) {
+    this.note("save", k.i, text);
     this.tell(text, k.a.name, k.side === "home" ? "good" : "plain");
     this.cues.push(k.side === "home" ? "save" : "groan");
   }
@@ -1136,7 +1164,8 @@ export class Game implements Stage {
     const hard = len(b.vel.x - p.a.vel.x, b.vel.z - p.a.vel.z);
     if (this.swing) this.bodies[this.swing.by].a.kick = 0; // too late: it is gone
     const foundMate = this.passer >= 0 && this.passer !== p.i && this.bodies[this.passer].side === p.side && b.owner === null;
-    if (foundMate && this.receiver >= 0) this.stats[p.side].found++;
+    if (foundMate && this.receiver >= 0) this.count(this.bodies[this.passer], "found");
+    if (this.passer >= 0 && this.bodies[this.passer].side !== p.side && !stolen) this.count(p, "won"); // their pass, caught
     if (prev.side !== p.side) this.assist = -1;
     else if (foundMate) this.assist = this.passer;
     p.from = foundMate ? this.passer : -1;
@@ -1215,7 +1244,7 @@ export class Game implements Stage {
         }
         // Skipped over? A good dribbler in the middle of a skill move often is.
         if (o && o.a.skill > 0 && this.dice.next() < 0.6) continue;
-        this.stats[b.side].tackles++;
+        this.count(b, "won");
         if (o && dist(o.a.pos, a.pos) < 1.4 && this.dice.next() < 0.6) o.a.fall = FALL_TIME * 0.6;
         const w = this.dice.error() * 0.3, speed = 5 + this.dice.next() * 4;
         Object.assign(ball, { owner: null, vel: { x: (v.x - v.z * w) * speed, z: (v.z + v.x * w) * speed }, vy: 0.8, shot: false });
@@ -1415,7 +1444,10 @@ export class Game implements Stage {
   private rollBall() {
     if (!roll(this.ball)) return;
     this.cues.push("post");
-    if (this.shot) this.tell("Off the woodwork!", null, "plain");
+    if (this.shot) {
+      this.note("chance", this.shot.by, "Off the woodwork");
+      this.tell("Off the woodwork!", null, "plain");
+    }
     this.ball.shot = false;
     this.shot = null;
   }
@@ -1430,6 +1462,7 @@ export class Game implements Stage {
       const s = b.pos.x > 0 ? 1 : -1, side = b.pos.z >= 0 ? 1 : -1;
       if (this.shot && Math.abs(b.pos.z) < G + 4) {
         this.cues.push("groan");
+        this.note("chance", this.shot.by, "Just wide");
         this.tell("So close!", this.agents[this.shot.by].name, "plain");
       }
       if (touched === end) {
@@ -1469,9 +1502,9 @@ export class Game implements Stage {
     const by = shooter?.side === side ? shooter : touch;
     const own = by.side !== side;
     const penalty = Boolean(this.shot?.penalty) && !own;
-    const mate = !own && !penalty && this.assist >= 0 && this.assist !== by.i ? this.agents[this.assist].name : null;
+    const helper = !own && !penalty && this.assist !== by.i ? this.assist : -1, mate = helper < 0 ? null : this.agents[helper].name;
     this.score[side]++;
-    this.goals.push({ side, minute: Math.max(1, this.minute), name: by.a.name, assist: mate, own, penalty });
+    this.goals.push({ side, minute: this.minuteOf(), name: by.a.name, assist: mate, own, penalty, by: by.i, mate: helper });
     this.possession = side;
     this.sinceGoal = 0;
     this.cues.push("net", side === "home" ? "roar" : "groan");
@@ -1695,6 +1728,7 @@ export class Game implements Stage {
 
   /** Films the last seconds, for the replay of a goal. */
   private record() {
+    if (this.unseen) return void this.filmed++;
     const f = this.film;
     let o = (this.filmed++ % FRAMES) * (22 * KEPT + TAIL);
     for (const { a } of this.bodies) {
@@ -1706,6 +1740,7 @@ export class Game implements Stage {
   }
 
   private showFrame(at: number) {
+    if (this.unseen) return;
     const f = this.film, i = Math.floor(at), k = at - i, size = 22 * KEPT + TAIL;
     let o = (i % FRAMES) * size, n = ((i + 1) % FRAMES) * size;
     for (const { a } of this.bodies) {
@@ -1743,6 +1778,7 @@ export class Game implements Stage {
   }
 
   private remember() {
+    if (this.unseen) return;
     let i = 0;
     for (const a of [...this.agents, this.referee]) {
       this.before[i++] = a.pos.x;

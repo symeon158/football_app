@@ -220,6 +220,11 @@ stadium matchday income; XP → `level_for_xp()` (mirrors `progression.ts`, test
 cooldown, 60 matches/day, rewards for the first 30/day. Kick-off is idempotent (server-rendered key
 per form), so double submits return the same match.
 
+There are two ways to play, chosen on the kick-off form: **play it yourself** (the default: the user moves
+the footballers, see *Play it yourself* below) and **manage the team** (this engine plays, the user decides
+from the touchline). Both start with `start_match()` and are settled by `finish_match()`, so rewards,
+records, challenges and leaderboards treat them alike. In neither can the browser send a score.
+
 **Determinism.** `Rng` (mulberry32) is the only source of randomness; `simulateMatch(input)` is pure.
 The full input (both team sheets, seed, home bonus) is stored in `matches.team_snapshot`; every match
 page re-simulates it and shows **Verified replay** when the result is identical. Changing the engine
@@ -352,19 +357,25 @@ replay (`data-match-live`) so the reward can't spoil the result.
   - A 5-second countdown keeps the match moving. Running out loses the ball on a chance and means standing off when defending; penalties wait.
   - The engine (server) decides every outcome: `power` is less often on target but harder to save; `late` means dispossessed; `tackle` wins the ball with a chance set by defending vs dribbling, otherwise the attacker gets a clearer shot; `jockey` forces a harder shot.
   - Older matches (no `duels` flag) replay unchanged.
-  - The 3D view acts the button out at once (`Director.commit`): a struck shot slows near goal until the result steers it to goal, save or miss; a pass or skill move plays on; a lost duel hands the ball over.
+  - After a button the picture goes to slow motion with the ball at his feet (`Director.commit`). The leg swings only when the server's result is there (`carryOn`): he runs onto the ball, and foot and ball meet. A lost duel hands the ball over.
   - Keyboard, Gamepad API (A/B/X) and on-screen buttons all work (`components/match/action-pad.tsx`).
 
   - **A refused answer never freezes the match.** `components/match/patiently.ts` asks the server again after 1.5, 3, 6 and 10 s
     when it is busy or the connection drops (`retry` in the actions' refusals). After that the match shows "Try again" and goes on where it stopped.
 
-- **Play it yourself (`/matches/play`).** A friendly in which the user moves the footballers, and the goals scored on the pitch are the result. Nothing is stored and nothing is paid, so the server only supplies both teams (`lib/data/play.ts`).
+- **Play it yourself.** The user moves the footballers, and the goals scored on the pitch are the result. This is what "Kick off" opens; it pays coins and XP and counts for the record. `/matches/play` is the same as a **practice match**: any level, as often as one likes, nothing stored and nothing paid (`lib/data/play.ts` supplies the teams).
   - `lib/play/` is the match itself: pure TypeScript, unit-tested, without any drawing. `game.ts` holds rules, restarts, duels and kicks, `brain.ts` the computer's players, `keeper.ts` the goalkeepers, `from-sheet.ts` turns cards (with position and chemistry) into players.
-  - It runs in fixed steps of 1/60 s with one whole number of input per step (`controls.ts`) and its own seeded dice. The same seed and the same `Tape` of buttons give exactly the same match. This prepares paid matches: the server could replay the buttons and check the score.
+  - It runs in fixed steps of 1/60 s with one whole number of input per step (`controls.ts`) and its own seeded dice. It uses only arithmetic that is the same on every machine (`maths.ts`, no `Math.sin` and the like). The same seed and the same `Tape` of buttons therefore give exactly the same match, in every browser and on the server.
+  - **How the result is checked.** At kick-off the server stores a `Fixture` (seed, level, length, both teams) in `matches.team_snapshot`. At full time the browser sends its tape (5–20 KB from a keyboard, at worst some 200 KB from a restless stick) to `settlePlayed`. The server plays the match again from fixture and tape (`record.ts`, about 0.3 s for a match of 3 minutes) and stores what comes out: score, timeline, numbers and marks. The score the browser saw is only compared. A tape is refused if the match is not over, if it is longer than a match can be, or if less time has passed since kick-off than playing it takes.
+  - **Versions.** `PLAY_VERSION` is a fingerprint of how the match behaves. After any change to `lib/play` that changes play, `record.test.ts` fails and prints the new value for `record.ts`. A match begun with an older version can't be checked: it does not count and starts again from the beginning.
+  - **Interruptions.** While it is played, the tape is kept in the browser's local storage (`components/play/kept.ts`). After a reload the match is played forward in under a second and waits, paused, where it was. Other pages of the game can be visited, too: Next keeps the left page in the background, so its effects end (the match pauses, the coins in the top bar are fetched again) and begin anew when the user returns. For the same reason the kick-off form asks for a new key when it is shown again after a kick-off.
+  - **Known limits.** Until full time the server knows nothing of the match: whoever clears the storage or changes the device starts the same match from the beginning. And a tape proves that the buttons were pressed, not who pressed them; the daily limit on paid matches keeps that harmless.
   - The user moves the player on the ball or the one closest to it. A shoots or slides, B passes or tackles, X is a skill move or switches player.
-  - `components/play/`: `devices.ts` (keyboard with any layout, game controller, touch), `play-arena.tsx` (screen and panels), `hud.tsx` (labels, gauges, map, touch pad). On a phone the match covers the whole screen.
+  - `components/play/`: `devices.ts` (keyboard with any layout, game controller, touch), `play-arena.tsx` (screen and panels), `hud.tsx` (labels, gauges, map, touch pad). On a phone the match covers the whole screen from the line-up on, and the buttons of every panel stay in sight.
   - The 3D view reads both kinds of match through one interface, `lib/match3d/stage.ts` (`Director` for matches that are shown, `Game` for those played by hand). It needs WebGL; there is no classic view.
-  - `?minutes=` (0.2 to 20) sets the length, which the browser tests use.
+  - `?minutes=` (0.2 to 20) sets the length of a practice match, which the browser tests use.
+
+- **After a deployment** an open page still calls server actions of the old build, which the new server does not know. `lib/outdated.ts` recognises that answer and loads the page again, once. A match goes on where it was.
 
 - **Ball physics (3D view).**
   - The ball is a physical object (`stepBall`): gravity, air drag, bounce, grass friction, the net and the boards.

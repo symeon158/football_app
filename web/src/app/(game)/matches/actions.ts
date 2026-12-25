@@ -14,7 +14,12 @@ import { playMatch } from "@/lib/engine/simulate";
 import { buildTeamSheet } from "@/lib/engine/team-sheet";
 import { ENGINE_VERSION, type MatchInput, type MatchOrder, type MatchResult } from "@/lib/engine/types";
 import { toUserMessage } from "@/lib/errors";
+import { levelForXp } from "@/lib/game/progression";
 import { homeBonus } from "@/lib/game/stadium";
+import { Tape } from "@/lib/play/controls";
+import { playTeam } from "@/lib/play/from-sheet";
+import { isFixture, longest, PLAY_VERSION, replay, reportOf, secondsOf, type Fixture, type Report } from "@/lib/play/record";
+import { LENGTHS } from "@/lib/play/team";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient, getUserId } from "@/lib/supabase/server";
 import { usernameSchema } from "@/lib/validation/auth";
@@ -28,16 +33,20 @@ const kickoffSchema = z.object({
   difficulty: z.enum(["easy", "normal", "hard"]),
   key: idempotencyKeySchema,
   opponent: usernameSchema.optional(), // friend match: another manager's username
+  // "play": the user moves the footballers. "manage": the server plays, the user decides from the touchline.
+  mode: z.enum(["play", "manage"]).default("play"),
+  minutes: z.coerce.number().refine((m) => (LENGTHS as readonly number[]).includes(m)).default(6),
 });
 
 /**
- * Kicks off an interactive match. Trust boundary:
+ * Kicks off a match, played by hand or managed from the touchline. Trust boundary:
  *  1. The user is identified from the verified session (never from input).
  *  2. Their squad, cards and stadium are read through RLS (their own data).
- *  3. The seed is generated HERE and stored with both team sheets at kick-off
+ *  3. The seed is generated HERE and stored with both teams at kick-off
  *     (start_match, service role only), so the match is fixed from this point:
- *     only the manager's decisions at key moments are still open.
- *  4. Results are computed by the server from seed + decisions and settled by
+ *     only what the user does in it is still open.
+ *  4. Results are computed by the server from the seed and what the user did (their
+ *     decisions, or the buttons they pressed: `settlePlayed`) and settled by
  *     finish_match, which pays rewards. Users can never submit a score.
  */
 export async function kickOff(_prev: KickoffState, form: FormData): Promise<KickoffState> {
@@ -47,11 +56,13 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     difficulty: form.get("difficulty"),
     key: form.get("key"),
     opponent: form.get("opponent") || undefined,
+    mode: form.get("mode") || undefined,
+    minutes: form.get("minutes") || undefined,
   });
   if (!parsed.success) return { ok: false, message: "Choose a tactic and difficulty, then try again." };
   const userId = await getUserId();
   if (!userId) return { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
-  const { teamId, tactic, key, opponent } = parsed.data;
+  const { teamId, tactic, key, opponent, mode, minutes } = parsed.data;
   const difficulty = opponent ? "normal" : parsed.data.difficulty;
 
   const [squads, formations, cards, stadium] = await Promise.all([getSquads(userId), getFormations(), getSquadCards(userId), getStadium(userId)]);
@@ -84,7 +95,13 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     away = generateOpponent(seed, opponentRating);
   }
   const homeBonusPct = homeBonus(stadium.levels, stadium.costs);
-  const input: MatchInput = { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true };
+  const input: MatchInput | Fixture =
+    mode === "manage"
+      ? { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true }
+      : {
+          play: 1, seed, level: difficulty, minutes,
+          home: playTeam(built.sheet, formations[squad.formation] ?? [], homeBonusPct), away: playTeam(away, formations[away.formation] ?? []),
+        };
 
   const admin = createAdminClient();
   const { data: matchId, error } = await admin.rpc("start_match", {
@@ -93,7 +110,7 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     p_idempotency_key: key,
     p_payload: {
       seed,
-      engine_version: ENGINE_VERSION,
+      engine_version: mode === "manage" ? ENGINE_VERSION : PLAY_VERSION,
       tactic,
       difficulty,
       opponent_name: away.name,
@@ -118,6 +135,74 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
 
 /** `retry`: refused only for now (a busy database); asking the same again may work. */
 type Refusal = { ok: false; message: string; retry?: boolean };
+
+/** `again`: the match can't be checked, so it does not count; it can be played once more. */
+export type Settled = { ok: true; coins: number; xp: number; rewarded: boolean; level: number | null } | (Refusal & { again?: boolean });
+
+const playedSchema = z.object({
+  matchId: z.uuid(),
+  version: z.string().max(20),
+  tape: z.string().max(900_000),
+  score: z.object({ home: z.number().int(), away: z.number().int() }),
+});
+export type Played = z.infer<typeof playedSchema>;
+
+/**
+ * Full time in a match the user played by hand. The browser sends what was pressed (`tape`); the
+ * server plays the match again from the fixture it stored at kick-off and that tape, and only what
+ * comes out of it is the result. The score the browser saw is compared, never used.
+ */
+export async function settlePlayed(played: Played): Promise<Settled> {
+  const parsed = playedSchema.safeParse(played);
+  if (!parsed.success) return { ok: false, message: "This result can't be read." };
+  const { matchId, version, tape: text, score } = parsed.data;
+  const userId = await getUserId();
+  if (!userId) return { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
+
+  const supabase = await createClient();
+  const { data: match, error } = await supabase
+    .from("matches")
+    .select("status, team_snapshot, stats, created_at")
+    .eq("id", matchId)
+    .eq("user_id", userId) // only the manager who kicked off can play it
+    .maybeSingle();
+  if (error) {
+    console.error("played match not readable", { matchId, code: error.message });
+    return later(error);
+  }
+  if (!match || !isFixture(match.team_snapshot)) return NOT_FOUND;
+  if (match.status !== "completed") {
+    if (version !== PLAY_VERSION) return { ok: false, again: true, message: "The game was updated while you were playing, so this result can't be checked. The match doesn't count: you can play it again." };
+    const fixture = match.team_snapshot, tape = Tape.from(text);
+    if (!tape || tape.ticks > longest(fixture)) return { ok: false, message: "This result can't be read." };
+    // Nobody plays faster than the clock on the wall (with some allowance for clocks that differ).
+    if ((Date.now() - Date.parse(match.created_at)) / 1000 + 5 < secondsOf(tape) * 0.95) return { ok: false, message: "This match can't be over yet." };
+    const game = replay(fixture, tape, true);
+    if (game.state !== "over") return { ok: false, message: "This match isn't finished yet." };
+    if (game.score.home !== score.home || game.score.away !== score.away) {
+      console.error("played match came out differently", { matchId, version, server: game.score, browser: score, ticks: tape.ticks });
+      return { ok: false, again: true, message: "This result couldn't be confirmed, so the match doesn't count. You can play it again." };
+    }
+    const { error: refused } = await createAdminClient().rpc("finish_match", {
+      p_user_id: userId,
+      p_match: matchId,
+      p_payload: resultPayload(reportOf(game, fixture), (match.stats ?? {}) as Record<string, unknown>),
+    });
+    if (refused) {
+      console.error("finish_match refused", { matchId, code: refused.message });
+      return later(refused);
+    }
+  }
+
+  // What it brought (decided by the database).
+  const [paid, profile] = await Promise.all([
+    supabase.from("matches").select("reward_coins, xp_gained, rewarded").eq("id", matchId).single(),
+    supabase.from("profiles").select("xp, level").eq("id", userId).single(),
+  ]);
+  if (paid.error || profile.error) return later((paid.error ?? profile.error)!);
+  const { reward_coins: coins, xp_gained: xp, rewarded } = paid.data;
+  return { ok: true, coins, xp, rewarded, level: xp > 0 && profile.data.level > levelForXp(profile.data.xp - xp) ? profile.data.level : null };
+}
 export type MomentResult = { ok: true; done: boolean; segment: LiveSegment | null } | Refusal;
 
 const matchIdSchema = z.uuid();
@@ -285,7 +370,7 @@ async function advance(userId: string, matchId: string, match: LiveRow, target: 
   return { ok: true, done: true, segment: null };
 }
 
-function resultPayload(result: MatchResult, baseStats: Record<string, unknown>) {
+function resultPayload(result: Pick<MatchResult, "score" | "events" | "stats" | "ratings" | "manOfTheMatch"> | Report, baseStats: Record<string, unknown>) {
   return {
     home_score: result.score.home,
     away_score: result.score.away,

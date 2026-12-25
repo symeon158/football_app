@@ -8,6 +8,7 @@ import { buildTeamSheet } from "@/lib/engine/team-sheet";
 import { getStadium } from "@/lib/data/stadium";
 import { getFormations, getSquadCards, getSquads } from "@/lib/data/team";
 import { homeBonus, matchdayIncome } from "@/lib/game/stadium";
+import { isFixture, type Fixture, type PlayedStats } from "@/lib/play/record";
 import { createClient } from "@/lib/supabase/server";
 
 const startOfUtcDay = (now: Date) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate())).toISOString();
@@ -33,7 +34,7 @@ export async function getMatchCentre(userId: string, now: Date) {
     supabase.from("matches").select("home_score, away_score").eq("user_id", userId).eq("status", "completed"),
     supabase
       .from("matches")
-      .select("id, opponent_name, created_at")
+      .select("id, opponent_name, created_at, engine_version")
       .eq("user_id", userId)
       .eq("status", "in_progress")
       .order("created_at", { ascending: false })
@@ -66,14 +67,14 @@ export async function getMatchCentre(userId: string, now: Date) {
     today: { played: today.data?.length ?? 0, rewarded: (today.data ?? []).filter((m) => m.rewarded).length },
     stadium: { bonus: homeBonus(stadium.levels, stadium.costs), income: matchdayIncome(stadium.capacity), name: stadium.name },
     recent: recent.data ?? [],
-    unfinished: unfinished.data ?? null,
+    unfinished: unfinished.data && { ...unfinished.data, byHand: unfinished.data.engine_version.startsWith("play-") },
     totals,
   };
 }
 
 export type MatchStats = {
-  home: TeamStats;
-  away: TeamStats;
+  home: TeamStats | PlayedStats;
+  away: TeamStats | PlayedStats;
   ratings: PlayerRating[];
   manOfTheMatch: PlayerRating | null;
   homeOverall: number;
@@ -103,8 +104,16 @@ export async function getMatch(matchId: string) {
   if (!match.data) return null;
 
   const m = match.data;
-  const snapshot = m.team_snapshot as unknown as MatchInput;
-  const homeName = snapshot?.home?.name ?? "Home";
+  const stored = m.team_snapshot as unknown as MatchInput | Fixture | null;
+  const homeName = stored?.home?.name ?? "Home";
+  if (isFixture(stored)) {
+    // Played by hand: the browser plays it, and `settlePlayed` has checked the result of a finished one.
+    return {
+      ...m, homeName, decisions: [], stats: m.stats as unknown as MatchStats, events: events.data ?? [],
+      verification: "played" as const, live: null, matchday: false, scouting: null, fixture: stored,
+    };
+  }
+  const snapshot = stored as MatchInput;
   const decisions = ((m.decisions as string[] | null) ?? []).slice();
   const orders = ((m.orders as unknown as MatchOrder[] | null) ?? []).slice();
   if (m.status === "in_progress") {
@@ -126,6 +135,7 @@ export async function getMatch(matchId: string) {
             awaySlots: slots(snapshot.away.formation),
           }
         : null,
+      fixture: null,
     };
   }
   return {
@@ -134,6 +144,7 @@ export async function getMatch(matchId: string) {
     live: null,
     matchday: Boolean(snapshot?.matchday),
     scouting: null,
+    fixture: null,
   };
 }
 

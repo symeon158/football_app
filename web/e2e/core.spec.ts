@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { classicView, coinBalance, playKeyMoments, playMatch, signUp, skipToResult } from "./helpers";
+import { classicView, coinBalance, manageTheTeam, playKeyMoments, playMatch, playOnFast, signUp, skipToResult } from "./helpers";
 
 test.describe("Football Legends — core journeys", () => {
   test("sign up provisions a club and the dashboard shows it", async ({ page }) => {
@@ -103,6 +103,7 @@ test.describe("Football Legends — core journeys", () => {
     test.setTimeout(480_000);
     await signUp(page);
     await page.goto("/matches");
+    await manageTheTeam(page);
     await page.getByRole("button", { name: "Kick off" }).click();
     await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
     await expect(page.locator('header [class*="border-gold/30"]').first()).toBeHidden();
@@ -136,14 +137,74 @@ test.describe("Football Legends — core journeys", () => {
     expect(await coinBalance(page)).toBeGreaterThan(1000);
   });
 
-  test("play it yourself: the keyboard moves the match, it can be paused, and it ends without coins", async ({ page }) => {
+  test("kick off: the user plays the match, a reload goes on where it was, and the checked result pays", async ({ page }) => {
     test.setTimeout(300_000); // without a graphics card (GitHub) the pictures come very slowly
     const errors: string[] = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await signUp(page);
     const coins = await coinBalance(page);
     await page.goto("/matches");
-    await page.getByRole("link", { name: /Play it yourself/ }).click();
+    await expect(page.getByRole("radio", { name: /Play it yourself/ })).toBeChecked();
+    await page.click("label:has(input[value=easy])");
+    await page.click("label:has(input[name=minutes][value='3'])");
+    await page.getByRole("button", { name: "Kick off" }).click();
+    await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
+    const id = new URL(page.url()).pathname.split("/").at(-1)!;
+
+    const match = page.getByRole("region", { name: "Match", exact: true });
+    await match.getByRole("button", { name: "Kick off" }).click({ timeout: 90_000 }); // the stadium is ready
+    await expect(match).toHaveAttribute("data-state", "restart", { timeout: 90_000 });
+    await expect(async () => {
+      await page.keyboard.press("b", { delay: 120 });
+      await expect(match).toHaveAttribute("data-state", "play", { timeout: 3_000 });
+    }).toPass({ timeout: 60_000 });
+    await expect.poll(async () => Number(await match.getAttribute("data-minute")), { timeout: 90_000 }).toBeGreaterThan(1);
+    await page.keyboard.press("p");
+    const paused = match.getByRole("dialog", { name: "Paused" }), minute = await match.getAttribute("data-minute");
+    await expect(paused).toBeVisible();
+
+    await page.reload();
+    await expect(paused).toBeVisible({ timeout: 90_000 });
+    expect(await match.getAttribute("data-minute")).toBe(minute);
+
+    await playOnFast(page, id);
+    await page.getByRole("link", { name: /Unfinished match/ }).click();
+    const result = match.getByRole("dialog", { name: "Full time" });
+    await expect(result.getByText(/^\+\d+ XP$/)).toBeVisible({ timeout: 90_000 }); // the server has played it again and agrees
+    const [home, away] = (await result.getByText(/^\d+–\d+$/).first().innerText()).split("–");
+    await result.getByRole("button", { name: "Match report" }).click();
+    await expect(page.getByText("You played it yourself")).toBeVisible();
+    await expect(page.getByLabel("Scoreboard").getByText(`${home} – ${away}`)).toBeVisible();
+    await expect(page.getByText("Passes that arrived")).toBeVisible();
+    await expect(page.getByText("Your player ratings")).toBeVisible();
+    await expect.poll(() => coinBalance(page)).toBeGreaterThan(coins);
+    expect(errors).toEqual([]);
+  });
+
+  test("kick off: after the browser's back button a new choice starts a new match", async ({ page }) => {
+    await signUp(page);
+    await page.goto("/matches");
+    await classicView(page);
+    await manageTheTeam(page);
+    await page.getByRole("button", { name: "Kick off" }).click();
+    await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
+    const first = page.url();
+    await page.goBack();
+    await expect(page.getByRole("link", { name: /Unfinished match/ })).toBeVisible();
+    await page.waitForTimeout(5_500); // matches have a 5 s cooldown
+    await page.click("label:has(input[value=hard])");
+    await page.getByRole("button", { name: "Kick off" }).click();
+    await page.waitForURL((url) => /\/matches\/[0-9a-f-]{36}$/.test(url.pathname) && url.href !== first);
+  });
+
+  test("practice match: the keyboard moves the match, it can be paused, and it ends without coins", async ({ page }) => {
+    test.setTimeout(300_000); // without a graphics card (GitHub) the pictures come very slowly
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await signUp(page);
+    const coins = await coinBalance(page);
+    await page.goto("/matches");
+    await page.getByRole("link", { name: "Practice match" }).click();
     await page.waitForURL("**/matches/play");
     await page.goto("/matches/play?minutes=0.3"); // the shortest of matches
     const match = page.getByRole("region", { name: "Match", exact: true });
@@ -231,6 +292,7 @@ test.describe("Football Legends — core journeys", () => {
     await expect(page.getByText("Their starting XI")).toBeVisible();
     await expect(page.getByText(`Paid matches against ${opponent} today: 5 of 5 left`)).toBeVisible();
     await classicView(page);
+    await manageTheTeam(page);
     await page.getByRole("button", { name: /^Challenge / }).click();
     await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
     const matchPath = new URL(page.url()).pathname;

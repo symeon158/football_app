@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getPlaySetup } from "@/lib/data/play";
 import { getViewer } from "@/lib/data/viewer";
 
-export const metadata: Metadata = { title: "Play it yourself" };
+export const metadata: Metadata = { title: "Practice match" };
 
 export default function PlayPage({ searchParams }: PageProps<"/matches/play">) {
   return (
@@ -19,7 +19,7 @@ export default function PlayPage({ searchParams }: PageProps<"/matches/play">) {
         <Link href="/matches" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="size-4" /> Match Centre
         </Link>
-        <h1 className="text-sm font-semibold">Friendly <span className="font-normal text-muted-foreground">· you move the players, your goals are the score · no coins</span></h1>
+        <h1 className="text-sm font-semibold">Practice <span className="font-normal text-muted-foreground">· you move the players, your goals are the score · no coins</span></h1>
       </div>
       <Suspense fallback={<Skeleton className="aspect-square max-h-[calc(100dvh-9.5rem)] w-full rounded-2xl sm:aspect-video sm:max-h-[calc(100dvh-6.5rem)]" />}>
         <PlayContent searchParams={searchParams} />

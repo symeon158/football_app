@@ -55,6 +55,23 @@ describe("controls", () => {
   });
 });
 
+describe("the tactic", () => {
+  it("moves the whole team up the pitch, or back", { timeout: 20_000 }, () => {
+    // (Measured against the ball: where that is depends on much more than the tactic.)
+    const height = (tactic: "attacking" | "defensive") => {
+      const g = make({ home: { ...team("Home"), tactic }, half: 60, auto: true });
+      g.start();
+      let sum = 0, n = 0;
+      while (g.state !== "half") {
+        g.step(IDLE);
+        if (g.state === "play" && g.tick % 30 === 0) for (const b of g.outfield("home")) [sum, n] = [sum + b.a.pos.x - 0.75 * g.ball.pos.x, n + 1];
+      }
+      return sum / n;
+    };
+    expect(height("attacking")).toBeGreaterThan(height("defensive") + 2);
+  });
+});
+
 describe("a match played by hand", () => {
   // (Time limit: a whole match takes a slow or busy computer several seconds.)
   it.each([1, 2, 3])("is played to the end, and only a ball between the posts and under the bar changes the score (match %i)", (seed) => {
@@ -306,7 +323,7 @@ describe("the user's player", () => {
   };
   it("wins the ball with a slide from the front, and concedes a free kick when he takes the man from behind", () => {
     const seeds = [1, 2, 3, 4, 5, 6, 7, 8];
-    for (const seed of seeds) expect(slide(-2.6, 0.6, seed).stats.home).toMatchObject({ tackles: 1, fouls: 0 });
+    for (const seed of seeds) expect(slide(-2.6, 0.6, seed).stats.home).toMatchObject({ won: 1, fouls: 0 });
     const fouls = seeds.map((seed) => slide(1.1, 0, seed)).filter((g) => g.stats.home.fouls === 1);
     expect(fouls.length).toBeGreaterThanOrEqual(3);
     play(fouls[0], 1);

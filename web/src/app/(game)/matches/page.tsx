@@ -46,21 +46,10 @@ async function MatchesContent() {
           href={`/matches/${c.unfinished.id}`}
           className="flex items-center justify-between gap-3 rounded-2xl border border-gold/40 bg-gold/10 px-4 py-3 text-sm hover:bg-gold/15 lg:col-span-2"
         >
-          <span><span className="font-semibold">Unfinished match</span> vs {c.unfinished.opponent_name} — your decisions are waiting.</span>
+          <span><span className="font-semibold">Unfinished match</span> vs {c.unfinished.opponent_name} — {c.unfinished.byHand ? "your team is waiting on the pitch." : "your decisions are waiting."}</span>
           <span className="font-semibold text-gold">Continue →</span>
         </Link>
       )}
-      <Link
-        href="/matches/play"
-        className="group relative flex flex-wrap items-center gap-x-4 gap-y-3 overflow-hidden rounded-2xl border border-primary/40 bg-gradient-to-r from-emerald-900/70 via-emerald-950/60 to-card/70 p-4 hover:border-primary sm:p-5 lg:col-span-2"
-      >
-        <span className="flex size-12 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Gamepad2 className="size-6" /></span>
-        <span className="min-w-0 flex-1 basis-56">
-          <span className="block text-lg font-bold">Play it yourself</span>
-          <span className="block text-sm text-muted-foreground">You move the players: run, pass, tackle and shoot. The goals you score are the result. Friendly match, no coins.</span>
-        </span>
-        <span className={cn(buttonVariants(), "pointer-events-none max-sm:w-full")}>Take the pitch</span>
-      </Link>
       <section aria-label="Kick off" className="rounded-2xl border bg-card/70 p-4 backdrop-blur sm:p-6">
         <KickoffForm
           squads={c.squads.map((s) => ({
@@ -77,12 +66,20 @@ async function MatchesContent() {
           playsLeft={Math.max(0, c.limits.max_per_day - c.today.played)}
         />
         <p className="mt-4 text-xs text-muted-foreground">
-          Every match is simulated on our server from your saved line-up, chemistry, tactic and {c.stadium.name}&apos;s
-          home advantage (+{c.stadium.bonus}%). Results are reproducible from their seed.
+          Your saved line-up, chemistry, tactic and {c.stadium.name}&apos;s home advantage (+{c.stadium.bonus}%) count in every match.
+          In a match you play yourself the ball decides: at full time our server plays it again from the buttons you pressed, so
+          every result is a real one.
         </p>
       </section>
 
       <div className="space-y-4 sm:space-y-6">
+        <Panel title="Practice">
+          <p className="text-sm text-muted-foreground">Learn the controls or try a harder level. No coins, no records, as often as you like.</p>
+          <Link href="/matches/play" className={cn(buttonVariants({ variant: "outline" }), "mt-3 w-full gap-2")}>
+            <Gamepad2 className="size-4" /> Practice match
+          </Link>
+        </Panel>
+
         <Panel title="Challenge a manager">
           <p className="text-sm text-muted-foreground">Play your friends&apos; real squads. They don&apos;t need to be online.</p>
           <Link href="/matches/challenge" className={cn(buttonVariants(), "mt-3 w-full gap-2")}>

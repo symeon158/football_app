@@ -307,13 +307,13 @@ const { data: activeTeam } = await sb.from("teams").select("id").eq("is_active",
 const balBeforeMatch = (await sb.from("wallets").select("balance").single()).data.balance;
 const byHand = visibleText(await (await get("/matches/play")).text());
 check("the match played by hand is offered and opens", centre.includes("/matches/play") && byHand.includes("you move the players") && !byHand.includes("isn't complete"));
-const kick = await submitForm("/matches", { teamId: activeTeam.id, tactic: "attacking", difficulty: "easy", key: keyMatch[1] });
+const kick = await submitForm("/matches", { mode: "manage", teamId: activeTeam.id, tactic: "attacking", difficulty: "easy", key: keyMatch[1] });
 const matchUrl = kick.headers.get("location") ?? "";
 const matchId = matchUrl.match(/\/matches\/([0-9a-f-]{36})/)?.[1];
 check("kick-off starts a match and redirects to it", [303, 307].includes(kick.status) && Boolean(matchId), `${kick.status} ${matchUrl}`);
 const { data: started } = await sb.from("matches").select("status, reward_coins").eq("id", matchId).single();
 check("a match in progress has paid nothing yet", started?.status === "in_progress" && started.reward_coins === 0, JSON.stringify(started));
-const quick = await submitForm("/matches", { teamId: activeTeam.id, tactic: "balanced", difficulty: "normal" });
+const quick = await submitForm("/matches", { mode: "manage", teamId: activeTeam.id, tactic: "balanced", difficulty: "normal" });
 check("cooldown blocks an instant second kick-off", quick.status === 200 && (await quick.text()).includes("Catch your breath"));
 const liveRaw = await (await get(`/matches/${matchId}`)).text();
 check("the live match page opens on the pre-match screen with the touchline", visibleText(liveRaw).includes("Live commentary") && visibleText(liveRaw).includes("Touchline") && visibleText(liveRaw).includes("Pre-match"));
@@ -335,7 +335,7 @@ const balAfterMatch = (await sb.from("wallets").select("balance").single()).data
 check("match reward paid into the wallet", balAfterMatch === balBeforeMatch + played.reward_coins, `${balBeforeMatch} → ${balAfterMatch} (+${played.reward_coins})`);
 const matchHtml = visibleText(await (await get(`/matches/${matchId}`)).text());
 check("match page shows a verified, reproducible replay", matchHtml.includes("Verified replay") && matchHtml.includes(`${played.home_score} – ${played.away_score}`));
-const again = await submitForm("/matches", { teamId: activeTeam.id, tactic: "attacking", difficulty: "easy", key: keyMatch[1] });
+const again = await submitForm("/matches", { mode: "manage", teamId: activeTeam.id, tactic: "attacking", difficulty: "easy", key: keyMatch[1] });
 check("resubmitting the same form returns the same match", (again.headers.get("location") ?? "").includes(matchId), again.headers.get("location"));
 check("resubmission is not paid twice", (await sb.from("wallets").select("balance").single()).data.balance === balAfterMatch);
 const { error: cheatErr } = await sb.rpc("record_match", { p_user_id: uid, p_team_id: activeTeam.id, p_idempotency_key: "cheat-0000001", p_payload: { home_score: 9, away_score: 0 } });
@@ -351,7 +351,7 @@ check("challenges page shows live progress from the match", chHtml.includes("Dai
 await new Promise((r) => setTimeout(r, 5500)); // match cooldown
 const centre2 = await (await get("/matches")).text();
 const key2 = centre2.match(/name="key" value="([^"]+)"/)?.[1];
-const kick2 = await submitForm("/matches", { teamId: activeTeam.id, tactic: "balanced", difficulty: "easy", key: key2 });
+const kick2 = await submitForm("/matches", { mode: "manage", teamId: activeTeam.id, tactic: "balanced", difficulty: "easy", key: key2 });
 check("second match played after the cooldown", [303, 307].includes(kick2.status), String(kick2.status));
 await finishLiveMatch((kick2.headers.get("location") ?? "").match(/\/matches\/([0-9a-f-]{36})/)?.[1]);
 const { data: chs } = await sb.rpc("get_challenges");
@@ -363,6 +363,19 @@ const balPostClaim = (await sb.from("wallets").select("balance").single()).data.
 check("claiming pays the reward", !claimErr && balPostClaim === balPreClaim + warmup.reward_coins && claimed.coins === warmup.reward_coins, claimErr?.message);
 const { error: dupClaim } = await sb.rpc("claim_challenge", { p_challenge_id: warmup.id });
 check("a challenge can only be claimed once", dupClaim?.message === "ALREADY_CLAIMED", dupClaim?.message);
+
+// A match the user plays by hand: the browser may only say what was pressed, never how it ended.
+await new Promise((r) => setTimeout(r, 5500)); // match cooldown
+const key3 = (await (await get("/matches")).text()).match(/name="key" value="([^"]+)"/)?.[1];
+const kick3 = await submitForm("/matches", { mode: "play", minutes: "3", teamId: activeTeam.id, tactic: "balanced", difficulty: "easy", key: key3 });
+const handId = (kick3.headers.get("location") ?? "").match(/\/matches\/([0-9a-f-]{36})/)?.[1];
+const row = async () => (await sb.from("matches").select("status, home_score, reward_coins, engine_version").eq("id", handId).single()).data;
+const hand = await row(), wallet = async () => (await sb.from("wallets").select("balance").single()).data.balance, before3 = await wallet();
+check("kick-off by hand stores a match for the browser to play", hand?.status === "in_progress" && hand.engine_version.startsWith("play-"), `${kick3.status} ${JSON.stringify(hand)}`);
+const claim = (tape) => callAction(`/matches/${handId}`, "settlePlayed", [{ matchId: handId, version: hand.engine_version, tape, score: { home: 9, away: 0 } }]);
+const invented = await claim("0;"), hurried = await claim("99z;"), nonsense = await claim("9–0");
+check("an invented result is refused", [invented, hurried, nonsense].every((r) => r?.ok === false), JSON.stringify([invented, hurried, nonsense]));
+check("and nothing is stored or paid for it", (await row()).status === "in_progress" && (await row()).home_score === 0 && (await wallet()) === before3, JSON.stringify(await row()));
 const { data: achs } = await sb.rpc("get_achievements");
 const locked = achs.find((a) => !a.unlocked);
 const { error: lockedErr } = await sb.rpc("claim_achievement", { p_achievement_id: locked.id });

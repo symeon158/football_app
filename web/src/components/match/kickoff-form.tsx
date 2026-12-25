@@ -1,13 +1,16 @@
 "use client";
 
-import { Shield, Swords, Target, TriangleAlert } from "lucide-react";
+import { Gamepad2, Megaphone, Shield, Swords, Target, TriangleAlert } from "lucide-react";
 import Link from "next/link";
-import { useActionState, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useActionState, useEffect, useState, useSyncExternalStore, useTransition } from "react";
 
 import { kickOff, type KickoffState } from "@/app/(game)/matches/actions";
 import { Coins } from "@/components/game/coins";
 import { Crest } from "@/components/game/crest";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { graphicsCard } from "@/lib/match3d/device";
+import { LENGTHS } from "@/lib/play/team";
 import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
 
@@ -39,6 +42,17 @@ type Props = {
   /** Challenge mode: play this manager's active squad instead of a generated opponent. */
   challenge?: { username: string; teamName: string; rewardedLeft: number; rewardedPerOpponent: number };
 };
+
+const MODES = [
+  { value: "play", label: "Play it yourself", icon: Gamepad2, hint: "You move the players: run, pass, tackle, shoot. Your goals are the result." },
+  { value: "manage", label: "Manage the team", icon: Megaphone, hint: "Your team plays. You choose tactics and decide the big moments." },
+] as const;
+
+const noSubscribe = () => () => {};
+const hasWebGL = () => graphicsCard() !== null;
+
+/** The key of the last kick-off: it belongs to that match now. */
+let used = "";
 
 const TACTICS = [
   { value: "balanced", label: "Balanced", icon: Target, hint: "Even focus" },
@@ -105,6 +119,17 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
   const [teamId, setTeamId] = useState(initial?.id ?? "");
   const [tactic, setTactic] = useState(initial?.tactic ?? "balanced");
   const [difficulty, setDifficulty] = useState("normal");
+  // To move the players the browser has to show the stadium in 3D.
+  const webgl = useSyncExternalStore(noSubscribe, hasWebGL, () => true);
+  const [wish, setMode] = useState<(typeof MODES)[number]["value"]>("play");
+  const mode = webgl ? wish : "manage";
+  const [minutes, setMinutes] = useState<number>(6);
+  // With the browser's back button this page is as it was at the last kick-off, and its key would lead to that match again.
+  const router = useRouter();
+  const [renewing, renew] = useTransition();
+  useEffect(() => {
+    if (idempotencyKey === used) renew(() => router.refresh());
+  }, [idempotencyKey, router]);
   // In a challenge a match is paid only while both the daily and the per-opponent allowance last.
   const rewardedLeft = challenge ? Math.min(dailyLeft, challenge.rewardedLeft) : dailyLeft;
   const squad = squads.find((s) => s.id === teamId) ?? initial;
@@ -112,8 +137,22 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
   const canPlay = Boolean(squad?.ready) && playsLeft > 0;
 
   return (
-    <form action={action} className="space-y-5">
+    <form action={action} onSubmit={() => void (used = idempotencyKey)} className="space-y-5">
       <input type="hidden" name="key" value={idempotencyKey} />
+
+      {/* Played by hand, or managed */}
+      <fieldset className="space-y-2">
+        <legend className="text-sm font-semibold">How do you want to play?</legend>
+        <div className="grid gap-2 sm:grid-cols-2">
+          {MODES.map(({ value, label, icon: Icon, hint }) => (
+            <label key={value} className={cn(optionClass, value === "play" && !webgl && "cursor-not-allowed opacity-50")}>
+              <input type="radio" name="mode" value={value} checked={mode === value} disabled={value === "play" && !webgl} onChange={() => setMode(value)} className="sr-only" />
+              <span className="flex items-center gap-2 font-semibold"><Icon className="size-5 text-primary" />{label}</span>
+              <span className="text-xs text-muted-foreground">{value === "play" && !webgl ? "This browser can't show 3D. Turn on graphics acceleration or try another device." : hint}</span>
+            </label>
+          ))}
+        </div>
+      </fieldset>
 
       {/* Squad */}
       <fieldset className="space-y-2">
@@ -176,6 +215,21 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
         </div>
       </fieldset>
 
+      {/* Length (played by hand only) */}
+      {mode === "play" && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-semibold">Length</legend>
+          <div className="grid grid-cols-3 gap-2">
+            {LENGTHS.map((m) => (
+              <label key={m} className={cn(optionClass, "items-center")}>
+                <input type="radio" name="minutes" value={m} checked={minutes === m} onChange={() => setMinutes(m)} className="sr-only" />
+                <span className="text-sm font-medium">{m} minutes</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+
       {/* Rewards preview */}
       <div className="rounded-xl border bg-background/40 p-3 text-sm">
         <p className="mb-2 text-xs font-medium uppercase tracking-wider text-muted-foreground">Rewards</p>
@@ -213,7 +267,7 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
 
       {state.message && !state.ok && <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{state.message}</p>}
 
-      <Button type="submit" size="lg" disabled={!canPlay || pending || !hydrated} className="h-12 w-full gap-2 text-base">
+      <Button type="submit" size="lg" disabled={!canPlay || pending || renewing || !hydrated} className="h-12 w-full gap-2 text-base">
         <Swords className="size-5" />{" "}
         {pending
           ? "Kicking off…"

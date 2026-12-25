@@ -1,4 +1,9 @@
+import { readFileSync } from "node:fs";
+
 import { expect, type Page } from "@playwright/test";
+import { createClient } from "@supabase/supabase-js";
+
+import { A, IDLE, pack, Tape } from "../src/lib/play/controls";
 
 let counter = 0;
 
@@ -28,6 +33,30 @@ export async function noHorizontalOverflow(page: Page) {
   return page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
 }
 
+/** On the kick-off form: the team plays by itself and is managed from the touchline (otherwise the user moves the players). */
+export const manageTheTeam = (page: Page) => page.click("label:has(input[value=manage])");
+
+/**
+ * Plays a match that was kicked off by hand to its end without waiting for it: the browser finds
+ * somebody else's tape of it (A pressed about once a second), and the kick-off is moved into the
+ * past, because the server knows how long a match takes. Leaves the page on the Match Centre.
+ */
+export async function playOnFast(page: Page, matchId: string) {
+  await page.goto("/matches");
+  const tape = new Tape();
+  for (let t = 0; t < 60_000; t++) tape.record(t, t % 60 < 2 ? pack(0, 0, A) : IDLE);
+  await page.evaluate(([key, text]) => {
+    localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), tape: text }));
+  }, [`fl-match-${matchId}`, tape.toString()]);
+
+  const env = Object.fromEntries(readFileSync(".env.local", "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
+  const url = env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+  if (!/^http:\/\/(localhost|127\.0\.0\.1):/.test(url)) throw new Error("this test changes the database: only the local one");
+  const db = createClient(url, env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
+  const { error } = await db.from("matches").update({ created_at: new Date(Date.now() - 3_600_000).toISOString() }).eq("id", matchId);
+  if (error) throw new Error(`could not move the kick-off: ${error.message}`);
+}
+
 /** Plays one match from the Match Centre and skips to the result. */
 export async function playMatch(page: Page, opts: { tactic?: string; difficulty?: string } = {}) {
   await page.goto("/matches");
@@ -35,6 +64,7 @@ export async function playMatch(page: Page, opts: { tactic?: string; difficulty?
   await expect(page.getByText("Season record")).toBeVisible();
   if (opts.tactic) await page.click(`label:has(input[value=${opts.tactic}])`);
   if (opts.difficulty) await page.click(`label:has(input[value=${opts.difficulty}])`);
+  await manageTheTeam(page);
   await page.getByRole("button", { name: "Kick off" }).click();
   await page.waitForURL(/\/matches\/[0-9a-f-]{36}/);
   await playKeyMoments(page);

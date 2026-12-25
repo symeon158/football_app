@@ -25,15 +25,40 @@ export const unpack = (code: number): Input => ({ x: ((code & 31) - STEPS) / STE
 /** Hands off. */
 export const IDLE = pack(0, 0, 0);
 
-/** Everything the user did in a match: [tick, input] at every change. */
+/** Everything the user did in a match: [tick, input] at every change, and how many ticks have been played. */
 export class Tape {
   readonly changes: [number, number][] = [];
+  ticks = 0;
   private last = IDLE;
+  private written = "";
 
+  /** The input of one tick; called for every tick, in order. */
   record(tick: number, code: number) {
+    this.ticks = tick + 1;
     if (code === this.last) return;
     this.last = code;
+    this.written += `${this.written && ","}${(tick - (this.changes.at(-1)?.[0] ?? 0)).toString(36)}.${code.toString(36)}`;
     this.changes.push([tick, code]);
+  }
+
+  /** For storing and sending: the number of ticks; then for every change the ticks since the last one and the input (base 36). */
+  toString() {
+    return `${this.ticks.toString(36)};${this.written}`;
+  }
+
+  /** Reads such a text back; null if it is not one, or holds something no stick and no button can do. */
+  static from(text: string): Tape | null {
+    const [length, list, more] = text.split(";"), ticks = parseInt(length, 36), tape = new Tape();
+    let tick = 0;
+    if (list === undefined || more !== undefined) return null;
+    for (const change of list ? list.split(",") : []) {
+      const [gap, code] = change.split(".").map((v) => parseInt(v, 36)), { x, z } = unpack(code);
+      if (!(gap >= 0) || !(code >= 0 && code < 1 << 14) || !(x * x + z * z < 1.3)) return null;
+      tape.record((tick += gap), code);
+    }
+    if (!(ticks >= tape.ticks)) return null;
+    tape.ticks = ticks;
+    return tape;
   }
 
   /** Reads it back tick by tick. */

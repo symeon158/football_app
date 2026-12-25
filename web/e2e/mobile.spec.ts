@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { noHorizontalOverflow, signUp } from "./helpers";
+import { manageTheTeam, noHorizontalOverflow, signUp } from "./helpers";
 
 test("mobile: every game screen fits the phone width", async ({ page }) => {
   await signUp(page, "mob");
@@ -39,12 +39,18 @@ test("mobile: a match played by hand fills the screen, with a stick and buttons"
   test.setTimeout(240_000);
   await signUp(page, "mob");
   await page.goto("/matches/play?minutes=0.3");
-  const match = page.getByRole("region", { name: "Match", exact: true });
-  await match.getByRole("button", { name: "Kick off" }).tap({ timeout: 90_000 });
+  const match = page.getByRole("region", { name: "Match", exact: true }), start = match.getByRole("button", { name: "Kick off" });
+  await expect(start).toBeEnabled({ timeout: 90_000 });
+  const view = page.viewportSize()!;
+  for (const [width, height] of [[568, 320], [320, 568], [view.width, view.height]]) {
+    await page.setViewportSize({ width, height });
+    const box = (await match.boundingBox())!;
+    expect(box).toMatchObject({ x: 0, y: 0, width });
+    expect(box.height).toBeGreaterThanOrEqual(height - 1); // no menu under the thumbs
+    await expect(start, `the button is in sight on ${width} × ${height}`).toBeInViewport({ ratio: 1 });
+  }
+  await start.tap();
   await expect(match).toHaveAttribute("data-state", "restart", { timeout: 60_000 });
-  const box = (await match.boundingBox())!, view = page.viewportSize()!;
-  expect(box).toMatchObject({ x: 0, y: 0, width: view.width });
-  expect(box.height).toBeGreaterThanOrEqual(view.height - 1); // no menu under the thumbs
   await expect(match.getByRole("group", { name: /^Stick/ })).toBeVisible();
   await expect(async () => {
     await match.getByRole("button", { name: "B: Pass" }).tap();
@@ -55,9 +61,10 @@ test("mobile: a match played by hand fills the screen, with a stick and buttons"
   expect(await noHorizontalOverflow(page), "the match overflows horizontally").toBeLessThanOrEqual(0);
 });
 
-test("mobile: the match starts on the screen, not above it", async ({ page }) => {
+test("mobile: a managed match starts on the screen, not above it", async ({ page }) => {
   await signUp(page, "mob");
   await page.goto("/matches");
+  await manageTheTeam(page);
   await page.getByRole("button", { name: "Kick off" }).click();
   await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
   const start = page.getByRole("button", { name: "Start match" });

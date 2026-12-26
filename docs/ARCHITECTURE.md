@@ -338,13 +338,22 @@ replay (`data-match-live`) so the reward can't spoil the result.
   - **Footballers.** 16 faces, team kits with names and numbers and 43 motion-captured movements ship
     with the game (`public/models/footballers`, free licences, see docs/3D-PLAYERS.md).
     `lib/match3d/footballer.ts` (pure, unit-tested) blends them so that feet do not slide and the foot,
-    head or hands meet the ball at the moment the director says.
+    head or hands meet the ball at the moment the director says. A new movement takes over the momentum
+    of the old one (`HandOver` in `motion.ts`), and eyes, head and chest turn to the play.
+    The shapes are packed and unpacked in plain JavaScript (`meshopt.ts`): the site's security rules
+    (CSP) allow no WebAssembly. Everybody has two simpler shapes for when they are small in the picture.
   - Stadium, crowd, grass, kits and boards are drawn by the game; sounds are synthesised with Web Audio.
+  - **Light.** Three floodlights, the sky and a ring of lamps that is reflected (`arena/light.ts`), with ACES
+    tone mapping. The grass has a small light formula of its own (`arena/grass.ts`), which spares weak
+    devices much of the work. The stands never move, so their light is worked out once, when they are built.
+  - **Shadows.** On the grass: everybody is drawn flat onto the pitch, once for each floodlight, in one draw
+    call (`arena/shade.ts`); the pitch is flat, so boot and shadow always touch. On people: an ordinary
+    shadow map that follows the play.
   - Open play uses steering (arrive, separation, smooth turning), rolling ground passes chosen by
     forward value and free space, attacking runs, a compact defensive line, and ball-winning by closing
     down and tackling when the feed's possession changes.
   - **Quality.** Four levels chosen by graphics card and processor; one step down if the frame rate is
-    too low.
+    too low. docs/3D-PLAYERS.md lists them, docs/visual-baseline.md has the measurements.
   - **Resilience.** Lost graphics or an error rebuild a lighter view (nothing is acted out twice). If that
     happens three times, or the player files cannot be loaded, the match waits and the viewer chooses
     between trying again and the classic view; it never switches by itself. The director advances in

@@ -6,13 +6,15 @@
  *    ground covered, so feet do not slide;
  *  - one-off movements (kicks, headers, tackles, saves) are timed so that the foot, head or hands
  *    meet the ball exactly when the match says so;
- *  - on top: leaning into turns, eyes on the ball, planted feet that stay put, a kicking foot that
- *    really reaches the ball.
+ *  - from one movement to the next the body keeps its momentum;
+ *  - on top: every player's own way of running, leaning into turns, sinking into the knees and
+ *    using the arms to brake, breathing, eyes on the ball with glances around, planted feet that
+ *    stay put, a kicking foot that really reaches the ball.
  *
  * Pure TypeScript (no rendering), so it is unit-tested.
  */
 import {
-  axisAngle, B, blendPose, BONE_COUNT, copyPose, feetIn, Mixer, mul, newPose, normalise, Skeleton,
+  axisAngle, B, blendPose, BONE_COUNT, copyPose, feetIn, Follow, HandOver, Mixer, mul, newPose, normalise, Skeleton,
   type Clip, type Pose,
 } from "./motion";
 import type { Agent, Ball, KickKind } from "./director";
@@ -33,6 +35,9 @@ export type Surroundings = {
   /** His foot meets the ball in so many seconds and pushes it this way (a facing). */
   touch?: { in: number; way: number } | null;
 };
+
+/** A face: the eyes turned to his left and downwards from straight ahead (radians); how far the lids are closed and the mouth is open (0–1); a smile, raised eyebrows (−1…1). */
+export type Face = { yaw: number; pitch: number; lid: number; mouth: number; smile: number; brow: number };
 
 /** Which clips play a kind of kick, how fast, and how long the follow-through lasts (seconds). */
 const KICKS: Record<KickKind, { clips: string[]; rate: number; after: number }> = {
@@ -64,15 +69,15 @@ const smooth = (lo: number, hi: number, v: number) => {
 const TAU = Math.PI * 2;
 /** Height of the heel's edge when standing. */
 const HEEL_Y = 0.012;
-/** A small step on the spot (turning, shuffling): seconds. */
-const STEP = 0.24;
+/** A small step on the spot (turning, shuffling), and the quick one of a foot that cannot stay where it is in a sharp turn: seconds. */
+const STEP = 0.24, QUICK = 0.13;
 /** The leg starts reaching for the ball this long before the touch, and is back in its stride this long after it (seconds). */
 const LEAD = 0.17, AFTER = 0.16;
 /** Where in a stride a foot comes through in front of the body (the left one; the right one half a stride later). */
 const THROUGH = 0.88;
 /** From the middle of the ball to the middle of a boot that touches it (metres). */
 const BOOT = 0.15;
-const newFoot = () => ({ on: false, toe: false, x: 0, z: 0, dx: 0, dz: 0, step: 0, sx: 0, sz: 0 });
+const newFoot = () => ({ on: false, toe: false, x: 0, z: 0, dx: 0, dz: 0, step: 0, span: STEP, sx: 0, sz: 0 });
 
 type Action = {
   kind: string; clip: Clip; t: number; rate: number; mirror: boolean; end: number; foot: "L" | "R" | null;
@@ -81,7 +86,13 @@ type Action = {
 };
 /** A foot on its way to the ball: seconds from the contact (negative before it), how long he has been reaching for it by then, and how far it is led away from its own path. */
 type Lead = { foot: "L" | "R"; t: number; from: number; way: number; act: Action | null; dx: number; dy: number; dz: number; w?: number };
-type Layer = { clip: Clip; t: number; w: number; mirror: boolean };
+/** `rate`: seconds of the clip that pass in a second. */
+type Layer = { clip: Clip; t: number; w: number; mirror: boolean; rate: number };
+/** Always the same number (0–1) for the same seed: differences between people, and the odd glance or blink. */
+const chance = (seed: number) => {
+  const v = Math.sin(seed * 127.1 + 11.7) * 43758.5453;
+  return v - Math.floor(v);
+};
 
 export class Footballer {
   /** The finished pose (bone rotations and pelvis position in the player's own space). */
@@ -97,6 +108,7 @@ export class Footballer {
   private readonly mixer = new Mixer();
   private readonly target = newPose();
   private readonly layers: Layer[] = [];
+  private layersBefore: Layer[] = [];
   private action: Action | null = null;
   /** Full strides taken: drives every running clip in step. */
   private stride: number;
@@ -112,15 +124,29 @@ export class Footballer {
   // Resting: which calm movement, and for how long.
   private rest!: Clip;
   private restT = 0;
-  // Smooth hand-over between movements: the difference to the previous pose fades out.
-  private readonly diff = new Float32Array(BONE_COUNT * 4);
-  private readonly diffP = new Float32Array(3);
-  private fade = 0;
+  /** From one movement to the next; the last two poses on the screen, and the time between them. */
+  private readonly settle = new HandOver();
+  private readonly shown = newPose();
+  private readonly shownBefore = newPose();
+  private readonly earlier = newPose();
+  private gap = 0;
+  private pendingHandOver = false;
   private fadeFor = 0.25;
   private started = false;
   /** Match time that has passed since the pose was last worked out. */
   private due = 0;
-  private look = { yaw: 0, pitch: 0, w: 0 };
+  /** The head: how far it is turned from where the movement has it. */
+  private readonly look = { yaw: new Follow(), pitch: new Follow(), w: new Follow() };
+  readonly face: Face = { yaw: 0, pitch: 0, lid: 0, mouth: 0, smile: 0, brow: 0 };
+  /** Seconds until the next glance around, blink, wandering of the eyes and call to a team-mate (negative while it lasts). */
+  private readonly next = { glance: 2, to: 0, blink: 1, wander: 0, x: 0, y: 0, call: 5, n: 0 };
+  /** Leaning forward and to the side, sinking into the knees, arms out for balance. */
+  private readonly tilt = { pitch: new Follow(), roll: new Follow(), sink: new Follow(), arms: new Follow() };
+  /** How tired he is (0–1), and where he is in a breath. */
+  private tired = 0;
+  private breath: number;
+  /** His own way of running. */
+  private readonly style: { arms: number; elbows: number; trunk: number; stride: number; chin: number };
   /** Each foot's hold on the grass: which part carries it (heel, then ball), where, and the correction. */
   private feet = { L: newFoot(), R: newFoot() };
   /** While he pivots over a planted foot (a kick), the body stays with the foot, not with the run. */
@@ -151,6 +177,13 @@ export class Footballer {
     this.stride = agent.seed / TAU;
     // Everybody starts somewhere else in each list of movements (11 fits none of the lists' lengths).
     this.uses = agent.index * 11 + (agent.side === "home" ? 0 : 3);
+    const own = (k: number) => chance(agent.seed + k) - 0.5;
+    this.style = { arms: 0.04 + own(1) * 0.16, elbows: own(2) * 0.4, trunk: own(3) * 0.1, stride: 1 + own(4) * 0.08, chin: own(5) * 0.12 };
+    this.breath = agent.seed;
+    this.next.n = Math.floor(agent.seed * 100);
+    this.next.glance = 1 + chance(agent.seed) * 5;
+    this.next.blink = chance(agent.seed + 9) * 4;
+    this.next.call = 2 + chance(agent.seed + 3) * 14;
     this.pickRest("play", true);
   }
 
@@ -193,9 +226,10 @@ export class Footballer {
     this.velocity(dt, cut);
     const before = this.action;
     this.decide(s);
+    this.feel(dt, s);
 
     // The base: standing or moving about; or the one-off movement in progress.
-    this.layers.length = 0;
+    this.layersBefore = this.layers.splice(0);
     if (this.action && this.action === before) { // (one that has only just begun starts its clock now)
       const act = this.action;
       act.t += dt * act.rate;
@@ -204,24 +238,29 @@ export class Footballer {
         this.handOver(act.kind === "kick" ? 0.32 : 0.35);
       }
     }
-    if (this.action) this.layers.push({ clip: this.action.clip, t: this.action.t, w: 1, mirror: this.action.mirror });
-    else this.moving(dt, s);
-    this.mixer.begin();
-    for (const l of this.layers) this.mixer.add(l.clip, l.t, l.w, l.mirror);
-    copyPose(this.mixer.end(), this.target);
-    if (!this.action) {
-      this.warpHips();
-      this.relaxArms();
+    if (this.action) this.layers.push({ clip: this.action.clip, t: this.action.t, w: 1, mirror: this.action.mirror, rate: this.action.rate });
+    else {
+      this.moving(dt, s);
+      // A sudden change of direction is a new movement as well: he carries his momentum into it.
+      if (this.newSteps() > 0.3 && !this.pendingHandOver) this.handOver(0.2);
     }
-    this.celebration(dt, s);
+    this.base(0, this.target);
 
-    // Fade out the difference to the movement before.
-    if (this.pendingHandOver) this.startFade();
-    this.fade = Math.max(0, this.fade - dt / this.fadeFor);
-    this.applyFade();
+    // What is left of the movement before.
+    if (this.pendingHandOver) {
+      this.base(dt, this.earlier);
+      this.settle.start(this.shown, this.shownBefore, this.gap, this.target, this.earlier, dt, this.fadeFor);
+      this.pendingHandOver = false;
+    }
+    this.settle.apply(this.target, this.pose, dt);
+    if (dt > 0) {
+      copyPose(this.shown, this.shownBefore);
+      this.gap = cut ? 0 : dt;
+    }
+    copyPose(this.pose, this.shown); // what the next hand-over starts from
 
-    this.lean();
-    this.skeleton.solve(this.pose);
+    this.lean(dt, cut);
+    this.sinkIn();
     const back = Math.exp(-dt * 7);
     this.shift.x *= back;
     this.shift.z *= back;
@@ -229,6 +268,7 @@ export class Footballer {
     this.root.z = a.pos.z + this.shift.z;
     this.root.yaw = a.facing + Math.PI / 2;
     this.gaze(dt, s);
+    this.express(dt, s);
     this.reachFor(dt, s);
     this.plantFeet(dt, cut);
     this.meetBall(s);
@@ -237,10 +277,24 @@ export class Footballer {
     this.started = true;
   }
 
+  /** The movement as it is, or was `ago` seconds before, with everything that is added by hand. */
+  private base(ago: number, out: Pose) {
+    this.mixer.begin();
+    for (const l of this.layers) this.mixer.add(l.clip, l.t - ago * l.rate, l.w, l.mirror);
+    copyPose(this.mixer.end(), out);
+    if (!this.action) {
+      this.warpHips(out);
+      this.arms(out);
+    }
+    this.breathe(out);
+    this.gestures(out);
+  }
+
   /** After a cut: no smoothing from wherever the player was before. */
   private reset(s: Surroundings) {
     this.action = this.lead = null;
-    this.fade = 0;
+    this.settle.stop();
+    this.gap = 0;
     this.pendingHandOver = false;
     this.seen = { ...this.seen, kick: 0, poke: 0, tackle: 0, fall: 0, skill: 0, catching: 0, dive: 0, cuts: s.cuts, star: false, celebrate: false, receiving: false };
     this.lastV = { x: this.agent.vel.x, z: this.agent.vel.z };
@@ -249,6 +303,7 @@ export class Footballer {
     this.overhead = s.ball.held && s.onBall && !this.agent.isKeeper ? 1 : 0;
     this.chest = this.chestW = 0;
     this.shift.x = this.shift.z = 0;
+    for (const f of [...Object.values(this.tilt), this.look.w, this.look.yaw, this.look.pitch]) f.set(0);
     for (const f of [this.feet.L, this.feet.R]) Object.assign(f, { on: false, dx: 0, dz: 0, step: 0 });
   }
 
@@ -265,49 +320,21 @@ export class Footballer {
     const k = 1 - Math.exp(-dt * 10);
     this.vf += (vf - this.vf) * k;
     this.vl += (vl - this.vl) * k;
-    const ka = 1 - Math.exp(-dt * 6);
+    const ka = 1 - Math.exp(-dt * 9);
     this.ax += (clamp((vel.x - this.lastV.x) / dt, -12, 12) - this.ax) * ka;
     this.az += (clamp((vel.z - this.lastV.z) / dt, -12, 12) - this.az) * ka;
     this.lastV = { x: vel.x, z: vel.z };
+    // A run makes itself felt after some seconds, and for some time.
+    this.tired += (Math.min(1, Math.hypot(vel.x, vel.z) / 7) - this.tired) * (1 - Math.exp(-dt / 9));
+    this.breath += dt * (0.27 + 0.45 * this.tired);
   }
 
   /* ------------------------------------------------------- one-off actions */
 
-  private pendingHandOver = false;
-  /** The next pose starts from the current one and settles over `seconds`. */
+  /** The next movement takes over from this one within about so many seconds. */
   private handOver(seconds: number) {
     this.pendingHandOver = this.started;
     this.fadeFor = seconds;
-  }
-
-  private startFade() {
-    this.pendingHandOver = false;
-    // diff = previous pose · new pose⁻¹, bone by bone.
-    const { q } = this.target;
-    for (let o = 0; o < q.length; o += 4) {
-      const inv = [-q[o], -q[o + 1], -q[o + 2], q[o + 3]];
-      mul(this.shown.q, o, inv, 0, this.diff, o);
-      if (this.diff[o + 3] < 0) for (let k = 0; k < 4; k++) this.diff[o + k] *= -1;
-    }
-    for (let k = 0; k < 3; k++) this.diffP[k] = this.shown.p[k] - this.target.p[k];
-    this.fade = 1;
-  }
-
-  private readonly shown: Pose = newPose();
-  private applyFade() {
-    const w = this.fade * this.fade * (3 - 2 * this.fade);
-    if (w <= 0) copyPose(this.target, this.pose);
-    else {
-      const d = [0, 0, 0, 1];
-      for (let o = 0; o < this.pose.q.length; o += 4) {
-        const x = this.diff[o] * w, y = this.diff[o + 1] * w, z = this.diff[o + 2] * w, v = 1 - w + this.diff[o + 3] * w;
-        const l = Math.hypot(x, y, z, v) || 1;
-        d[0] = x / l; d[1] = y / l; d[2] = z / l; d[3] = v / l;
-        mul(d, 0, this.target.q, o, this.pose.q, o);
-      }
-      for (let k = 0; k < 3; k++) this.pose.p[k] = this.target.p[k] + this.diffP[k] * w;
-    }
-    copyPose(this.pose, this.shown); // what the next hand-over starts from
   }
 
   /** Starts a one-off movement so that its contact moment comes `contactIn` seconds from now. */
@@ -428,7 +455,7 @@ export class Footballer {
       if (w <= 1e-3) return;
       const clip = this.clip(name);
       const f = this.stride + (flip ? 0.5 : 0); // the mirrored clip lands on the other foot
-      layers.push({ clip, t: (f - Math.floor(f)) * clip.duration, w: w * go, mirror: flip });
+      layers.push({ clip, t: (f - Math.floor(f)) * clip.duration, w: w * go, mirror: flip, rate: 0 });
       strideLength += (clip.stride ?? 1.8) * w;
       weight += w;
     };
@@ -454,17 +481,30 @@ export class Footballer {
       add("back", 1, !mirror);
       residual += wrap(dir - Math.sign(dir) * SIDES[2].at);
     }
-    strideLength = weight ? strideLength / weight : 1.5;
+    strideLength = (weight ? strideLength / weight : 1.5) * this.style.stride;
     // Flat out, strides get longer more than quicker.
     const top = this.clip("sprint").speed ?? 6;
     if (v > top) strideLength *= Math.sqrt(v / top);
     // Slow steps are shorter steps.
     const short = clamp(0.5 + v / 2.4, 0.5, 1);
     this.cadence = v / (strideLength * short * this.size);
-    this.stride += dt * this.cadence * this.inTime(s);
+    const pace = this.cadence * this.inTime(s);
+    this.stride += dt * pace;
+    for (const l of layers) l.rate = pace * l.clip.duration;
     const calm = 1 - go * short;
     if (calm > 1e-3) this.standStill(dt, s, calm);
     this.warp += (residual * go - this.warp) * (1 - Math.exp(-dt * 9));
+  }
+
+  /** How much of the way he moves is new since the last picture (0–1). */
+  private newSteps() {
+    let fresh = 0;
+    for (const l of this.layers) {
+      let w = l.w;
+      for (const b of this.layersBefore) if (b.clip === l.clip && b.mirror === l.mirror) w -= b.w;
+      fresh += Math.max(0, w);
+    }
+    return fresh;
   }
 
   /** Standing: on the toes during play, relaxed before kick-off, a goalkeeper set for a shot. */
@@ -476,46 +516,54 @@ export class Footballer {
     }
     const a = this.agent;
     const far = Math.hypot(s.ball.pos.x - a.pos.x, s.ball.pos.z - a.pos.z);
-    if (a.isKeeper && s.ball.held && s.onBall) this.layers.push({ clip: this.clip("keeperHold"), t: this.restT, w, mirror: false });
+    if (a.isKeeper && s.ball.held && s.onBall) this.layers.push({ clip: this.clip("keeperHold"), t: this.restT, w, mirror: false, rate: 1 });
     else if (a.isKeeper && s.scene === "play" && far < 32) {
       const set = 1 - smooth(22, 32, far); // knees bent, hands ready
-      this.layers.push({ clip: this.clip("catch"), t: 0, w: w * set, mirror: false });
-      if (set < 1) this.layers.push({ clip: this.rest, t: this.restT, w: w * (1 - set), mirror: false });
-    } else this.layers.push({ clip: this.rest, t: this.restT, w, mirror: false });
+      this.layers.push({ clip: this.clip("catch"), t: 0, w: w * set, mirror: false, rate: 0 });
+      if (set < 1) this.layers.push({ clip: this.rest, t: this.restT, w: w * (1 - set), mirror: false, rate: 1 });
+    } else this.layers.push({ clip: this.rest, t: this.restT, w, mirror: false, rate: 1 });
   }
 
   /** Runs one way while the chest faces another: the hips turn, the spine turns back. */
-  private warpHips() {
+  private warpHips(out: Pose) {
     const w = clamp(this.warp, -1.2, 1.2);
     if (Math.abs(w) < 1e-3) return;
-    const t = this.target.q;
-    const turn = (bone: number, angle: number) => {
-      const r = [0, 0, 0, 1];
-      mul(axisAngle(0, 1, 0, angle), 0, t, bone * 4, r, 0);
-      t.set(r, bone * 4);
-    };
-    turn(B.pelvis, w);
-    for (const b of [B.spine, B.spine1, B.chest]) turn(b, -w * 0.27);
-    const c = Math.cos(w), n = Math.sin(w), p = this.target.p;
+    turn(out, B.pelvis, 0, 1, 0, w);
+    for (const b of [B.spine, B.spine1, B.chest]) turn(out, b, 0, 1, 0, -w * 0.27);
+    const c = Math.cos(w), n = Math.sin(w), { p } = out;
     const x = p[0], z = p[2];
     p[0] = x * c + z * n;
     p[2] = z * c - x * n;
   }
 
-  /** Standing at ease: the arms hang closer to the body than in the recordings. */
-  private relaxArms() {
-    const w = this.standing * (this.rest.name === "ready" ? 0.4 : 1) * (this.agent.isKeeper && this.seen.scene === "play" ? 0 : 1);
-    if (w < 0.02) return;
-    const t = this.target.q, r = [0, 0, 0, 1];
-    for (const [bone, a] of [[B.armL, -0.17], [B.armR, 0.17]] as const) {
-      mul(axisAngle(0, 0, 1, a * w), 0, t, bone * 4, r, 0);
-      t.set(r, bone * 4);
-    }
+  /**
+   * Standing at ease, the arms hang closer to the body than in the recordings. On the move everybody
+   * carries them (and himself) in his own way, and uses them for balance when he brakes or turns hard.
+   */
+  private arms(out: Pose) {
+    const ease = this.standing * (this.rest.name === "ready" ? 0.4 : 1) * (this.agent.isKeeper && this.seen.scene === "play" ? 0 : 1);
+    const go = 1 - this.standing, { style, tilt } = this, wide = -0.17 * ease + style.arms * go, out_ = tilt.arms.at * go, curve = clamp(tilt.roll.at * 1.6, -0.35, 0.35) * go;
+    // In a curve the arm on the outside goes up, the other one down.
+    turn(out, B.armL, 0, 0, 1, wide + Math.max(0, out_ + curve));
+    turn(out, B.armR, 0, 0, 1, -wide - Math.max(0, out_ - curve));
+    if (go < 0.02) return;
+    for (const b of [B.foreL, B.foreR]) turn(out, b, 1, 0, 0, (style.elbows + out_ * 0.5) * go);
+    for (const b of [B.spine, B.spine1]) turn(out, b, 1, 0, 0, style.trunk * 0.5 * go);
+  }
+
+  /** The chest rises and falls: hardly to be seen when he is fresh, hard work after a sprint. */
+  private breathe(out: Pose) {
+    const a = Math.sin(this.breath * TAU) * (0.35 + 0.65 * this.standing) * (0.35 + this.tired);
+    turn(out, B.spine1, 1, 0, 0, a * -0.022);
+    turn(out, B.neck, 1, 0, 0, a * 0.022);
+    turn(out, B.clavL, 0, 0, 1, a * 0.03);
+    turn(out, B.clavR, 0, 0, 1, a * -0.03);
   }
 
   /* -------------------------------------------------------- celebrations */
 
-  private celebration(dt: number, s: Surroundings) {
+  /** What goes on in him: joy, disappointment, and what the hands and the chest are busy with. */
+  private feel(dt: number, s: Surroundings) {
     const a = this.agent;
     const v = Math.hypot(this.vf, this.vl);
     const k = 1 - Math.exp(-dt * 6);
@@ -526,35 +574,45 @@ export class Footballer {
     if (!this.action && s.dejected && v < 0.8 && this.standing > 0.8 && !a.celebrate) this.begin("dejected", this.uses++ % 2 ? "deny" : "shrug", { fade: 0.4 });
     // Off he runs again: nobody glides across the grass while standing.
     if ((this.action?.kind === "celebrate" && (!a.celebrate || v > 1.3)) || (this.action?.kind === "dejected" && v > 1.0)) this.finish(0.3);
-    if (this.armsOut > 0.01) blendPose(this.target, wings(this.agent.seed + this.stride), this.armsOut, this.target, ARMS);
-    if (this.kneel > 0.01) blendPose(this.target, KNEEL, this.kneel, this.target);
-    // A throw-in: both hands on the ball, above and behind the head; he lets go and the arms swing down.
     const up = s.ball.held && s.onBall && !a.isKeeper ? 1 : 0;
     this.overhead += (up - this.overhead) * (1 - Math.exp(-dt * 8));
-    if (this.overhead > 0.01) blendPose(this.target, OVERHEAD, this.overhead, this.target, ARMS);
-    // Chest control: arms out, chest up, leaning back to cushion the ball.
     this.chest = Math.max(0, this.chest - dt);
     this.chestW += ((this.chest > 0 ? 1 : 0) - this.chestW) * (1 - Math.exp(-dt * 11));
+  }
+
+  private gestures(out: Pose) {
+    if (this.armsOut > 0.01) blendPose(out, wings(this.agent.seed + this.stride), this.armsOut, out, ARMS);
+    if (this.kneel > 0.01) blendPose(out, KNEEL, this.kneel, out);
+    // A throw-in: both hands on the ball, above and behind the head; he lets go and the arms swing down.
+    if (this.overhead > 0.01) blendPose(out, OVERHEAD, this.overhead, out, ARMS);
+    // Chest control: arms out, chest up, leaning back to cushion the ball.
     if (this.chestW > 0.01) {
-      blendPose(this.target, WINGS_LOW, this.chestW * 0.7, this.target, ARMS);
-      for (const [bone, x] of [[B.spine, -0.12], [B.spine1, -0.12], [B.chest, -0.1]] as const) {
-        const r = [0, 0, 0, 1];
-        mul(axisAngle(1, 0, 0, x * this.chestW), 0, this.target.q, bone * 4, r, 0);
-        this.target.q.set(r, bone * 4);
-      }
+      blendPose(out, WINGS_LOW, this.chestW * 0.7, out, ARMS);
+      for (const [bone, x] of [[B.spine, -0.12], [B.spine1, -0.12], [B.chest, -0.1]] as const) turn(out, bone, 1, 0, 0, x * this.chestW);
     }
   }
 
   /* --------------------------------------------------- finishing touches */
 
-  /** Leans forward when speeding up, back when braking, and into the curve when turning. */
-  private lean() {
-    if (this.action && this.action.kind !== "kick") return;
-    const { facing } = this.agent;
+  /**
+   * Leans forward when speeding up, back when braking, and into the curve when turning. The harder
+   * the change, the deeper he sinks into his knees and the further out his arms go. All of it with
+   * some weight: a body does not tilt from one moment to the next.
+   */
+  private lean(dt: number, cut: boolean) {
+    const { facing } = this.agent, { tilt } = this;
     const c = Math.cos(facing), n = Math.sin(facing);
     const af = this.ax * c - this.az * n, al = -this.ax * n - this.az * c;
-    const k = (1 - this.kneel) * (this.action ? 0.4 : 1);
-    const pitch = clamp(af * 0.024, -0.16, 0.2) * k, roll = clamp(al * 0.034, -0.26, 0.26) * k;
+    const k = (1 - this.kneel) * (this.action ? (this.action.kind === "kick" ? 0.4 : 0) : 1);
+    const hard = smooth(3, 11, Math.max(-af, Math.abs(al), af * 0.6)) * k * (this.action ? 0 : 1);
+    if (!cut) {
+      tilt.pitch.to(clamp(af * 0.024, -0.17, 0.2) * k, 13, dt);
+      tilt.roll.to(clamp(al * 0.034, -0.27, 0.27) * k, 13, dt);
+      tilt.sink.to(0.06 * hard, 12, dt);
+      tilt.arms.to(0.5 * hard, 9, dt);
+    }
+    const pitch = tilt.pitch.at, roll = tilt.roll.at;
+    if (Math.abs(pitch) + Math.abs(roll) < 1e-3) return;
     const q = [0, 0, 0, 1];
     mul(axisAngle(1, 0, 0, pitch), 0, axisAngle(0, 0, 1, -roll), 0, q, 0);
     const { p } = this.pose;
@@ -568,34 +626,120 @@ export class Footballer {
     p[1] = y * Math.cos(roll) * Math.cos(pitch);
   }
 
-  /** Eyes on the ball: chest a little, then neck and head, as far as is comfortable. */
+  /** Braking and turning hard, he sinks into his knees; the feet stay where they are. */
+  private sinkIn() {
+    const { skeleton: sk, pose } = this, deep = this.tilt.sink.at;
+    sk.solve(pose);
+    if (deep < 0.004) return;
+    const l = sk.position(B.footL), r = sk.position(B.footR);
+    pose.p[1] -= deep;
+    sk.solve(pose);
+    sk.reach(pose, "L", l);
+    sk.reach(pose, "R", r);
+  }
+
+  /**
+   * Eyes on the ball: they go first, then head and neck follow, then the chest a little. With the
+   * ball at his feet he looks up and only glances down at it as he touches it; without it he looks
+   * over his shoulder every few seconds. In a curve the head stays upright. In the line-up, with the
+   * cameras on him, he keeps his chin up, whatever his hands are doing.
+   */
   private gaze(dt: number, s: Surroundings) {
-    const a = this.agent;
-    const b = this.local(s.ball.pos);
-    const d = Math.hypot(b.x, b.z);
-    let yaw = Math.atan2(b.x, b.z), w = s.scene === "line-up" ? 0 : 1;
-    const eyes = 1.65;
-    let pitch = -Math.atan2(s.ball.y - eyes, Math.max(0.6, d));
+    const a = this.agent, { next, look, face } = this, waiting = s.scene === "line-up";
+    const b = this.local(s.ball.pos), d = Math.hypot(b.x, b.z), from = this.facingOf(B.head);
+    let yaw = Math.atan2(b.x, b.z), pitch = -Math.atan2(s.ball.y - 1.65, Math.max(0.6, d)), w = 1, brisk = 11;
+    const doing = this.action?.kind;
+    if (waiting) {
+      yaw = from.yaw;
+      pitch = Math.min(from.pitch, 0.12) - this.style.chin;
+      brisk = 4;
+    } else if (!doing && !s.ball.held) {
+      if (s.onBall || (s.touch && s.touch.in < 0.4)) {
+        // Down at the ball around every touch, up in between.
+        const down = s.touch ? 1 - smooth(0.12, 0.42, s.touch.in) : 0.5 + 0.5 * Math.sin((this.stride + 0.1) * TAU);
+        yaw *= 0.35 + 0.65 * down;
+        pitch = 0.12 + (Math.min(pitch, 0.55) - 0.12) * down;
+      } else if (d > 7 && s.arrivalIn > 1.2) {
+        next.glance -= dt;
+        if (next.glance < -0.7) next.glance = 2.2 + 5 * chance(++next.n);
+        else if (next.glance < 0) {
+          if (next.glance + dt >= 0) next.to = (chance(++next.n) < 0.5 ? -1 : 1) * (0.7 + 0.6 * chance(next.n + 0.5));
+          yaw = next.to;
+          pitch = 0.06;
+          brisk = 15;
+        }
+      }
+    }
     if (Math.abs(yaw) > 1.9) w = 0; // behind him: looks where he is going
-    if (this.action) w *= this.action.kind === "kick" || this.action.kind === "receive" ? 0.35 : this.action.kind === "tackle" || this.action.kind === "fall" || this.action.kind === "dive" ? 0 : 0.5;
+    if (doing) w *= doing === "kick" || doing === "receive" ? 0.35 : doing === "tackle" || doing === "fall" || doing === "dive" ? 0 : 0.5;
     if (a.celebrate || this.kneel > 0.1 || s.dejected) w = 0;
     // The clip already looks somewhere: only the difference is added.
-    const head = B.head * 4, q = this.skeleton.wq;
-    const fx = 2 * (q[head] * q[head + 2] + q[head + 3] * q[head + 1]), fy = 2 * (q[head + 1] * q[head + 2] - q[head + 3] * q[head]), fz = 1 - 2 * (q[head] ** 2 + q[head + 1] ** 2);
-    yaw = clamp(yaw, -1.25, 1.25) - Math.atan2(fx, fz);
-    pitch = clamp(pitch, -0.5, 0.75) + Math.asin(clamp(fy, -1, 1));
-    const k = 1 - Math.exp(-dt * 7);
-    this.look.w += (w - this.look.w) * k;
-    this.look.yaw += (clamp(yaw, -1.2, 1.2) - this.look.yaw) * k;
-    this.look.pitch += (clamp(pitch, -0.6, 0.6) - this.look.pitch) * k;
-    const y = this.look.yaw * this.look.w, p = this.look.pitch * this.look.w;
-    if (Math.abs(y) + Math.abs(p) < 0.01) return;
-    for (const [bone, part] of [[B.chest, 0.18], [B.neck, 0.32], [B.head, 0.5]] as const) {
-      const r = [0, 0, 0, 1];
-      mul(axisAngle(0, 1, 0, y * part), 0, axisAngle(1, 0, 0, p * part), 0, r, 0);
-      this.skeleton.turn(this.pose, bone, r as [number, number, number, number]);
-      this.skeleton.solve(this.pose, bone);
+    const wants = { yaw: clamp(yaw, -1.25, 1.25), pitch: clamp(pitch + this.style.chin, -0.5, 0.6) };
+    look.w.to(w, 8, dt);
+    look.yaw.to(clamp(wants.yaw - from.yaw, -1.2, 1.2), brisk, dt);
+    look.pitch.to(clamp(wants.pitch - from.pitch, -0.6, 0.6), brisk, dt);
+    const y = look.yaw.at * look.w.at, p = look.pitch.at * look.w.at, up = -this.tilt.roll.at * 0.75;
+    if (Math.abs(y) + Math.abs(p) + Math.abs(up) > 0.01) {
+      const r = [0, 0, 0, 1], t: [number, number, number, number] = [0, 0, 0, 1];
+      for (const [bone, part, level] of [[B.chest, 0.2, 0.1], [B.neck, 0.32, 0.45], [B.head, 0.48, 0.45]] as const) {
+        mul(axisAngle(0, 1, 0, y * part), 0, axisAngle(1, 0, 0, p * part), 0, r, 0);
+        mul(axisAngle(0, 0, 1, -up * level), 0, r, 0, t, 0);
+        this.skeleton.turn(this.pose, bone, t);
+        this.skeleton.solve(this.pose, bone);
+      }
     }
+    // The eyes make up for what the head has not done yet. With nothing to look at they wander a little.
+    next.wander -= dt;
+    if (next.wander < 0) {
+      next.wander = 0.5 + 2.2 * chance(++next.n);
+      next.x = (chance(next.n + 0.3) - 0.5) * 0.34;
+      next.y = (chance(next.n + 0.6) - 0.5) * 0.14;
+    }
+    const is = this.facingOf(B.head), quick = 1 - Math.exp(-dt * 34), on = waiting ? 0 : w;
+    face.yaw += (clamp((wants.yaw - is.yaw) * on + next.x * (1 - on), -0.5, 0.5) - face.yaw) * quick;
+    face.pitch += (clamp((pitch - is.pitch) * on + next.y * (1 - on), -0.3, 0.38) - face.pitch) * quick;
+    // A blink: down in 60 thousandths of a second, up again a little slower.
+    next.blink -= dt;
+    if (next.blink < -0.2) next.blink = 1.2 + 4.5 * chance(++next.n);
+    const t = -next.blink;
+    const rest = 0.13 + this.style.chin * 0.4 - 0.1 * face.brow;
+    face.lid = rest + (1 - rest) * (t < 0 ? 0 : t < 0.06 ? t / 0.06 : t < 0.09 ? 1 : Math.max(0, 1 - (t - 0.09) / 0.11));
+  }
+
+  /** Joy, disappointment, effort, a call to a team-mate, or simply out of breath: it shows on his face. */
+  private express(dt: number, s: Surroundings) {
+    const a = this.agent, { next, face } = this, doing = this.action?.kind, beat = Math.sin(this.breath * TAU);
+    let mouth = 0.4 * smooth(0.4, 0.9, this.tired) * (0.65 + 0.35 * beat), smile = 0, brow = -0.3 * (1 - this.standing), brisk = 9;
+    if (s.scene === "play" && !doing) next.call -= dt;
+    if (next.call < -0.9) next.call = 6 + 16 * chance(++next.n);
+    if (a.celebrate || a.star) {
+      // Shouts with joy.
+      mouth = 0.62 + 0.38 * Math.sin(this.breath * 17 + a.seed);
+      smile = 1;
+      brow = 0.8;
+    } else if (s.dejected) {
+      mouth = 0.1;
+      smile = -0.9;
+      brow = 0.6;
+    } else if (doing === "kick" || doing === "tackle" || doing === "dive" || doing === "fall") {
+      mouth = 0.28;
+      smile = 0.45; // teeth together
+      brow = -1;
+    } else if (next.call < 0 && !s.onBall) {
+      mouth = 0.6 * Math.abs(Math.sin(next.call * 9));
+      brow = 0.3;
+      brisk = 22;
+    }
+    const k = 1 - Math.exp(-dt * brisk);
+    face.mouth += (mouth - face.mouth) * k;
+    face.smile += (smile - face.smile) * k;
+    face.brow += (brow - face.brow) * k;
+  }
+
+  /** Which way a bone points forward in his own space: to his left, and downwards (radians). */
+  private facingOf(bone: number) {
+    const q = this.skeleton.wq, o = bone * 4, x = q[o], y = q[o + 1], z = q[o + 2], w = q[o + 3];
+    return { yaw: Math.atan2(2 * (x * z + w * y), 1 - 2 * (x * x + y * y)), pitch: -Math.asin(clamp(2 * (y * z - w * x), -1, 1)) };
   }
 
   private toWorld(x: number, z: number) {
@@ -644,11 +788,11 @@ export class Footballer {
       if (f.step > 0) {
         // A small step to where the body wants the foot.
         f.step = Math.max(0, f.step - dt);
-        const k = f.step / STEP, e = k * k * (3 - 2 * k);
+        const k = f.step / f.span, e = k * k * (3 - 2 * k);
         f.on = false;
         f.dx = f.sx * e;
         f.dz = f.sz * e;
-        lift = Math.sin(Math.PI * k) * 0.05;
+        lift = Math.sin(Math.PI * k) * (f.span === STEP ? 0.05 : 0.07);
       } else if (Boolean(planted & (S === "L" ? 1 : 2)) && Math.min(hh, bh) < 0.06 && !cut) {
         if (!f.on || f.toe !== toe) {
           f.on = true;
@@ -667,7 +811,11 @@ export class Footballer {
         f.dz = f.z - at.z;
         const l = Math.hypot(f.dx, f.dz);
         if (still && l > 0.13 && this.feet[S === "L" ? "R" : "L"].step <= 0) {
-          f.step = STEP;
+          f.step = f.span = STEP;
+          f.sx = f.dx;
+          f.sz = f.dz;
+        } else if (l > hold && !kicking) {
+          f.step = f.span = QUICK;
           f.sx = f.dx;
           f.sz = f.dz;
         } else if (l > hold) {
@@ -718,13 +866,13 @@ export class Footballer {
     return { ...this.toWorld(p[0], p[2]), toe: f.toe };
   }
 
-  /** On the ground (slides, falls, dives): the whole body is lifted out of the pitch if needed. */
+  /** On the ground (slides, falls, dives): the whole body is lifted out of the pitch if needed. On his knees he always rests on it. */
   private liftOut() {
     const { wp } = this.skeleton;
     let low = Infinity;
     for (const [b, r] of [[B.pelvis, 0.12], [B.chest, 0.11], [B.head, 0.02], [B.calfL, 0.06], [B.calfR, 0.06], [B.footL, 0.05], [B.footR, 0.05], [B.toeL, 0.02], [B.toeR, 0.02], [B.foreL, 0.04], [B.foreR, 0.04], [B.handL, 0.03], [B.handR, 0.03]] as const) low = Math.min(low, wp[b * 3 + 1] - r);
-    if (low < 0) {
-      this.pose.p[1] -= low;
+    if (low < 0 || this.kneel > 0.5) {
+      this.pose.p[1] -= low + 0.012 * this.kneel; // (the knees sink into the blades)
       this.skeleton.solve(this.pose);
     }
   }
@@ -813,7 +961,9 @@ export class Footballer {
       l.dy = dy;
       l.dz = dz;
     }
-    this.stretch(left, ankle[0] + l.dx * w, ankle[1] + l.dy * w, ankle[2] + l.dz * w);
+    // (Never through the grass: the foot keeps the direction it points in.)
+    const sole = Math.min(this.heel(l.foot)[1], this.skeleton.ballOfFoot(l.foot)[1] - 0.004);
+    this.stretch(left, ankle[0] + l.dx * w, Math.max(ankle[1] + l.dy * w, ankle[1] - sole), ankle[2] + l.dz * w);
   }
 
   /** Leads an ankle to a point; when the leg is too short the hips go along, over the other foot. */
@@ -916,6 +1066,14 @@ export class Footballer {
   }
 }
 
+/** Turns one bone of a pose about an axis of the bone it hangs from. */
+function turn(p: Pose, bone: number, x: number, y: number, z: number, angle: number) {
+  if (Math.abs(angle) < 1e-4) return;
+  const r = [0, 0, 0, 1];
+  mul(axisAngle(x, y, z, angle), 0, p.q, bone * 4, r, 0);
+  p.q.set(r, bone * 4);
+}
+
 /** A bone's length and direction in the rest pose. */
 const bone = (sk: Skeleton, b: number) => [sk.offset[b * 3], sk.offset[b * 3 + 1], sk.offset[b * 3 + 2]] as const;
 
@@ -956,7 +1114,7 @@ const KNEEL = pose(
   {
     pelvis: [-0.12, 0, 0], spine: [-0.1, 0, 0], spine1: [-0.1, 0, 0], chest: [-0.12, 0, 0], neck: [-0.05, 0, 0], head: [-0.12, 0, 0],
     clavL: [0, 0, 0.15], armL: [0.2, 0, 1.0], foreL: [0, -0.3, 0.25], clavR: [0, 0, -0.15], armR: [0.2, 0, -1.0], foreR: [0, 0.3, -0.25],
-    thighL: [-0.34, 0, 0.12], calfL: [2.02, 0, 0], footL: [0.75, 0, 0], thighR: [-0.34, 0, -0.12], calfR: [2.02, 0, 0], footR: [0.75, 0, 0],
+    thighL: [-0.34, 0, 0.12], calfL: [1.96, 0, 0], footL: [0.88, 0, 0], thighR: [-0.34, 0, -0.12], calfR: [1.96, 0, 0], footR: [0.88, 0, 0],
   },
-  0.47,
+  0.4,
 );

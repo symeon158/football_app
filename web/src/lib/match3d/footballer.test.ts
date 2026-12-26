@@ -89,10 +89,10 @@ describe("footballers' movement", () => {
     const p95 = slides[Math.floor(slides.length * 0.95)];
     console.log(`planted feet: ${slides.length} samples, mean ${mean.toFixed(3)} m/s, 95% under ${p95.toFixed(3)} m/s; lowest toe ${lowest.toFixed(3)} m; snaps ${snaps}/${samples}`);
     expect(broken).toBe(0);
-    expect(mean).toBeLessThan(0.25);
-    expect(p95).toBeLessThan(1.3);
-    expect(lowest).toBeGreaterThan(-0.03);
-    expect(snaps / samples).toBeLessThan(0.0005);
+    expect(mean).toBeLessThan(0.15);
+    expect(p95).toBeLessThan(0.7);
+    expect(lowest).toBeGreaterThan(-0.01);
+    expect(snaps / samples).toBeLessThan(0.00005);
   }, 60_000);
 
   it("the teams stand at ease in the line-up from the first moment, arms at their sides, not all alike", () => {

@@ -57,7 +57,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/(.*)", headers: securityHeaders },
-      // The footballers (about 4 MB) are asked for by version, so browsers may keep them for good.
+      // The footballers (about 3.4 MB) are asked for by version, so browsers may keep them for good.
       { source: "/models/footballers/:file*", has: [{ type: "query", key: "v" }], headers: [{ key: "Cache-Control", value: "public, max-age=31536000, immutable" }] },
     ];
   },

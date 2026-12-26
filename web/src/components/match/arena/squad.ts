@@ -5,11 +5,14 @@
  */
 import * as THREE from "three";
 
+import { unpackTriangles, unpackVertices } from "@/lib/match3d/meshopt";
 import { BONES, Skeleton, type Clip } from "@/lib/match3d/motion";
 
 const DIR = "/models/footballers/";
 
-type MeshInfo = { verts: number; pos: number; nor: number; uv: number; bones: number; weights: number; index: { at: number; n: number }[] };
+type Piece = { at: number; size: number };
+/** `lods`: triangles of the full mesh and of its simpler versions, each split by material. */
+type MeshInfo = Piece & { verts: number; lods: (Piece & { n: number })[][] };
 type Manifest = {
   /** Fingerprint of the other files: a new one makes browsers fetch them again. */
   version: string;
@@ -21,9 +24,12 @@ type Manifest = {
   clips: (Omit<Clip, "rot" | "pos" | "feet"> & { rot: number; pos: number; feet: number })[];
 };
 
+/** One mesh in full detail, then simpler and simpler versions for people further away. */
+export type Shapes = THREE.BufferGeometry[];
+
 export type Head = {
   name: string;
-  geometry: THREE.BufferGeometry;
+  shapes: Shapes;
   /** Second material group: loose hair with see-through edges. */
   hair: boolean;
   map: THREE.Texture;
@@ -35,7 +41,7 @@ export type Head = {
 
 export type Squad = {
   skeleton: Skeleton;
-  body: { geometry: THREE.BufferGeometry; map: THREE.Texture; normal: THREE.Texture; skin: THREE.Color };
+  body: { shapes: Shapes; map: THREE.Texture; normal: THREE.Texture; skin: THREE.Color };
   heads: Head[];
   clips: Map<string, Clip>;
 };
@@ -64,30 +70,41 @@ async function texture(file: Response, colour: boolean): Promise<THREE.Texture> 
   return t;
 }
 
-function geometry(bin: ArrayBuffer, m: MeshInfo) {
-  const g = new THREE.BufferGeometry();
-  const p = new Int16Array(bin, m.pos, m.verts * 3), pos = new Float32Array(m.verts * 3);
-  for (let i = 0; i < p.length; i++) pos[i] = p[i] / 16384;
-  g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-  const n = new Int8Array(bin, m.nor, m.verts * 4), nor = new Float32Array(m.verts * 3), zone = new Float32Array(m.verts);
-  for (let i = 0; i < m.verts; i++) {
-    for (let k = 0; k < 3; k++) nor[i * 3 + k] = n[i * 4 + k] / 127;
-    zone[i] = n[i * 4 + 3];
+/** Bytes per vertex (see STRIDE in scripts/footballers/build.mjs). */
+const STRIDE = 24;
+
+/**
+ * `zone`: which part of the kit; in a face how much goes with the jaw and the corners of the mouth, and
+ * `brow` with the eyebrows. In loose hair `brow` marks the edges where a card is cut off.
+ */
+function shapes(bin: ArrayBuffer, m: MeshInfo, face = false): Shapes {
+  const raw = unpackVertices(new Uint8Array(bin, m.at, m.size), m.verts, STRIDE), from = new DataView(raw.buffer), N = m.verts;
+  const pos = new Float32Array(N * 3), nor = new Float32Array(N * 3), zone = new Float32Array(N), brow = new Float32Array(face ? N : 0), uv = new Uint16Array(N * 2), bones = new Uint8Array(N * 4), weights = new Uint8Array(N * 4);
+  for (let i = 0; i < N; i++) {
+    const o = i * STRIDE;
+    for (let k = 0; k < 3; k++) {
+      pos[i * 3 + k] = from.getInt16(o + k * 2, true) / 16384;
+      nor[i * 3 + k] = from.getInt8(o + 8 + k) / 127;
+    }
+    zone[i] = from.getInt16(o + 6, true);
+    if (face) brow[i] = from.getInt8(o + 11) / 127;
+    for (let k = 0; k < 2; k++) uv[i * 2 + k] = from.getUint16(o + 12 + k * 2, true);
+    bones.set(raw.subarray(o + 16, o + 20), i * 4);
+    weights.set(raw.subarray(o + 20, o + 24), i * 4);
   }
-  g.setAttribute("normal", new THREE.BufferAttribute(nor, 3));
-  g.setAttribute("zone", new THREE.BufferAttribute(zone, 1));
-  g.setAttribute("uv", new THREE.BufferAttribute(new Uint16Array(bin, m.uv, m.verts * 2), 2, true));
-  g.setAttribute("skinIndex", new THREE.BufferAttribute(new Uint8Array(bin, m.bones, m.verts * 4), 4));
-  g.setAttribute("skinWeight", new THREE.BufferAttribute(new Uint8Array(bin, m.weights, m.verts * 4), 4, true));
-  const index = new Uint16Array(m.index.reduce((s, x) => s + x.n, 0));
-  let at = 0;
-  m.index.forEach((x, i) => {
-    index.set(new Uint16Array(bin, x.at, x.n), at);
-    g.addGroup(at, x.n, i);
-    at += x.n;
+  const shared = { position: new THREE.BufferAttribute(pos, 3), normal: new THREE.BufferAttribute(nor, 3), zone: new THREE.BufferAttribute(zone, 1), uv: new THREE.BufferAttribute(uv, 2, true), skinIndex: new THREE.BufferAttribute(bones, 4), skinWeight: new THREE.BufferAttribute(weights, 4, true), ...(face && { brow: new THREE.BufferAttribute(brow, 1) }) };
+  return m.lods.map((parts) => {
+    const g = new THREE.BufferGeometry(), index = new Uint16Array(parts.reduce((s, x) => s + x.n, 0));
+    for (const [name, a] of Object.entries(shared)) g.setAttribute(name, a);
+    let at = 0;
+    parts.forEach((x, i) => {
+      index.set(unpackTriangles(new Uint8Array(bin, x.at, x.size), x.n), at);
+      g.addGroup(at, x.n, i);
+      at += x.n;
+    });
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+    return g;
   });
-  g.setIndex(new THREE.BufferAttribute(index, 1));
-  return g;
 }
 
 let pending: Promise<Squad> | null = null;
@@ -121,8 +138,8 @@ async function load(onProgress?: (part: number) => void): Promise<Squad> {
   ]);
   return {
     skeleton: new Skeleton(m.joints),
-    body: { geometry: geometry(mesh, m.body), map: bodyMap, normal: bodyNormal, skin: srgb(m.skin) },
-    heads: m.heads.map((h, i) => ({ name: h.name, geometry: geometry(mesh, h), hair: h.hair, map: heads[i][0], normal: heads[i][1], hairMap: heads[i][2], skin: srgb(h.skin) })),
+    body: { shapes: shapes(mesh, m.body), map: bodyMap, normal: bodyNormal, skin: srgb(m.skin) },
+    heads: m.heads.map((h, i) => ({ name: h.name, shapes: shapes(mesh, h, true), hair: h.hair, map: heads[i][0], normal: heads[i][1], hairMap: heads[i][2], skin: srgb(h.skin) })),
     clips: new Map(m.clips.map((c) => [c.name, { ...c, rot: new Int16Array(motion, c.rot, c.frames * BONES.length * 4), pos: new Float32Array(motion, c.pos, c.frames * 3), feet: new Uint8Array(motion, c.feet, c.frames) }])),
   };
 }

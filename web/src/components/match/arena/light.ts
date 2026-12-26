@@ -10,9 +10,32 @@ import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
-/** Direction the main floodlights shine from (main stand side, high up). */
-const KEY = new THREE.Vector3(-0.42, 1, 0.62).normalize();
+import { Lens } from "./lens";
+
+/** The floodlights: the way to them (length 1), their colour and their strength. The first throws the sharp shadows. */
+export const LAMPS = [
+  { to: new THREE.Vector3(-0.42, 1, 0.62).normalize(), colour: new THREE.Color("#fff7ea"), power: 2.7 }, // over the main stand
+  { to: new THREE.Vector3(38, 46, -52).normalize(), colour: new THREE.Color("#dfeaff"), power: 1.35 }, // from the other side: edges of players stand out from the grass
+  { to: new THREE.Vector3(-60, 38, -20).normalize(), colour: new THREE.Color("#e8f0ff"), power: 0.55 },
+];
+const KEY = LAMPS[0].to;
+/** The night sky above and the pitch below. */
+const SKY = { above: new THREE.Color("#b9cdf5"), below: new THREE.Color("#2d4420"), power: 0.75 };
+/** Whoever stands on the floodlit grass gets a good part of the light back from below: under the brow, the chin and the arms. */
+const BOUNCE = new THREE.Color(0.18, 0.18, 0.125);
+/** What the surroundings (see `reflect`) add on something that faces up, and on something that faces sideways. */
+const AROUND = { up: new THREE.Color(0.206, 0.21, 0.221), side: new THREE.Color(0.124, 0.127, 0.134) };
+/** The same for the grass, which is flat: the light of each lamp, and what comes from all around. */
+export const GROUND = { lamps: LAMPS.map((l) => l.colour.clone().multiplyScalar(l.power / Math.PI)), around: SKY.above.clone().multiplyScalar(SKY.power / Math.PI).add(AROUND.up) };
 const SHADOW = { size: 2048, reach: 25 };
+
+/** Light on something matt that faces `n`, for what never moves: worked out once instead of for every pixel. */
+export function lightOn(n: THREE.Vector3, out: THREE.Color) {
+  const flat = Math.sqrt(Math.max(0, 1 - n.y * n.y)), up = Math.max(0, n.y), c = new THREE.Color();
+  out.copy(SKY.below).lerp(SKY.above, 0.5 + n.y / 2).multiplyScalar(SKY.power / Math.PI);
+  for (const l of LAMPS) out.add(c.copy(l.colour).multiplyScalar((l.power * Math.max(0, n.dot(l.to))) / Math.PI));
+  return out.add(c.copy(AROUND.up).multiplyScalar(up * up)).add(c.copy(AROUND.side).multiplyScalar(flat * flat));
+}
 
 export class Floodlights {
   readonly group = new THREE.Group();
@@ -24,7 +47,12 @@ export class Floodlights {
 
   /** `reflections` cost a computer without a graphics card too much: it gets plain, brighter light. */
   constructor(gl: THREE.WebGLRenderer, scene: THREE.Scene, { shadows, reflections }: { shadows: boolean; reflections: boolean }) {
-    const key = (this.key = new THREE.DirectionalLight("#fff7ea", 2.7));
+    const [key, rim, left] = LAMPS.map((l) => {
+      const d = new THREE.DirectionalLight(l.colour, l.power);
+      d.position.copy(l.to).multiplyScalar(80);
+      return d;
+    });
+    this.key = key;
     key.castShadow = shadows;
     key.shadow.mapSize.set(SHADOW.size, SHADOW.size);
     const c = key.shadow.camera;
@@ -35,12 +63,8 @@ export class Floodlights {
     key.shadow.bias = -0.0003;
     key.shadow.normalBias = 0.025;
     key.shadow.radius = 3;
-    // Light from the other side of the ground: edges of players stand out from the grass.
-    const rim = new THREE.DirectionalLight("#dfeaff", 1.35);
-    rim.position.set(38, 46, -52);
-    const left = new THREE.DirectionalLight("#e8f0ff", 0.55);
-    left.position.set(-60, 38, -20);
-    this.group.add(key, key.target, new THREE.HemisphereLight("#b9cdf5", "#2d4420", reflections ? 0.75 : 1.9));
+    key.shadow.intensity = 0.82; // lamps all around the ground: no shadow is ever quite black
+    this.group.add(key, key.target, new THREE.HemisphereLight(SKY.above, reflections ? BOUNCE : SKY.below, reflections ? SKY.power : 1.9));
     if (reflections) {
       this.group.add(rim, left);
       this.reflect(gl, scene);
@@ -126,21 +150,24 @@ const Grade = {
     }`,
 };
 
-/** The TV picture: glow and grading, for devices that can take it (others draw straight to the screen). */
+/** The TV picture: the long lens in close-ups, glow and grading, for devices that can take it (others draw straight to the screen). */
 export class Picture {
   private readonly composer: EffectComposer;
   private readonly bloom: UnrealBloomPass;
   private readonly grade: ShaderPass;
+  readonly lens: Lens;
 
-  constructor(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera) {
+  constructor(gl: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.PerspectiveCamera) {
     const size = gl.getDrawingBufferSize(new THREE.Vector2());
-    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4 });
+    const target = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: 4, depthTexture: new THREE.DepthTexture(size.x, size.y) });
     this.composer = new EffectComposer(gl, target);
     this.composer.setPixelRatio(1);
     this.composer.setSize(size.x, size.y);
     this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.3, 0.6, 1.7);
     this.grade = new ShaderPass(Grade);
+    this.lens = new Lens(camera);
     this.composer.addPass(new RenderPass(scene, camera));
+    this.composer.addPass(this.lens);
     this.composer.addPass(this.bloom);
     this.composer.addPass(new OutputPass());
     this.composer.addPass(this.grade);

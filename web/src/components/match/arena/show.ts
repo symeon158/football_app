@@ -11,18 +11,25 @@ import { graphicsCard, levelFor, type Level } from "@/lib/match3d/device";
 import type { Stage } from "@/lib/match3d/stage";
 
 import { CameraCrew } from "./cameras";
-import { Crowd, photographCrowd } from "./crowd";
-import { Confetti, Marks, MatchBall, NameTag, Streak } from "./extras";
+import { Crowd, Flags, photographCrowd } from "./crowd";
+import { Confetti, MatchBall, NameTag, Streak } from "./extras";
+import { Turf } from "./grass";
 import { Floodlights, Picture } from "./light";
 import { People } from "./people";
+import { Shade } from "./shade";
 import type { Squad } from "./squad";
 import { seats, Stadium } from "./stadium";
 
-const SETTINGS: Record<Level, { sharp: number; crowd: number; shadows: boolean; picture: boolean; detail: "high" | "low" }> = {
-  3: { sharp: 1.75, crowd: 1, shadows: true, picture: true, detail: "high" },
-  2: { sharp: 1.25, crowd: 0.85, shadows: true, picture: false, detail: "high" },
-  1: { sharp: 0.9, crowd: 0.5, shadows: false, picture: false, detail: "low" },
-  0: { sharp: 0.5, crowd: 0.08, shadows: false, picture: false, detail: "low" },
+/**
+ * `shade`: size of the picture with everybody's shadows on the grass (0 = round spots instead).
+ * `shadows`: also the shadows people throw on themselves and on each other. `blades`: tufts of grass
+ * around a camera that comes down to the pitch. `cloth`: pixels across a painted kit.
+ */
+const SETTINGS: Record<Level, { sharp: number; crowd: number; shade: number; shadows: boolean; picture: boolean; blades: number; cloth: number }> = {
+  3: { sharp: 1.75, crowd: 1, shade: 2048, shadows: true, picture: true, blades: 120_000, cloth: 2048 },
+  2: { sharp: 1.25, crowd: 0.85, shade: 1024, shadows: true, picture: false, blades: 30_000, cloth: 1024 },
+  1: { sharp: 0.9, crowd: 0.5, shade: 1024, shadows: false, picture: false, blades: 0, cloth: 512 },
+  0: { sharp: 0.5, crowd: 0.08, shade: 0, shadows: false, picture: false, blades: 0, cloth: 512 },
 };
 /** Pictures a second below which a level is too much for the device. */
 const TOO_SLOW: Record<Level, number> = { 3: 36, 2: 27, 1: 0, 0: 0 };
@@ -47,10 +54,12 @@ export class Show {
   private readonly confetti: Confetti;
   private readonly ball: MatchBall;
   private readonly streak = new Streak();
-  private readonly marks = new Marks();
   private readonly lights: Floodlights;
   private picture: Picture | null = null;
   private crowd: Crowd | null = null;
+  private flags: Flags | null = null;
+  private shade: Shade | null = null;
+  private turf: Turf | null = null;
   private stadium: Stadium | null = null;
   private people: People | null = null;
   private photo: THREE.WebGLRenderTarget | null = null;
@@ -77,7 +86,7 @@ export class Show {
     const colours = { home: o.homeColor, away: o.awayColor };
     this.tag = new NameTag(colours);
     this.confetti = new Confetti(colours);
-    this.scene.add(this.lights.group, this.ball.group, this.streak.mesh, this.marks.group, this.tag.sprite, this.confetti.mesh);
+    this.scene.add(this.lights.group, this.ball.group, this.streak.mesh, this.tag.sprite, this.confetti.mesh);
   }
 
   /**
@@ -98,15 +107,21 @@ export class Show {
       const s = SETTINGS[show.level];
       const look = { homeTeam: o.homeTeam, awayTeam: o.awayTeam, homeColor: o.homeColor, awayColor: o.awayColor, shadows: s.shadows };
       await go();
-      const people = (show.people = new People(squad, stage, { ...look, detail: s.detail }));
+      const people = (show.people = new People(squad, stage, { ...look, cloth: s.cloth }));
       show.scene.add(people.group);
       await go();
       show.stadium = new Stadium(look);
-      show.scene.add(show.stadium.group);
+      if (s.shade) show.shade = new Shade(squad, people.persons, s.shade, show.stadium.casters);
+      people.setSpots(!show.shade);
+      show.ball.setSpot(!show.shade);
+      show.turf = new Turf({ shade: show.shade, blades: s.blades });
+      show.scene.add(show.turf.group, show.stadium.group);
       await go();
       show.photo = await photographCrowd(gl, squad, people.kits.home, people.kits.away, go);
-      show.crowd = new Crowd(seats(s.crowd), show.photo.texture);
-      show.scene.add(show.crowd.group);
+      const taken = seats(s.crowd);
+      show.crowd = new Crowd(taken, show.photo.texture);
+      show.flags = new Flags(taken, o.homeColor, o.awayColor);
+      show.scene.add(show.crowd.group, show.flags.mesh);
       await go();
       show.resize(canvas.clientWidth || 1280, canvas.clientHeight || 720);
       if (s.picture) show.picture = new Picture(gl, show.scene, show.camera);
@@ -166,7 +181,7 @@ export class Show {
     this.ball.update(sceneDt * d.timeScale, d, hands, crew.heightAt(this.ball.at) / this.height);
     this.streak.update(sceneDt, d.ballFast, this.ball.at, this.camera);
     const live = d.camera === "broadcast" || d.camera === "shot";
-    this.marks.update(d, sceneDt);
+    this.turf?.mark(d, sceneDt);
     this.tag.update(delta, d, live, (i, out) => people.headOf(i, out), (p) => crew.heightAt(p), Math.max(0.05, Math.min(0.13, 34 / this.height)) * (d.pointer === undefined ? 1 : 0.8));
     this.confetti.update(d, this.camera.position);
     // The crowd: up when their side scores, restless when a goal is near, on their feet at kick-off.
@@ -174,11 +189,25 @@ export class Show {
     const party = d.sinceGoal < 7 ? 1 : 0;
     const base = waiting || d.camera === "kickoff" ? 0.4 : 0.05;
     const joy = (side: "home" | "away") => (party ? (d.possession === side ? 1 : 0) : Math.max(base, d.possession === side ? danger : 0));
-    this.crowd?.update(delta, { home: joy("home"), away: joy("away") }, crew.soft);
-    this.stadium?.update(delta, { x: d.ball.pos.x, y: d.ball.y, z: d.ball.pos.z, netted: d.ball.netted }, crew.soft);
+    const mood = { home: joy("home"), away: joy("away") };
+    // The long lens does the blurring; a device without it takes smaller, softer photos of the crowd.
+    this.picture?.lens.set(crew.soft, this.camera.position.distanceTo(crew.at));
+    const soft = this.picture ? crew.soft * 0.35 : crew.soft;
+    this.crowd?.update(delta, mood, soft);
+    this.flags?.update(delta, mood);
+    // Pixels per metre, one metre away from the camera.
+    const px = (this.height * this.gl.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
+    people.simplify(this.camera.position, px, this.level > 2);
+    this.turf?.update(delta, this.camera, 1 / px);
+    this.stadium?.update(delta, { x: d.ball.pos.x, y: d.ball.y, z: d.ball.pos.z, netted: d.ball.netted }, soft);
   }
 
   draw(delta: number) {
+    // From far away nobody can see the shadows people throw on themselves: a weaker device saves them.
+    const close = this.level > 2 || this.crew.reach < 20;
+    this.gl.shadowMap.autoUpdate = close;
+    this.people?.receive(close && this.gl.shadowMap.enabled);
+    this.shade?.draw(this.gl, this.camera, this.crew.at, { at: this.ball.at, r: this.ball.size });
     if (this.picture) this.picture.render(delta, this.width / this.height);
     else this.gl.render(this.scene, this.camera);
     this.keepPace(delta);
@@ -198,9 +227,11 @@ export class Show {
   }
 
   private lower() {
+    const before = SETTINGS[this.level].blades;
     this.level = Math.max(1, this.level - 1) as Level;
     this.pace.t = -1.5;
     const s = SETTINGS[this.level];
+    if (before) this.turf?.thin(s.blades / before);
     if (!s.picture && this.picture) {
       this.picture.dispose();
       this.picture = null;
@@ -217,12 +248,14 @@ export class Show {
   dispose() {
     this.picture?.dispose();
     this.crowd?.dispose();
+    this.flags?.dispose();
+    this.turf?.dispose();
+    this.shade?.dispose();
     this.stadium?.dispose();
     this.people?.dispose();
     this.photo?.dispose();
     this.ball.dispose();
     this.streak.dispose();
-    this.marks.dispose();
     this.tag.dispose();
     this.confetti.dispose();
     this.lights.dispose();

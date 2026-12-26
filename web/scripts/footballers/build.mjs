@@ -4,16 +4,18 @@
 //   node scripts/footballers/build.mjs <cache folder> [meshes] [textures] [motion]
 //
 // The cache folder holds the downloaded originals (scripts/footballers/fetch.mjs fills it).
-// Without a part name everything is built. Needs ffmpeg for the textures.
+// Without a part name everything is built. Needs ffmpeg to read and write pictures.
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { Worker } from "node:worker_threads";
 
+import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
+
 import { CLIPS } from "./clips.mjs";
 import { HEADS } from "./heads.mjs";
 import { BONES, buildBody, buildHead, PARENT, restJoints, ZONE } from "./mesh.mjs";
-import { rawToWebp, readRgb, toWebp } from "./textures.mjs";
+import { rawToWebp, readAlpha, readRgb, toWebp } from "./textures.mjs";
 
 const [cache, ...only] = process.argv.slice(2);
 if (!cache) throw new Error("usage: node scripts/footballers/build.mjs <cache folder> [meshes] [textures] [motion]");
@@ -48,28 +50,53 @@ class Pack {
 
 /* ---------------------------------------------------------------- meshes */
 
+/**
+ * Bytes per vertex: place 3 × int16 and part of the kit int16 (8), normal 3 × int8 (4), texture uint16 (4), bones (4), weights (4).
+ * A face has no kit: there it says how much goes with the jaw (low byte) and the corners of the mouth (high byte), and the byte after the normal how much with the eyebrows.
+ * In loose hair that byte marks where a strip is cut off.
+ */
+const STRIDE = 24;
+/** Simpler versions of every mesh for people further away: which part of the triangles is left. */
+const SIMPLER = [{ part: 0.35 }, { part: 0.13, flags: ["Permissive"] }];
+
 if (want("meshes")) {
+  await Promise.all([MeshoptEncoder.ready, MeshoptSimplifier.ready]);
   const pack = new Pack();
-  const put = (verts, indices) => {
-    const n = verts.length;
-    const pos = new Int16Array(n * 3), nor = new Int8Array(n * 4), uv = new Uint16Array(n * 2), b = new Uint8Array(n * 4), w = new Uint8Array(n * 4);
-    verts.forEach((v, i) => {
+  const packed = (bytes) => ({ at: pack.add(bytes), size: bytes.length });
+  const triangles = (ix) => ({ ...packed(MeshoptEncoder.encodeIndexBuffer(new Uint8Array(ix.buffer, ix.byteOffset, ix.byteLength), ix.length, 4)), n: ix.length });
+  const put = (verts, indices, face = false) => {
+    // Vertices in the order in which the triangles use them: quicker to draw, and smaller once packed.
+    const [place, n] = MeshoptEncoder.reorderMesh(new Uint32Array(indices.flat()), true, true);
+    const ordered = Array(n);
+    verts.forEach((v, i) => place[i] !== 0xffffffff && (ordered[place[i]] = v));
+    const bytes = new Uint8Array(n * STRIDE), to = new DataView(bytes.buffer);
+    ordered.forEach((v, i) => {
+      const o = i * STRIDE;
       for (let k = 0; k < 3; k++) {
-        pos[i * 3 + k] = Math.round(v.p[k] * 16384);
-        nor[i * 4 + k] = Math.round(v.n[k] * 127);
+        to.setInt16(o + k * 2, Math.round(v.p[k] * 16384), true);
+        to.setInt8(o + 8 + k, Math.round(v.n[k] * 127));
       }
-      nor[i * 4 + 3] = v.zone ?? 0;
-      for (let k = 0; k < 2; k++) uv[i * 2 + k] = Math.round(Math.min(1, Math.max(0, v.uv[k])) * 65535);
+      if (face) {
+        to.setInt16(o + 6, Math.round(v.face[0] * 255) + Math.round(v.face[1] * 127) * 256, true);
+        to.setInt8(o + 11, Math.round((v.cut ?? v.face[2]) * 127));
+      } else to.setInt16(o + 6, v.zone, true);
+      for (let k = 0; k < 2; k++) to.setUint16(o + 12 + k * 2, Math.round(Math.min(1, Math.max(0, v.uv[k])) * 65535), true);
       let left = 255;
       for (let k = 0; k < 4; k++) {
-        b[i * 4 + k] = v.b[k] ?? 0;
+        bytes[o + 16 + k] = v.b[k] ?? 0;
         const x = k === 0 ? 0 : Math.round((v.w[k] ?? 0) * 255);
-        w[i * 4 + k] = x;
+        bytes[o + 20 + k] = x;
         left -= x;
       }
-      w[i * 4] = left;
+      bytes[o + 20] = left;
     });
-    return { verts: n, pos: pack.add(pos), nor: pack.add(nor), uv: pack.add(uv), bones: pack.add(b), weights: pack.add(w), index: indices.map((ix) => ({ at: pack.add(new Uint16Array(ix)), n: ix.length })) };
+    const full = indices.map((ix) => new Uint32Array(ix.map((i) => place[i])));
+    // The simpler versions use some of the same vertices; the outline, folds and edges of the kit count most.
+    const pos = new Float32Array(ordered.flatMap((v) => v.p)), look = new Float32Array(ordered.flatMap((v) => [...v.n, ...v.uv]));
+    const simpler = ({ part, flags = [] }) => full.map((ix) => MeshoptSimplifier.simplifyWithAttributes(ix, pos, 3, look, 5, [0.35, 0.35, 0.35, 0.6, 0.6], null, Math.floor((ix.length / 3) * part) * 3, 0.5, flags)[0]);
+    const lods = [full, ...SIMPLER.map(simpler)];
+    console.log("  triangles", lods.map((l) => l.map((ix) => ix.length / 3).join(" + ")).join(" → "));
+    return { verts: n, ...packed(MeshoptEncoder.encodeVertexBufferLevel(bytes, n, STRIDE, 3, 0)), lods: lods.map((l) => l.map(triangles)) };
   };
   const body = buildBody(fbx(BODY));
   manifest.bones = BONES;
@@ -79,9 +106,9 @@ if (want("meshes")) {
   manifest.body = put(body.verts, [body.index]);
   console.log("body", body.verts.length, "verts", body.index.length / 3, "tris");
   manifest.heads = HEADS.map((h) => {
-    const m = buildHead(fbx(h.file), body.collar);
+    const hair = tex(`${h.tex}_opacity_color`), m = buildHead(fbx(h.file), body.collar, existsSync(hair) && readAlpha(hair, 512));
     console.log(h.name.padEnd(10), m.verts.length, "verts", m.index.skin.length / 3, "+", m.index.hair.length / 3, "tris, neck skirt", m.skirt);
-    return { ...(manifest.heads?.find((x) => x.name === h.name) ?? {}), name: h.name, hair: m.index.hair.length > 0, ...put(m.verts, m.index.hair.length ? [m.index.skin, m.index.hair] : [m.index.skin]) };
+    return { name: h.name, hair: m.index.hair.length > 0, skin: manifest.heads?.find((x) => x.name === h.name)?.skin, ...put(m.verts, m.index.hair.length ? [m.index.skin, m.index.hair] : [m.index.skin], true) };
   });
   pack.save("squad.bin");
 }
@@ -102,15 +129,17 @@ function clothShade(file, size) {
   const blur = (src, r) => {
     const tmp = new Float32Array(src.length), out = new Float32Array(src.length);
     const k = [];
-    for (let i = -r * 2; i <= r * 2; i++) k.push(Math.exp(-(i * i) / (2 * r * r)));
+    const wide = Math.ceil(r * 2);
+    for (let i = -wide; i <= wide; i++) k.push(Math.exp(-(i * i) / (2 * r * r)));
     const s = k.reduce((a, b) => a + b, 0);
     const c = (v) => Math.min(size - 1, Math.max(0, v));
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { let a = 0; for (let i = 0; i < k.length; i++) a += k[i] * src[y * size + c(x + i - r * 2)]; tmp[y * size + x] = a / s; }
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { let a = 0; for (let i = 0; i < k.length; i++) a += k[i] * tmp[c(y + i - r * 2) * size + x]; out[y * size + x] = a / s; }
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { let a = 0; for (let i = 0; i < k.length; i++) a += k[i] * src[y * size + c(x + i - wide)]; tmp[y * size + x] = a / s; }
+    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) { let a = 0; for (let i = 0; i < k.length; i++) a += k[i] * tmp[c(y + i - wide) * size + x]; out[y * size + x] = a / s; }
     return out;
   };
   const out = new Float32Array(size * size).fill(1);
-  for (const [r, g] of [[1, 0.5], [3, 1.6], [7, 4.5], [14, 9]]) {
+  // Mostly sharp creases; the wide, soft ones would make it look blown up.
+  for (const [r, g] of [[0.7, 0.9], [1.6, 1.5], [4, 2.6], [10, 3.2]]) {
     const b = blur(curv, r);
     for (let i = 0; i < out.length; i++) out[i] -= g * b[i];
   }

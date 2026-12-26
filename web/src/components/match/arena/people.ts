@@ -10,7 +10,8 @@ import { Footballer, type Surroundings } from "@/lib/match3d/footballer";
 import { B, BONES, type Skeleton } from "@/lib/match3d/motion";
 import type { Stage } from "@/lib/match3d/stage";
 
-import { hash, kitsFor, paintKit, paintPrints, PRINT, type Kit } from "./kits";
+import { hash, kitsFor, paintKit, paintPrints } from "./kits";
+import { bodyMaterial, headMaterials, setFace, type BodyControls, type FaceControls, type HeadMaterials } from "./looks";
 import type { Head, Squad } from "./squad";
 
 /** Boots: mostly white and black, some bright ones. */
@@ -57,121 +58,6 @@ export class PoseSkeleton extends THREE.Skeleton {
   }
 }
 
-const v3 = (hex: string) => new THREE.Color(hex);
-
-type BodyLook = { kit: Kit; kitMap: THREE.Texture; prints: THREE.Texture | null; cell: number; skin: THREE.Color; boots: string };
-
-/** The body: skin in the player's own tone, the kit, name and number, boots, gloves. */
-export function bodyMaterial(squad: Squad, look: BodyLook): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ map: squad.body.map, normalMap: squad.body.normal, normalScale: new THREE.Vector2(1, -1), roughness: 0.8, side: THREE.DoubleSide }); // both sides: the inside of the collar and shorts
-  const s = squad.body.skin;
-  const cx = look.cell % PRINT.cols, cy = Math.floor(look.cell / PRINT.cols);
-  const uniforms = {
-    uKit: { value: look.kitMap },
-    uPrint: { value: look.prints },
-    uPrintCell: { value: new THREE.Vector4(cx / PRINT.cols, cy / PRINT.rows, 1 / PRINT.cols, 1 / PRINT.rows) },
-    uPrintOn: { value: look.prints ? 1 : 0 },
-    uInk: { value: v3(look.kit.ink) },
-    uOutline: { value: v3(look.kit.outline) },
-    uSkin: { value: new THREE.Color() },
-    uBoots: { value: v3(look.boots) },
-    uSleeves: { value: v3(look.kit.sleeves ?? "#000000") },
-    uGloves: { value: v3(look.kit.gloves ?? "#000000") },
-    uLong: { value: new THREE.Vector2(look.kit.sleeves ? 1 : 0, look.kit.gloves ? 1 : 0) },
-  };
-  // Arms and legs take the tone of the face; a substitute has another face.
-  const skin = (c: THREE.Color) => void uniforms.uSkin.value.setRGB(c.r / s.r, c.g / s.g, c.b / s.b);
-  skin(look.skin);
-  m.userData = { skin };
-  m.onBeforeCompile = (sh) => {
-    Object.assign(sh.uniforms, uniforms);
-    sh.vertexShader = sh.vertexShader
-      .replace("#include <common>", `#include <common>
-        attribute float zone;
-        varying float vZone;
-        varying vec2 vArm;
-        float isBone(float a, float b) { vec4 d = step(abs(skinIndex - a), vec4(.5)) + step(abs(skinIndex - b), vec4(.5)); return dot(d, skinWeight); }`)
-      .replace("#include <begin_vertex>", `#include <begin_vertex>
-        vZone = zone;
-        vArm.y = isBone(${B.handL}., ${B.handR}.);
-        vArm.x = vArm.y + isBone(${B.foreL}., ${B.foreR}.) + isBone(${B.armL}., ${B.armR}.);`);
-    sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", `#include <common>
-        varying float vZone;
-        varying vec2 vArm;
-        uniform sampler2D uKit, uPrint;
-        uniform vec4 uPrintCell;
-        uniform float uPrintOn;
-        uniform vec3 uInk, uOutline, uSkin, uBoots, uSleeves, uGloves;
-        uniform vec2 uLong;
-        float gRough;`)
-      .replace("#include <map_fragment>", `#include <map_fragment>
-        gRough = .62;
-        if (vZone < .5) {
-          float shade = dot(diffuseColor.rgb, vec3(.35, .5, .15)) * 2.6;
-          float sleeve = smoothstep(.45, .55, vArm.x) * uLong.x;
-          float glove = smoothstep(.42, .5, vArm.y) * uLong.y;
-          diffuseColor.rgb *= uSkin;
-          diffuseColor.rgb = mix(diffuseColor.rgb, uSleeves * mix(1., shade, .35), sleeve);
-          diffuseColor.rgb = mix(diffuseColor.rgb, uGloves * mix(1., shade, .55), glove);
-          gRough = mix(.58, .85, max(sleeve, glove));
-        } else if (vZone < 3.5) {
-          vec3 cloth = texture2D(uKit, vMapUv).rgb;
-          if (vZone < 1.5 && uPrintOn > .5) {
-            vec2 p = vec2((${PRINT.x1} - vMapUv.x) / ${(PRINT.x1 - PRINT.x0).toFixed(4)}, (${PRINT.top} - vMapUv.y) / ${(PRINT.top - PRINT.bottom).toFixed(4)});
-            if (p.x > 0. && p.x < 1. && p.y > 0. && p.y < 1.) {
-              vec2 ink = texture2D(uPrint, uPrintCell.xy + p * uPrintCell.zw).rg;
-              cloth = mix(cloth, uOutline, smoothstep(.35, .65, ink.g));
-              cloth = mix(cloth, uInk, smoothstep(.35, .65, ink.r));
-            }
-          }
-          diffuseColor.rgb *= cloth * 1.55;
-          gRough = vZone > 1.5 && vZone < 2.5 ? .78 : .84;
-        } else {
-          diffuseColor.rgb *= uBoots;
-          gRough = .38;
-        }`)
-      .replace("#include <roughnessmap_fragment>", "float roughnessFactor = gRough;");
-  };
-  m.customProgramCacheKey = () => "footballer-body-1";
-  return m;
-}
-
-/** Hair cards: cut out, seen from both sides, lit as one soft volume. */
-export function hairMaterial(map: THREE.Texture): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ map, color: "#d8d4d0", alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 0.95, envMapIntensity: 0.2 });
-  m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader
-      .replace("#include <normal_fragment_begin>", "vec3 normal = normalize(vNormal * .6 + normalize(vViewPosition)); vec3 nonPerturbedNormal = normal;")
-      // From further away the picture's strands blur together: keep the hair as full as up close.
-      .replace("#include <map_fragment>", `#include <map_fragment>
-        vec2 px = fwidth(vMapUv) * 512.;
-        diffuseColor.a *= 1. + clamp(log2(max(max(px.x, px.y), 1.)), 0., 5.) * .16;`);
-  };
-  m.customProgramCacheKey = () => "footballer-hair-3";
-  return m;
-}
-
-export type HeadMaterials = THREE.Material[];
-/** Skin has a soft shine; the dark hair painted on the same picture has none. */
-function faceMaterial(h: Head) {
-  const m = new THREE.MeshStandardMaterial({ map: h.map, normalMap: h.normal, normalScale: new THREE.Vector2(1, -1), roughness: 0.66 });
-  m.onBeforeCompile = (sh) => {
-    sh.fragmentShader = sh.fragmentShader.replace("#include <roughnessmap_fragment>", `float face = smoothstep(.012, .05, dot(diffuseColor.rgb, vec3(.333)));
-      float roughnessFactor = mix(1., roughness, face);`)
-      .replace("#include <lights_physical_fragment>", `#include <lights_physical_fragment>
-      material.specularColor *= mix(.25, 1., face);
-      material.specularColorBlended *= mix(.25, 1., face);`);
-  };
-  m.customProgramCacheKey = () => "footballer-face-1";
-  return m;
-}
-
-export const headMaterials = (h: Head): HeadMaterials => [
-  faceMaterial(h),
-  ...(h.hair && h.hairMap ? [hairMaterial(h.hairMap)] : []),
-];
-
 /** Soft round shadow where the feet meet the grass. */
 function blobTexture() {
   const c = document.createElement("canvas");
@@ -189,11 +75,11 @@ function blobTexture() {
 /** Everybody's outline, for culling (a dive reaches further than a standing man). */
 const OUTLINE = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.7);
 
-/** One person: body and head on one skeleton. */
-export function figure(squad: Squad, head: Head, solved: Skeleton, body: THREE.Material, looks: HeadMaterials) {
+/** One person: body and head on one skeleton. `detail`: 0 is the full model, 1 and 2 are simpler ones. */
+export function figure(squad: Squad, head: Head, solved: Skeleton, body: THREE.Material, looks: HeadMaterials, detail = 0) {
   const root = new THREE.Group();
   const skeleton = new PoseSkeleton(solved);
-  for (const mesh of [new THREE.SkinnedMesh(squad.body.geometry, body), new THREE.SkinnedMesh(head.geometry, looks.length > 1 ? looks : looks[0])]) {
+  for (const mesh of [new THREE.SkinnedMesh(squad.body.shapes[detail], body), new THREE.SkinnedMesh(head.shapes[detail], looks.length > 1 ? looks : looks[0])]) {
     mesh.bindMode = THREE.DetachedBindMode;
     mesh.bind(skeleton, new THREE.Matrix4());
     mesh.boundingSphere = OUTLINE;
@@ -202,9 +88,12 @@ export function figure(squad: Squad, head: Head, solved: Skeleton, body: THREE.M
   return { root, skeleton };
 }
 
-export type Person = { agent: Agent; body: Footballer; root: THREE.Group; head: Head; size: number };
+export type Person = { agent: Agent; body: Footballer; root: THREE.Group; skeleton: PoseSkeleton; head: Head; size: number; detail: number; look: BodyControls; face: FaceControls };
 
-export type PeopleOptions = { homeTeam: string; awayTeam: string; homeColor: string; awayColor: string; shadows: boolean; detail?: "high" | "low" };
+/** Pixels per metre in the picture above which a person needs the full model, and the first simpler one: with all effects, and on weaker devices. */
+const DETAIL = { rich: [140, 46], plain: [330, 60] };
+
+export type PeopleOptions = { homeTeam: string; awayTeam: string; homeColor: string; awayColor: string; shadows: boolean; /** Pixels across a painted kit. */ cloth: number };
 
 export class People {
   readonly group = new THREE.Group();
@@ -216,36 +105,28 @@ export class People {
   private readonly around: Surroundings;
   private readonly prints: Record<"home" | "away", THREE.CanvasTexture>;
   private readonly px: number;
-  private readonly lookOf: (head: number) => HeadMaterials;
+  private shaded: boolean;
 
   constructor(
     private readonly squad: Squad,
     private readonly stage: Stage,
     o: PeopleOptions,
   ) {
+    this.shaded = o.shadows;
     const kits = (this.kits = kitsFor(o.homeTeam, o.awayTeam, o.homeColor, o.awayColor));
-    const px = (this.px = o.detail === "low" ? 512 : 1024);
+    const px = (this.px = o.cloth), plain = Math.min(px, 1024);
     const keep = <T extends { dispose(): void }>(x: T) => (this.trash.push(x), x);
     const maps = {
       home: keep(paintKit(kits.home, o.homeTeam, px)),
       away: keep(paintKit(kits.away, o.awayTeam, px)),
-      homeKeeper: keep(paintKit(kits.homeKeeper, o.homeTeam, px)),
-      awayKeeper: keep(paintKit(kits.awayKeeper, o.awayTeam, px)),
+      homeKeeper: keep(paintKit(kits.homeKeeper, o.homeTeam, plain)),
+      awayKeeper: keep(paintKit(kits.awayKeeper, o.awayTeam, plain)),
       referee: keep(paintKit(kits.referee, "", 512, false)),
     };
     const team = (side: "home" | "away") => stage.agents.filter((a) => a.side === side);
     const prints = (this.prints = { home: keep(paintPrints(team("home"), px)), away: keep(paintPrints(team("away"), px)) });
     const heads = squad.heads.length;
     const faces = { home: pickHeads(team("home").map((a) => a.name), heads), away: pickHeads(team("away").map((a) => a.name), heads) };
-    const headLooks = new Map<number, HeadMaterials>();
-    const lookOf = (this.lookOf = (i: number) => {
-      let l = headLooks.get(i);
-      if (!l) {
-        headLooks.set(i, (l = headMaterials(squad.heads[i])));
-        l.forEach(keep);
-      }
-      return l;
-    });
     const add = (agent: Agent, kitName: keyof typeof maps, face: number, print: THREE.Texture | null, cell: number) => {
       const seed = hash(agent.name + agent.index);
       // Natural differences in height: goalkeepers and centre-backs are taller, wingers shorter.
@@ -253,12 +134,12 @@ export class People {
       const head = squad.heads[face];
       const body = new Footballer(agent, squad.clips, squad.skeleton.joints as number[][], size);
       const material = keep(bodyMaterial(squad, { kit: kits[kitName], kitMap: maps[kitName], prints: print, cell, skin: head.skin, boots: kitName === "referee" ? "#1b1c20" : BOOTS[seed % BOOTS.length] }));
-      const { root, skeleton } = figure(squad, head, body.skeleton, material, lookOf(face));
+      const looks = headMaterials(head).map(keep), { root, skeleton } = figure(squad, head, body.skeleton, material, looks);
       root.scale.setScalar(size);
       for (const m of root.children) m.castShadow = m.receiveShadow = o.shadows;
       keep(skeleton);
       this.group.add(root);
-      this.persons.push({ agent, body, root, head, size });
+      this.persons.push({ agent, body, root, skeleton, head, size, detail: 0, look: material.userData as BodyControls, face: looks[0].userData as FaceControls });
     };
     for (const side of ["home", "away"] as const)
       team(side).forEach((a, i) => add(a, a.isKeeper ? `${side}Keeper` : side, faces[side][i], prints[side], i));
@@ -268,7 +149,7 @@ export class People {
 
     const blob = keep(blobTexture());
     const geo = keep(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2));
-    const mat = keep(new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: o.shadows ? 0.5 : 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
+    const mat = keep(new THREE.MeshBasicMaterial({ map: blob, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }));
     this.blobs = new THREE.InstancedMesh(geo, mat, this.persons.length * 3);
     this.blobs.frustumCulled = false;
     this.blobs.renderOrder = 1;
@@ -287,16 +168,47 @@ export class People {
     const taken = this.persons.filter((q) => q !== p && q.agent.side === side).map((q) => this.squad.heads.indexOf(q.head));
     const [face] = pickHeads([p.agent.name], this.squad.heads.length, taken);
     p.head = this.squad.heads[face];
-    const [body, head] = p.root.children as THREE.SkinnedMesh[];
-    const looks = this.lookOf(face);
-    head.geometry = p.head.geometry;
+    const head = p.root.children[1] as THREE.SkinnedMesh;
+    const looks = headMaterials(p.head);
+    this.trash.push(...looks);
+    p.face = looks[0].userData as FaceControls;
+    head.geometry = p.head.shapes[p.detail];
     head.material = looks.length > 1 ? looks : looks[0];
-    ((body.material as THREE.Material).userData as { skin: (c: THREE.Color) => void }).skin(p.head.skin);
+    p.look.skin(p.head.skin);
+  }
+
+  /** Simpler models for people who are small in the picture. `px`: pixels per metre, one metre away from the camera. */
+  simplify(eye: THREE.Vector3, px: number, rich: boolean) {
+    const need = rich ? DETAIL.rich : DETAIL.plain;
+    for (const p of this.persons) {
+      const size = px / Math.hypot(eye.x - p.root.position.x, eye.y - 1, eye.z - p.root.position.z);
+      let d = p.detail;
+      // With some room in between, so that nobody changes to and fro.
+      while (d > 0 && size > need[d - 1] * 1.12) d--;
+      while (d < 2 && size < need[d] / 1.12) d++;
+      if (d === p.detail) continue;
+      p.detail = d;
+      const [body, head] = p.root.children as THREE.SkinnedMesh[];
+      body.geometry = this.squad.body.shapes[d];
+      head.geometry = p.head.shapes[d];
+    }
   }
 
   setShadows(on: boolean) {
-    for (const p of this.persons) for (const m of p.root.children) m.castShadow = m.receiveShadow = on;
-    (this.blobs.material as THREE.MeshBasicMaterial).opacity = on ? 0.5 : 0.85;
+    for (const p of this.persons) for (const m of p.root.children) m.castShadow = on;
+    this.receive(on);
+  }
+
+  /** Whether people show the shadows that they and others throw on them. */
+  receive(on: boolean) {
+    if (on === this.shaded) return;
+    this.shaded = on;
+    for (const p of this.persons) for (const m of p.root.children) m.receiveShadow = on;
+  }
+
+  /** Round spots under the feet, for a device that cannot draw real shadows on the grass. */
+  setSpots(on: boolean) {
+    this.blobs.visible = on;
   }
 
   /** Everybody lives through `dt` seconds of match time; their poses are worked out when `shown` (once a picture). */
@@ -313,12 +225,17 @@ export class People {
       s.touch = touch && d.agents[touch.player] === a ? touch : null;
       s.dejected = d.camera === "celebrate" && a.side !== d.possession && i < d.agents.length;
       p.body.step(dt, s, shown);
+      // The faster somebody runs, the more the wind plays with the kit.
+      const wind = Math.min(1, Math.hypot(a.vel.x, a.vel.z) / 8);
+      p.look.flow.x += dt * (0.35 + wind * 0.9);
+      p.look.flow.y += (0.0012 + wind * wind * 0.0095 - p.look.flow.y) * Math.min(1, dt * 5);
       if (!shown) return;
       p.root.position.set(p.body.root.x, 0, p.body.root.z);
       p.root.rotation.y = p.body.root.yaw;
-      this.shadowsUnder(p, i);
+      setFace(p.face, p.body.face);
+      if (this.blobs.visible) this.shadowsUnder(p, i);
     });
-    if (shown) this.blobs.instanceMatrix.needsUpdate = true;
+    if (shown && this.blobs.visible) this.blobs.instanceMatrix.needsUpdate = true;
   }
 
   /** One soft shadow under each foot and one under the body; they fade as he leaves the ground. */

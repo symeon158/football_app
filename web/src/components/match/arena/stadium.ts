@@ -1,13 +1,15 @@
 /**
- * The stadium at night: a mown pitch with crisp markings, two tiers of seats all the way round, a
- * roof with floodlights, LED boards, goals with nets that bulge, dugouts and corner flags. All
+ * The stadium at night: two tiers of seats all the way round, a roof with floodlights, LED boards,
+ * goals with nets that bulge, dugouts and corner flags (the pitch itself is in grass.ts). All
  * built by code — nothing to download. Browser-only (three.js, no React).
  */
 import * as THREE from "three";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 
 import { PITCH } from "@/lib/match3d/director";
 
 import type { Seat } from "./crowd";
+import { lightOn } from "./light";
 
 const L = PITCH.halfLength, W = PITCH.halfWidth;
 /** Front row of the stands: half-length, half-width and corner radius (metres). */
@@ -15,6 +17,10 @@ const FRONT = { x: L + 9, z: W + 9, r: 17 };
 const LOWER = { rows: 22, deep: 0.8, high: 0.42, from: 0, base: 1.2 };
 const UPPER = { rows: 20, deep: 0.85, high: 0.6, from: 19.4, base: 14.2 };
 const ROOF = { inner: 3, outer: 40, y: 32 };
+
+/** Stairs between the blocks of seats, in metres along the front row. */
+const AISLE = { every: 15, wide: 1.3, from: 7 };
+const SEAT = 0.58;
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -59,7 +65,7 @@ function stations(step: number, cornerStep = 0.2): Station[] {
 /** Sweeps a profile (distance back, height) around the stadium. Each stretch is flat-shaded. */
 function sweep(path: Station[], profile: [number, number][], colour: (stretch: number) => THREE.Color, closed = true) {
   const n = path.length, m = profile.length - 1, cols = closed ? n : n - 1;
-  const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [], idx: number[] = [];
+  const pos: number[] = [], nor: number[] = [], col: number[] = [], uv: number[] = [], wide: number[] = [], idx: number[] = [];
   const total = path[n - 1].s + Math.hypot(path[0].x - path[n - 1].x, path[0].z - path[n - 1].z);
   for (let j = 0; j < m; j++) {
     const [e0, y0] = profile[j], [e1, y1] = profile[j + 1];
@@ -73,6 +79,7 @@ function sweep(path: Station[], profile: [number, number][], colour: (stretch: n
         nor.push(p.nx * out, up, p.nz * out);
         col.push(c.r, c.g, c.b);
         uv.push(s, v);
+        wide.push(Math.abs(p.nx) > 0.01 && Math.abs(p.nz) > 0.01 ? (FRONT.r + e) / FRONT.r : 1); // corners fan out
       }
     }
     for (let i = 0; i < cols; i++) {
@@ -85,9 +92,61 @@ function sweep(path: Station[], profile: [number, number][], colour: (stretch: n
   g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
   g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute("wide", new THREE.Float32BufferAttribute(wide, 1));
   g.setIndex(idx);
   return g;
 }
+
+/** Rows of single seats, with stairs in between. */
+function terraceMaterial() {
+  const m = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  m.defines = { USE_UV: "" };
+  m.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nattribute float wide;\nvarying vec3 vRow;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvRow = vec3(uv, wide);");
+    sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vRow;").replace("#include <color_fragment>", `#include <color_fragment>
+      float px = fwidth(vRow.x) * vRow.z, along = mod(vRow.x + ${AISLE.from.toFixed(1)}, ${AISLE.every.toFixed(1)}) * vRow.z;
+      float stairs = 1. - smoothstep(${AISLE.wide.toFixed(1)} - px, ${AISLE.wide.toFixed(1)} + px, along);
+      float seat = abs(fract(vRow.x * vRow.z / ${SEAT}) - .5) * 2.; // the gap between two seats
+      diffuseColor.rgb *= mix(1., .35 + .65 * smoothstep(1., .82, seat), clamp(1. - px * 4., 0., 1.));
+      float grey = dot(diffuseColor.rgb, vec3(.3, .5, .2)) + .012;
+      diffuseColor.rgb = mix(diffuseColor.rgb, vec3(1.5, 1.55, 1.65) * grey, stairs);`);
+  };
+  return m;
+}
+
+/**
+ * Neither the stands nor the floodlights ever move: their light is worked out once, for every corner,
+ * and becomes part of the colour. (Everything is seen from the pitch: that side of it counts.)
+ */
+function bake(g: THREE.BufferGeometry, tint?: THREE.Color) {
+  const pos = g.getAttribute("position"), nor = g.getAttribute("normal"), old = g.getAttribute("color") as THREE.BufferAttribute | undefined;
+  const col = new Float32Array(pos.count * 3), p = new THREE.Vector3(), n = new THREE.Vector3(), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    n.fromBufferAttribute(nor, i);
+    p.fromBufferAttribute(pos, i);
+    if (!tint && n.x * p.x + n.y * (p.y - 8) + n.z * p.z > 0) n.negate();
+    lightOn(n, c);
+    if (tint) c.multiply(tint);
+    else if (old) c.setRGB(c.r * old.getX(i), c.g * old.getY(i), c.b * old.getZ(i));
+    c.toArray(col, i * 3);
+  }
+  g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  return g;
+}
+
+/** Many small things that never move, as one: `add` a shape at its place, then make `one` of them all. */
+class Pieces {
+  private readonly list: THREE.BufferGeometry[] = [];
+  add(g: THREE.BufferGeometry, at: THREE.Matrix4, tint: THREE.ColorRepresentation) {
+    this.list.push(bake(g.applyMatrix4(at), new THREE.Color(tint)));
+  }
+  one() {
+    const g = mergeGeometries(this.list)!;
+    this.list.forEach((x) => x.dispose());
+    return g;
+  }
+}
+const place = (x: number, y: number, z: number, rx = 0, ry = 0) => new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, 0, "YXZ")).setPosition(x, y, z);
 
 const steps = (t: typeof LOWER): [number, number][] => {
   const p: [number, number][] = [];
@@ -104,7 +163,7 @@ export function seats(density: number, blocks = 20): Seat[][] {
     a = (a * 16807) % 2147483647;
     return a / 2147483647;
   };
-  const gap = 0.58;
+  const gap = SEAT;
   const path = stations(gap, gap / FRONT.r), total = path[path.length - 1].s;
   for (const [t, dark] of [[LOWER, 0], [UPPER, 1]] as const) {
     for (let k = 0; k < t.rows; k++) {
@@ -115,7 +174,7 @@ export function seats(density: number, blocks = 20): Seat[][] {
         const n = corner ? spread : 1;
         for (let q = 0; q < Math.floor(n + r()); q++) {
           if (r() > density * 0.95) continue;
-          if ((p.s + 7) % 15 < 1.3) continue; // aisles
+          if ((p.s + AISLE.from) % AISLE.every < AISLE.wide / n) continue;
           const j = corner ? ((q + r()) / n - 0.5) * gap : (r() - 0.5) * 0.12;
           // Along the row: at right angles to "back".
           const x = p.x + p.nx * e - p.nz * j * (corner ? spread : 1), z = p.z + p.nz * e + p.nx * j * (corner ? spread : 1);
@@ -128,131 +187,6 @@ export function seats(density: number, blocks = 20): Seat[][] {
     }
   }
   return out;
-}
-
-/* -------------------------------------------------------------------- grass */
-
-/** Smooth random noise that repeats without seams (r, g, b, a = four sizes). */
-function noiseTexture(size = 256) {
-  const data = new Uint8Array(size * size * 4);
-  const layer = (cells: number, k: number) => {
-    const v = Array.from({ length: cells * cells }, () => Math.random());
-    const at = (x: number, y: number) => v[((y + cells) % cells) * cells + ((x + cells) % cells)];
-    for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) {
-      const fx = (x / size) * cells, fy = (y / size) * cells, ix = Math.floor(fx), iy = Math.floor(fy);
-      const s = (t: number) => t * t * (3 - 2 * t), u = s(fx - ix), w = s(fy - iy);
-      const n = (at(ix, iy) * (1 - u) + at(ix + 1, iy) * u) * (1 - w) + (at(ix, iy + 1) * (1 - u) + at(ix + 1, iy + 1) * u) * w;
-      data[(y * size + x) * 4 + k] = n * 255;
-    }
-  };
-  [8, 24, 64, 128].forEach(layer);
-  const t = new THREE.DataTexture(data, size, size, THREE.RGBAFormat);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.magFilter = THREE.LinearFilter;
-  t.minFilter = THREE.LinearMipmapLinearFilter;
-  t.generateMipmaps = true;
-  t.anisotropy = 8;
-  t.needsUpdate = true;
-  return t;
-}
-
-/** A patch of real-looking turf seen from above: thousands of single blades. */
-function bladesTexture(size = 512) {
-  const { c, g } = canvas(size, size);
-  g.fillStyle = "rgb(92,92,92)";
-  g.fillRect(0, 0, size, size);
-  const N = 26000;
-  for (let i = 0; i < N; i++) {
-    const x = Math.random() * size, y = Math.random() * size, a = Math.random() * Math.PI * 2, l = 5 + Math.random() * 9;
-    const v = Math.round(38 + (i / N) * 130 + (Math.random() - 0.5) * 90);
-    g.strokeStyle = `rgba(${v},${v},${Math.round(v * 0.8)},0.75)`;
-    g.lineWidth = 0.7 + Math.random() * 0.9;
-    const dx = Math.cos(a) * l, dy = Math.sin(a) * l;
-    for (const ox of [-size, 0, size]) for (const oy of [-size, 0, size]) {
-      if (x + ox < -25 || x + ox > size + 25 || y + oy < -25 || y + oy > size + 25) continue;
-      g.beginPath();
-      g.moveTo(x + ox, y + oy);
-      g.quadraticCurveTo(x + ox + dx * 0.5 + dy * 0.15, y + oy + dy * 0.5 - dx * 0.15, x + ox + dx, y + oy + dy);
-      g.stroke();
-    }
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.anisotropy = 16;
-  return t;
-}
-
-/** The pitch: mown bands, turf detail up close, and markings drawn by the shader (sharp at any distance). */
-function pitch(trash: { dispose(): void }[]) {
-  const noise = noiseTexture(), blades = bladesTexture();
-  const g = new THREE.PlaneGeometry(150, 112).rotateX(-Math.PI / 2);
-  const m = new THREE.MeshStandardMaterial({ roughness: 0.94, metalness: 0 });
-  trash.push(noise, blades, g, m);
-  m.onBeforeCompile = (sh) => {
-    sh.uniforms.uNoise = { value: noise };
-    sh.uniforms.uBlades = { value: blades };
-    sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vPitch;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvPitch = position.xz;");
-    sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", `#include <common>
-        varying vec2 vPitch;
-        uniform sampler2D uNoise, uBlades;
-        float rectLine(vec2 p, vec2 b) { vec2 d = abs(p) - b; return abs(length(max(d, 0.)) + min(max(d.x, d.y), 0.)); }
-        /** Distance to the nearest marking, in metres. */
-        float markings(vec2 p) {
-          vec2 a = abs(p);
-          float d = rectLine(p, vec2(${L.toFixed(1)}, ${W.toFixed(1)}));
-          if (a.y < ${W.toFixed(1)}) d = min(d, a.x);
-          d = min(d, abs(length(p) - 9.15));
-          d = min(d, length(p) - .06);
-          vec2 q = vec2(${L.toFixed(1)} - a.x, p.y); // from the goal line inwards
-          d = min(d, rectLine(q - vec2(8.25, 0.), vec2(8.25, 20.16)));
-          d = min(d, rectLine(q - vec2(2.75, 0.), vec2(2.75, 9.16)));
-          d = min(d, length(q - vec2(11., 0.)) - .06);
-          if (q.x > 16.5) d = min(d, abs(length(q - vec2(11., 0.)) - 9.15));
-          vec2 k = vec2(${L.toFixed(1)} - a.x, ${W.toFixed(1)} - a.y);
-          if (k.x > 0. && k.y > 0.) d = min(d, abs(length(k) - 1.));
-          return d;
-        }`)
-      .replace("#include <map_fragment>", `
-        vec2 P = vPitch;
-        float far = length(fwidth(P));
-        float inPlay = step(abs(P.x), 57.) * step(abs(P.y), 38.5);
-        // Mown bands: the grass lies one way, then the other, so they swap as the camera goes round.
-        vec3 toEye = normalize(cameraPosition - vec3(P.x, 0., P.y));
-        float bandW = ${(105 / 18).toFixed(4)};
-        float e = fract((P.x + 52.5) / (bandW * 2.));
-        float w = clamp(far / (bandW * 2.), .004, .2);
-        float band = smoothstep(.5 - w, .5 + w, e) - smoothstep(1. - w, 1., e) + (1. - smoothstep(0., w, e)) * 0.;
-        float across = fract((P.y + 34.) / 11.334);
-        float band2 = smoothstep(.5 - .02, .5 + .02, across) - smoothstep(.98, 1., across);
-        float lie = (band * 2. - 1.) * (.55 + .45 * abs(toEye.z)) + (band2 * 2. - 1.) * .22;
-        vec4 n1 = texture2D(uNoise, P / 46.), n2 = texture2D(uNoise, P / 7.3);
-        float patchy = (n1.r - .5) * .7 + (n1.g - .5) * .5 + (n2.b - .5) * .35;
-        vec3 grass = mix(vec3(.041, .112, .024), vec3(.074, .172, .036), .5 + lie * .32 + patchy * .42);
-        // Turf is never one flat colour: finer and coarser grain, whatever the camera can still see.
-        float grain = (texture2D(uNoise, P / 3.1).a - .5) * .34 + (texture2D(uNoise, P.yx / 1.13).b - .5) * .3 + (texture2D(uNoise, P / .41).b - .5) * .26;
-        grass *= 1. + grain;
-        // Worn, drier turf in the goalmouths and the centre.
-        float worn = exp(-pow(length((vec2(50.5 - abs(P.x), P.y)) / vec2(3.4, 4.6)), 2.)) + .5 * exp(-dot(P, P) / 9.);
-        grass = mix(grass, vec3(.19, .2, .075), clamp(worn * (.35 + n2.g * .6), 0., .5));
-        // Single blades up close.
-        float near = clamp(1. - far * 26., 0., 1.);
-        vec3 bl = texture2D(uBlades, P / 1.1).rgb;
-        float tuft = texture2D(uNoise, P / 1.7).a * .6 + texture2D(uNoise, P / .53).b * .4;
-        grass *= mix(vec3(1.), (.38 + bl * 1.75) * (.72 + tuft * .56), .3 + .7 * near);
-        // Paint: a little uneven, blades poking through.
-        float d = markings(P);
-        float aa = max(far * .7, .004);
-        float paint = 1. - smoothstep(.06 - aa, .06 + aa, d);
-        paint *= mix(1., clamp(.12 + .055 / max(far, .055), 0., 1.), step(.055, far)); // far away a line covers part of a pixel
-        paint *= .8 + .2 * smoothstep(.12, .4, bl.g);
-        grass = mix(grass, vec3(.82, .85, .8), clamp(paint, 0., 1.) * .93);
-        // Outside the lines: a darker surround.
-        diffuseColor.rgb = mix(vec3(.03, .075, .024) * (.7 + .6 * n2.g), grass, inPlay);`);
-  };
-  m.customProgramCacheKey = () => "pitch-3";
-  const mesh = new THREE.Mesh(g, m);
-  return mesh;
 }
 
 /* ---------------------------------------------------------------- LED boards */
@@ -357,6 +291,8 @@ function ledMaterial(map: THREE.Texture, power: number, uniforms: { uShift: THRE
 /** One goal: round posts, and a net that sags and bulges where the ball hits it. */
 class GoalFrame {
   readonly group = new THREE.Group();
+  /** What throws shadows on the grass, and how dark they are: the posts, and the thin net. */
+  readonly casters: { mesh: THREE.Mesh; dark: number }[];
   private readonly hit = { value: new THREE.Vector4(0, 0, 0, 0) };
   private readonly d: number;
   private age = 9;
@@ -364,17 +300,15 @@ class GoalFrame {
   constructor(x: number, shadows: boolean, net: THREE.Texture, trash: { dispose(): void }[]) {
     const d = (this.d = Math.sign(x)), H = PITCH.goalHeight, G = PITCH.goalHalf, r = 0.06, deep = 2.0, top = 0.95;
     this.group.position.x = x;
-    const white = new THREE.MeshStandardMaterial({ color: "#f2f4f7", roughness: 0.28, metalness: 0.05 });
-    const grey = new THREE.MeshStandardMaterial({ color: "#aeb6c0", roughness: 0.4, metalness: 0.5 });
-    const tube = (a: number[], b: number[], rad: number, mat: THREE.Material) => {
+    const white = new THREE.Color("#f2f4f7"), grey = new THREE.Color("#8d949e"), paint = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3 });
+    const tubes: THREE.BufferGeometry[] = [];
+    const tube = (a: number[], b: number[], rad: number, colour: THREE.Color) => {
       const A = new THREE.Vector3(...(a as [number, number, number])), B = new THREE.Vector3(...(b as [number, number, number]));
-      const g = new THREE.CylinderGeometry(rad, rad, A.distanceTo(B), 14);
-      const m = new THREE.Mesh(g, mat);
-      m.position.copy(A).add(B).multiplyScalar(0.5);
-      m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.sub(A).normalize());
-      m.castShadow = shadows;
-      trash.push(g);
-      this.group.add(m);
+      const g = new THREE.CylinderGeometry(rad, rad, A.distanceTo(B), rad > 0.05 ? 14 : 6);
+      g.setAttribute("color", new THREE.Float32BufferAttribute(Array.from({ length: g.getAttribute("position").count }, () => colour.toArray()).flat(), 3));
+      g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize()));
+      const mid = A.add(B).multiplyScalar(0.5);
+      tubes.push(g.translate(mid.x, mid.y, mid.z));
     };
     for (const z of [-G - r, G + r]) {
       tube([0, 0, z], [0, H + r, z], r, white);
@@ -384,6 +318,10 @@ class GoalFrame {
     }
     tube([0, H + r, -G - r * 2], [0, H + r, G + r * 2], r, white);
     tube([d * deep, 0.02, -G - r], [d * deep, 0.02, G + r], 0.022, grey);
+    const posts = new THREE.Mesh(mergeGeometries(tubes)!, paint);
+    posts.castShadow = shadows;
+    this.group.add(posts);
+    tubes.forEach((t) => t.dispose());
 
     // The net: roof, back and both sides as one cloth.
     const pos: number[] = [], uv: number[] = [], pin: number[] = [], idx: number[] = [];
@@ -410,7 +348,7 @@ class GoalFrame {
     g.setAttribute("loose", new THREE.Float32BufferAttribute(pin, 1));
     g.setIndex(idx);
     g.computeVertexNormals();
-    const m = new THREE.MeshStandardMaterial({ map: net, color: "#ffffff", transparent: true, side: THREE.DoubleSide, depthWrite: false, roughness: 0.8, emissive: "#ffffff", emissiveIntensity: 0.12 });
+    const m = new THREE.MeshBasicMaterial({ map: net, color: "#d3d6db", transparent: true, side: THREE.DoubleSide, depthWrite: false });
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uHit = this.hit;
       sh.vertexShader = sh.vertexShader
@@ -424,7 +362,8 @@ class GoalFrame {
     const mesh = new THREE.Mesh(g, m);
     mesh.renderOrder = 3;
     this.group.add(mesh);
-    trash.push(g, m, white, grey);
+    trash.push(g, m, posts.geometry, paint);
+    this.casters = [{ mesh: posts, dark: 1 }, { mesh, dark: 0.16 }];
   }
 
   /** The ball pushes the net out; it swings back. */
@@ -479,37 +418,32 @@ export class Stadium {
   private readonly goals: GoalFrame[];
   private readonly shift = { value: 0 };
   private readonly soft = { value: 0 };
-  private readonly flags: THREE.Mesh[] = [];
+  private readonly time = { value: 0 };
   private t = 0;
 
   constructor(o: StadiumOptions) {
     const { trash, group } = this;
     const keep = <T extends { dispose(): void }>(x: T) => (trash.push(x), x);
-    const grass = pitch(trash);
-    grass.receiveShadow = o.shadows;
-    group.add(grass);
-
     // Stands: concrete steps with coloured seats, a wall between the tiers, a dark roof.
     const path = stations(8, 0.16);
-    const concrete = new THREE.Color("#2a2f38"), seat = new THREE.Color(o.homeColor).multiplyScalar(0.13), wall = new THREE.Color("#171b22"), roof = new THREE.Color("#0c0f15");
-    const cloth = keep(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }));
-    const add = (profile: [number, number][], colour: (j: number) => THREE.Color, mat: THREE.Material = cloth) => {
-      const m = new THREE.Mesh(keep(sweep(path, profile, colour)), mat);
-      group.add(m);
-      return m;
-    };
+    const concrete = new THREE.Color("#2a2f38"), seat = new THREE.Color(o.homeColor).multiplyScalar(0.16), wall = new THREE.Color("#171b22"), roof = new THREE.Color("#0c0f15");
+    const matt = keep(new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide }));
+    const add = (profile: [number, number][], colour: (j: number) => THREE.Color, mat: THREE.Material = matt) => group.add(new THREE.Mesh(keep(bake(sweep(path, profile, colour))), mat));
+    /** Rows of seats: the further back, the deeper in the shade of what is above them. */
+    const terrace = keep(terraceMaterial());
+    const rows = (t: typeof LOWER, shade: (back: number) => number) => add(steps(t), (j) => (j % 2 ? seat : concrete).clone().multiplyScalar(shade(j / 2 / t.rows)), terrace);
     add([[-0.35, 0], [-0.35, 2.05], [-0.1, 2.05], [-0.1, LOWER.base]], () => wall);
     // The home club's banners along the wall in front of the first row.
     const banners = keep(bannerTexture(o.homeTeam, o.homeColor));
-    const cloths = sweep(path, [[-0.38, 0.62], [-0.38, 1.98]], () => new THREE.Color("#ffffff"));
+    const cloths = bake(sweep(path, [[-0.38, 0.62], [-0.38, 1.98]], () => new THREE.Color("#ffffff")));
     const cu = cloths.getAttribute("uv");
     for (let i = 0; i < cu.count; i++) cu.setX(i, cu.getX(i) / BANNER);
-    group.add(new THREE.Mesh(keep(cloths), keep(new THREE.MeshStandardMaterial({ map: banners, roughness: 0.95, side: THREE.DoubleSide }))));
-    add(steps(LOWER), (j) => (j % 2 ? seat : concrete));
+    group.add(new THREE.Mesh(keep(cloths), keep(new THREE.MeshBasicMaterial({ map: banners, vertexColors: true, side: THREE.DoubleSide }))));
+    rows(LOWER, (back) => 1 - back * back * 0.62);
     const lowTop = LOWER.base + LOWER.rows * LOWER.high, lowEnd = LOWER.from + LOWER.rows * LOWER.deep;
     add([[lowEnd, lowTop], [lowEnd, UPPER.base - 2.1]], () => wall);
     add([[lowEnd + 1.7, UPPER.base - 2.1], [lowEnd - 1.4, UPPER.base - 2.1], [lowEnd - 1.4, UPPER.base + 0.85], [lowEnd - 1.2, UPPER.base + 0.85], [lowEnd - 1.2, UPPER.base], [UPPER.from, UPPER.base]], () => wall);
-    add(steps(UPPER), (j) => (j % 2 ? seat : concrete));
+    rows(UPPER, (back) => 0.8 - back * 0.36);
     const upTop = UPPER.base + UPPER.rows * UPPER.high, upEnd = UPPER.from + UPPER.rows * UPPER.deep;
     add([[upEnd, upTop], [upEnd + 1.5, upTop], [upEnd + 1.5, ROOF.y + 1.5]], () => wall);
     add([[ROOF.outer, ROOF.y + 2.6], [ROOF.inner, ROOF.y + 1.4], [ROOF.inner, ROOF.y], [ROOF.outer, ROOF.y + 1.2]], () => roof);
@@ -526,38 +460,32 @@ export class Stadium {
     group.add(new THREE.Mesh(keep(strip), lamps));
 
     // Glare: a soft star where groups of lamps face the camera.
-    const star = keep(glareTexture());
-    const glow = keep(new THREE.SpriteMaterial({ map: star, color: new THREE.Color(0.75, 0.85, 1).multiplyScalar(0.8), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
-    path.forEach((p, i) => {
-      if (i % 3) return;
-      const s = new THREE.Sprite(glow);
-      s.position.set(p.x + p.nx * (ROOF.inner + 0.4), ROOF.y - 0.3, p.z + p.nz * (ROOF.inner + 0.4));
-      s.scale.set(15, 15, 1);
-      s.renderOrder = 5;
-      group.add(s);
-    });
+    const star = keep(glareTexture()), square = keep(new THREE.PlaneGeometry(15, 15));
+    const glow = keep(new THREE.MeshBasicMaterial({ map: star, color: new THREE.Color(0.75, 0.85, 1).multiplyScalar(0.8), blending: THREE.AdditiveBlending, transparent: true, depthWrite: false, fog: false }));
+    glow.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace("#include <project_vertex>", "vec4 mvPosition = viewMatrix * vec4(instanceMatrix[3].xyz, 1.); mvPosition.xy += position.xy; gl_Position = projectionMatrix * mvPosition;");
+    };
+    const groups = path.filter((_, i) => i % 3 === 0), glare = new THREE.InstancedMesh(square, glow, groups.length);
+    groups.forEach((p, i) => glare.setMatrixAt(i, place(p.x + p.nx * (ROOF.inner + 0.4), ROOF.y - 0.3, p.z + p.nz * (ROOF.inner + 0.4))));
+    glare.frustumCulled = false;
+    glare.renderOrder = 5;
+    group.add(keep(glare));
 
     // LED boards round the pitch, and a ribbon along the front of the upper tier.
     const boards = keep(boardsTexture(o.homeTeam, o.awayTeam, o.homeColor, o.awayColor));
     const led = keep(ledMaterial(boards, 0.95, { uShift: this.shift, uSoft: this.soft })), ribbon = keep(ledMaterial(boards, 0.7, { uShift: this.shift, uSoft: this.soft }));
-    const dark = keep(new THREE.MeshStandardMaterial({ color: "#11151c", roughness: 0.7 }));
+    const solid = new Pieces(), glass = new Pieces(), faces: THREE.BufferGeometry[] = [];
     const boardH = 0.95, bx = L + 5.2, bz = W + 4.6;
     for (const [x, z, ry, len] of [[0, -bz, 0, 2 * L + 8], [-bx, 0, Math.PI / 2, 2 * W + 7], [bx, 0, -Math.PI / 2, 2 * W + 7], [-33, bz, Math.PI, 41], [33, bz, Math.PI, 41]] as const) {
-      const g = keep(new THREE.PlaneGeometry(len, boardH));
+      const g = new THREE.PlaneGeometry(len, boardH);
       const uv = g.getAttribute("uv");
       for (let i = 0; i < uv.count; i++) uv.setX(i, (uv.getX(i) * len) / 60 + (x + z) * 0.013); // the same scale everywhere: one lap of the picture per 60 m
-      const face = new THREE.Mesh(g, led);
-      const lean = new THREE.Group();
-      lean.position.set(x, boardH / 2 + 0.06, z);
-      lean.rotation.y = ry;
-      face.rotation.x = -0.1;
-      const back = new THREE.Mesh(keep(new THREE.BoxGeometry(len, boardH + 0.05, 0.12)), dark);
-      back.position.z = -0.12;
-      back.rotation.x = -0.1;
-      back.castShadow = o.shadows;
-      lean.add(face, back);
-      group.add(lean);
+      const at = place(x, boardH / 2 + 0.06, z, -0.1, ry);
+      faces.push(g.applyMatrix4(at));
+      solid.add(new THREE.BoxGeometry(len, boardH + 0.05, 0.12), at.clone().multiply(place(0, 0, -0.12)), "#11151c");
     }
+    group.add(new THREE.Mesh(keep(mergeGeometries(faces)!), led));
+    faces.forEach((g) => g.dispose());
     const rib = sweep(path, [[lowEnd - 1.42, UPPER.base - 1.75], [lowEnd - 1.42, UPPER.base + 0.15]], () => wall);
     const ru = rib.getAttribute("uv");
     for (let i = 0; i < ru.count; i++) ru.setX(i, ru.getX(i) / 120);
@@ -567,44 +495,41 @@ export class Stadium {
     const net = keep(netTexture());
     this.goals = [-L, L].map((x) => new GoalFrame(x, o.shadows, net, trash));
     this.goals.forEach((g) => group.add(g.group));
-    this.furniture(o, keep);
+    // Dugouts in the teams' colours.
+    for (const [x, colour] of [[-15, o.homeColor], [15, o.awayColor]] as const) {
+      const box = (into: Pieces, w: number, h: number, d: number, px: number, py: number, pz: number, tint: string) => into.add(new THREE.BoxGeometry(w, h, d), place(x + px, py, W + 6.2 + pz), tint);
+      box(solid, 10, 0.12, 1.9, 0, 0.06, 0, "#20262f");
+      box(glass, 10, 0.08, 1.7, 0, 2.05, 0.05, "#c4d6e4");
+      box(glass, 10, 1.9, 0.06, 0, 1.05, 0.88, "#c4d6e4");
+      for (let i = 0; i < 12; i++) {
+        box(solid, 0.6, 0.12, 0.5, -4.4 + i * 0.8, 0.5, 0.35, colour);
+        box(solid, 0.6, 0.75, 0.1, -4.4 + i * 0.8, 0.9, 0.62, colour);
+      }
+    }
+    // Corner flags: the cloths flutter.
+    const flags: THREE.BufferGeometry[] = [];
+    for (const [x, z] of [[-L, -W], [L, -W], [-L, W], [L, W]]) {
+      solid.add(new THREE.CylinderGeometry(0.02, 0.025, 1.55, 8), place(x, 0.775, z), "#f3f4f6");
+      flags.push(new THREE.PlaneGeometry(0.46, 0.34, 8, 1).translate(0.23, 0, 0).applyMatrix4(place(x, 1.36, z)));
+    }
+    const things = new THREE.Mesh(keep(solid.one()), matt);
+    things.castShadow = o.shadows;
+    group.add(things, new THREE.Mesh(keep(glass.one()), keep(new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.28, side: THREE.DoubleSide, depthWrite: false }))));
+    const yellow = keep(new THREE.MeshBasicMaterial({ color: "#d3ad19", side: THREE.DoubleSide }));
+    yellow.defines = { USE_UV: "" };
+    yellow.onBeforeCompile = (sh) => {
+      sh.uniforms.uTime = this.time;
+      sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nuniform float uTime;").replace("#include <begin_vertex>", `#include <begin_vertex>
+        float wave = uTime * 7. + position.z * .3 - uv.x * 5.;
+        transformed.y -= uv.x * .03;
+        transformed.z += sin(wave) * .06 * uv.x;`);
+    };
+    group.add(new THREE.Mesh(keep(mergeGeometries(flags)!), yellow));
+    flags.forEach((g) => g.dispose());
   }
 
-  /** Dugouts, the tunnel and the corner flags. */
-  private furniture(o: StadiumOptions, keep: <T extends { dispose(): void }>(x: T) => T) {
-    const glass = keep(new THREE.MeshStandardMaterial({ color: "#9fb6c8", transparent: true, opacity: 0.28, roughness: 0.1, metalness: 0.2, side: THREE.DoubleSide, depthWrite: false }));
-    const frame = keep(new THREE.MeshStandardMaterial({ color: "#20262f", roughness: 0.6 }));
-    for (const [x, colour] of [[-15, o.homeColor], [15, o.awayColor]] as const) {
-      const g = new THREE.Group();
-      g.position.set(x, 0, W + 6.2);
-      const box = (w: number, h: number, d: number, px: number, py: number, pz: number, mat: THREE.Material) => {
-        const m = new THREE.Mesh(keep(new THREE.BoxGeometry(w, h, d)), mat);
-        m.position.set(px, py, pz);
-        m.castShadow = o.shadows;
-        g.add(m);
-      };
-      const seat = keep(new THREE.MeshStandardMaterial({ color: colour, roughness: 0.5 }));
-      box(10, 0.12, 1.9, 0, 0.06, 0, frame);
-      box(10, 0.08, 1.7, 0, 2.05, 0.05, glass);
-      box(10, 1.9, 0.06, 0, 1.05, 0.88, glass);
-      for (let i = 0; i < 12; i++) {
-        box(0.6, 0.12, 0.5, -4.4 + i * 0.8, 0.5, 0.35, seat);
-        box(0.6, 0.75, 0.1, -4.4 + i * 0.8, 0.9, 0.62, seat);
-      }
-      this.group.add(g);
-    }
-    const pole = keep(new THREE.CylinderGeometry(0.02, 0.025, 1.55, 8)), cloth = keep(new THREE.PlaneGeometry(0.46, 0.34, 8, 1));
-    const white = keep(new THREE.MeshStandardMaterial({ color: "#f3f4f6", roughness: 0.4 })), yellow = keep(new THREE.MeshStandardMaterial({ color: "#ffd21f", roughness: 0.8, side: THREE.DoubleSide }));
-    for (const [x, z] of [[-L, -W], [L, -W], [-L, W], [L, W]]) {
-      const p = new THREE.Mesh(pole, white);
-      p.position.set(x, 0.775, z);
-      p.castShadow = o.shadows;
-      const f = new THREE.Mesh(cloth.clone(), yellow);
-      keep(f.geometry);
-      f.position.set(x, 1.36, z);
-      this.flags.push(f);
-      this.group.add(p, f);
-    }
+  get casters() {
+    return this.goals.flatMap((g) => g.casters);
   }
 
   /** `soft`: how far out of focus the background is (0–1). */
@@ -615,14 +540,7 @@ export class Stadium {
     this.shift.value = ((n + f * f * (3 - 2 * f)) / 8) % 1;
     this.soft.value += (soft - this.soft.value) * (1 - Math.exp(-dt * 6));
     this.goals.forEach((g) => g.update(dt, ball));
-    this.flags.forEach((m, i) => {
-      const p = m.geometry.getAttribute("position") as THREE.BufferAttribute;
-      for (let k = 0; k < p.count; k++) {
-        const u = (k % 9) / 8;
-        p.setXYZ(k, u * 0.46, (k < 9 ? 0.17 : -0.17) - u * 0.03, Math.sin(this.t * 7 + i * 2 - u * 5) * 0.06 * u);
-      }
-      p.needsUpdate = true;
-    });
+    this.time.value = this.t;
   }
 
   dispose() {

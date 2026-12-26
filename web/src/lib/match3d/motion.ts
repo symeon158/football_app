@@ -184,6 +184,112 @@ const unit = (v: Vec3): Vec3 => {
   return [v[0] / l, v[1] / l, v[2] / l];
 };
 
+/** The turn a rotation stands for: its axis times its angle (radians), the short way round. */
+function turnOf(x: number, y: number, z: number, w: number, k: number, out: Float32Array, o: number) {
+  const l = Math.hypot(x, y, z), f = l < 1e-7 ? 2 * k : (2 * Math.atan2(w < 0 ? -l : l, Math.abs(w)) * k) / l;
+  out[o] = x * f;
+  out[o + 1] = y * f;
+  out[o + 2] = z * f;
+}
+
+/* ------------------------------------------------------------- momentum */
+
+/** A value that follows another one the way a body does: it takes a moment to get going, and comes to rest without a jolt. */
+export class Follow {
+  speed = 0;
+  constructor(public at = 0) {}
+  /** `rate`: how briskly (about 4 / rate seconds to get there). */
+  to(goal: number, rate: number, dt: number) {
+    const off = this.at - goal, pull = this.speed + off * rate, e = Math.exp(-rate * dt);
+    this.at = goal + (off + pull * dt) * e;
+    this.speed = (this.speed - pull * rate * dt) * e;
+    return this.at;
+  }
+  set(at: number) {
+    this.at = at;
+    this.speed = 0;
+  }
+}
+
+/**
+ * From one movement to the next without losing momentum. At the change it notes how far every joint
+ * is from where the new movement has it and how much faster it is turning; both then die away like
+ * a well-damped spring. So no arm or leg stops dead, and none jumps. The legs settle first: they
+ * have to be under the body again.
+ */
+export class HandOver {
+  private readonly off = new Float32Array(BONE_COUNT * 3 + 3); // the last three: the pelvis (metres)
+  private readonly speed = new Float32Array(BONE_COUNT * 3 + 3);
+  private rate = 1;
+  private on = false;
+
+  /**
+   * `now` and `before`: the last two poses on the screen, `gap` seconds apart. `to` and `was`: the
+   * new movement in this picture and `dt` seconds earlier. It settles within about `seconds`.
+   */
+  start(now: Pose, before: Pose, gap: number, to: Pose, was: Pose, dt: number, seconds: number) {
+    const { off, speed } = this, a = [0, 0, 0, 1], v = SPARE;
+    const between = (p: Pose, q: Pose, o: number, k: number, out: Float32Array, at: number) => {
+      INVERSE[0] = -q.q[o]; INVERSE[1] = -q.q[o + 1]; INVERSE[2] = -q.q[o + 2]; INVERSE[3] = q.q[o + 3];
+      mul(p.q, o, INVERSE, 0, a, 0);
+      turnOf(a[0], a[1], a[2], a[3], k, out, at);
+    };
+    const own = gap > 1e-4 ? 1 / gap : 0, next = dt > 1e-4 ? 1 / dt : 0;
+    for (let b = 0; b < BONE_COUNT; b++) {
+      const o = b * 4, i = b * 3;
+      between(now, was, o, 1, off, i);
+      between(now, before, o, own, speed, i);
+      between(to, was, o, next, v, 0);
+      for (let k = 0; k < 3; k++) speed[i + k] -= v[k];
+      limit(speed, i, 9);
+    }
+    const i = BONE_COUNT * 3;
+    for (let k = 0; k < 3; k++) {
+      off[i + k] = now.p[k] - was.p[k];
+      speed[i + k] = (now.p[k] - before.p[k]) * own - (to.p[k] - was.p[k]) * next;
+    }
+    limit(speed, i, 1.6);
+    this.rate = 4.4 / Math.max(0.04, seconds);
+    this.on = true;
+  }
+
+  stop() {
+    this.on = false;
+  }
+
+  /** `dt` seconds pass; `out` = the new movement with what is left of the old one on top. */
+  apply(to: Pose, out: Pose, dt: number) {
+    copyPose(to, out);
+    if (!this.on) return;
+    const { off, speed } = this, slow = Math.exp(-this.rate * dt), fast = Math.exp(-this.rate * LEGS * dt);
+    let left = 0;
+    for (let i = 0; i < off.length; i++) {
+      const leg = i >= B.thighL * 3, rate = leg ? this.rate * LEGS : this.rate, e = leg ? fast : slow; // (the pelvis goes with the legs)
+      const pull = speed[i] + off[i] * rate;
+      off[i] = (off[i] + pull * dt) * e;
+      speed[i] = (speed[i] - pull * rate * dt) * e;
+      left = Math.max(left, Math.abs(off[i]), Math.abs(speed[i]) * 0.1);
+    }
+    if (left < 2e-3) this.on = false;
+    const t = [0, 0, 0, 1];
+    for (let b = 0; b < BONE_COUNT; b++) {
+      const x = off[b * 3], y = off[b * 3 + 1], z = off[b * 3 + 2], angle = Math.hypot(x, y, z);
+      if (angle < 1e-5) continue;
+      const s = Math.sin(angle / 2) / angle;
+      t[0] = x * s; t[1] = y * s; t[2] = z * s; t[3] = Math.cos(angle / 2);
+      mul(t, 0, to.q, b * 4, out.q, b * 4);
+    }
+    for (let k = 0; k < 3; k++) out.p[k] += off[BONE_COUNT * 3 + k];
+  }
+}
+/** How much sooner than the upper body. */
+const LEGS = 2.2;
+const SPARE = new Float32Array(3), INVERSE = new Float32Array(4);
+function limit(v: Float32Array, o: number, most: number) {
+  const l = Math.hypot(v[o], v[o + 1], v[o + 2]);
+  if (l > most) for (let k = 0; k < 3; k++) v[o + k] *= most / l;
+}
+
 /* ------------------------------------------------------------- skeleton */
 
 /** The skeleton's joints, and the pose worked out to positions ("forward kinematics"). */
@@ -202,18 +308,25 @@ export class Skeleton {
     this.ankle = joints[B.footL][1];
   }
 
+  /** Works out the bones from number `from` on. (`mul` and `rotate` written out in full: this is done for thousands of bones a picture.) */
   solve(pose: Pose, from = 0) {
-    const { wq, wp, offset } = this;
-    for (let i = from; i < BONE_COUNT; i++) {
-      const k = PARENT[i];
-      if (k < 0) {
-        wq.set(pose.q.subarray(0, 4), 0);
-        wp.set(pose.p, 0);
-        continue;
-      }
-      mul(wq, k * 4, pose.q, i * 4, wq, i * 4);
-      rotate(wq, k * 4, offset, i * 3, wp, i * 3);
-      for (let j = 0; j < 3; j++) wp[i * 3 + j] += wp[k * 3 + j];
+    const { wq, wp, offset } = this, { q, p } = pose;
+    if (from === 0) {
+      for (let k = 0; k < 4; k++) wq[k] = q[k];
+      for (let k = 0; k < 3; k++) wp[k] = p[k];
+    }
+    for (let i = Math.max(1, from); i < BONE_COUNT; i++) {
+      const k = PARENT[i] * 4, o = i * 4, m = PARENT[i] * 3, n = i * 3;
+      const ax = wq[k], ay = wq[k + 1], az = wq[k + 2], aw = wq[k + 3], bx = q[o], by = q[o + 1], bz = q[o + 2], bw = q[o + 3];
+      wq[o] = aw * bx + ax * bw + ay * bz - az * by;
+      wq[o + 1] = aw * by - ax * bz + ay * bw + az * bx;
+      wq[o + 2] = aw * bz + ax * by - ay * bx + az * bw;
+      wq[o + 3] = aw * bw - ax * bx - ay * by - az * bz;
+      const x = offset[n], y = offset[n + 1], z = offset[n + 2];
+      const tx = 2 * (ay * z - az * y), ty = 2 * (az * x - ax * z), tz = 2 * (ax * y - ay * x);
+      wp[n] = wp[m] + x + aw * tx + ay * tz - az * ty;
+      wp[n + 1] = wp[m + 1] + y + aw * ty + az * tx - ax * tz;
+      wp[n + 2] = wp[m + 2] + z + aw * tz + ax * ty - ay * tx;
     }
   }
 

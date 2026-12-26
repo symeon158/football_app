@@ -1,6 +1,6 @@
 /**
  * The ball, the streak behind a hard shot, the name over the player on the ball (or the one the
- * user steers), the rings under their feet, and the confetti after a goal. Browser-only (three.js).
+ * user steers), and the confetti after a goal. Browser-only (three.js).
  */
 import * as THREE from "three";
 
@@ -85,6 +85,15 @@ export class MatchBall {
 
   setShadows(on: boolean) {
     this.mesh.castShadow = on;
+  }
+
+  /** A round spot below it, for a device that cannot draw real shadows on the grass. */
+  setSpot(on: boolean) {
+    this.spot.visible = on;
+  }
+
+  get size() {
+    return this.mesh.scale.x;
   }
 
   /** `hands`: where a goalkeeper holds it. `px`: metres per pixel at the ball (it never gets smaller than a few pixels). */
@@ -179,47 +188,6 @@ export class Streak {
     this.mesh.geometry.dispose();
     this.mesh.material.dispose();
   }
-}
-
-/* ------------------------------------------------------------------- rings */
-
-/** On the grass, in a match played by hand: a ring under the player the user steers, a small one under the team-mate his pass would go to. */
-export class Marks {
-  readonly group = new THREE.Group();
-  private readonly me = ring(0.5, 0.64, "#ffd34d", 0.95);
-  private readonly mate = ring(0.4, 0.48, "#ffffff", 0.75);
-  private t = 0;
-
-  constructor() {
-    this.group.add(this.me, this.mate);
-    this.group.visible = false;
-  }
-
-  update(stage: Stage, dt: number) {
-    const p = stage.pointer, me = p ? stage.agents[p.player] : null, mate = p && p.mate >= 0 ? stage.agents[p.mate] : null;
-    this.group.visible = me !== null;
-    this.mate.visible = mate !== null;
-    this.t += dt;
-    if (me) this.me.position.set(me.pos.x, 0.03, me.pos.z);
-    if (mate) this.mate.position.set(mate.pos.x, 0.03, mate.pos.z);
-    this.me.scale.setScalar(1 + 0.05 * Math.sin(this.t * 6));
-  }
-
-  dispose() {
-    for (const m of [this.me, this.mate]) {
-      m.geometry.dispose();
-      m.material.dispose();
-    }
-  }
-}
-
-function ring(inner: number, outer: number, colour: string, opacity: number) {
-  const m = new THREE.Mesh(
-    new THREE.RingGeometry(inner, outer, 48).rotateX(-Math.PI / 2),
-    new THREE.MeshBasicMaterial({ color: colour, transparent: true, opacity, depthWrite: false, fog: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -4 }),
-  );
-  m.renderOrder = 3;
-  return m;
 }
 
 /* ---------------------------------------------------------------- name tag */

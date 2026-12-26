@@ -2,14 +2,16 @@
  * Supporters: thousands of real-looking people for the stands. When the match loads, the game
  * photographs its own characters (16 faces, a few outfits, four poses) into one picture; every seat
  * then shows one of those photos, always turned to the camera. They stand, clap, and jump with
- * their arms up when their side scores. Browser-only (three.js).
+ * their arms up when their side scores; cameras flash, and flags wave behind the goals.
+ * Browser-only (three.js).
  */
 import * as THREE from "three";
 
 import { Mixer, Skeleton } from "@/lib/match3d/motion";
 
 import { paintKit, type Kit } from "./kits";
-import { bodyMaterial, figure, headMaterials } from "./people";
+import { bodyMaterial, headMaterials } from "./looks";
+import { figure } from "./people";
 import type { Squad } from "./squad";
 
 const COLS = 32, ROWS = 6, CW = 64, CH = 96;
@@ -63,7 +65,7 @@ export async function photographCrowd(gl: THREE.WebGLRenderer, squad: Squad, hom
     mixer.begin();
     mixer.add(poses[k], at(p, k), 1, p % 2 === 1);
     skeleton.solve(mixer.end());
-    const f = figure(squad, squad.heads[face], skeleton, materials[p], looks[face]);
+    const f = figure(squad, squad.heads[face], skeleton, materials[p], looks[face], 1);
     f.root.position.set(((cell % COLS) + 0.5) * FRAME.w, -(Math.floor(cell / COLS) + 1) * FRAME.h - FRAME.y, 0);
     f.root.rotation.y = (((p * 7) % 5) - 2) * 0.16;
     f.root.scale.setScalar(0.94 + ((p * 3) % 7) * 0.014);
@@ -111,6 +113,97 @@ export async function photographCrowd(gl: THREE.WebGLRenderer, squad: Squad, hom
   return rt;
 }
 
+/** How many flags wave in each half of the ground. */
+const FLAGS = 22;
+
+/** Big flags in the lower rows behind the goals, in the colours of the supporters around them. */
+export class Flags {
+  readonly mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
+  private readonly uniforms: Record<string, THREE.IUniform>;
+  private joy = { home: 0, away: 0 };
+
+  constructor(blocks: Seat[][], home: string, away: string, seed = 11) {
+    let a = seed;
+    const r = () => {
+      a = (a * 16807) % 2147483647;
+      return a / 2147483647;
+    };
+    const ends = blocks.flat().filter((s) => Math.abs(s.x) > 60 && Math.abs(s.z) < 34 && s.y > 3 && s.y < 9);
+    const some = [-1, 1].flatMap((end) => {
+      const seats = ends.filter((s) => Math.sign(s.x) === end);
+      return seats.length ? Array.from({ length: FLAGS }, () => seats[Math.floor(r() * seats.length)]) : [];
+    });
+    // The cloth hangs from the upper part of a pole; `uv.x` runs away from the pole.
+    const g = new THREE.PlaneGeometry(1, 1, 12, 5).translate(0.5, -0.5, 0);
+    this.uniforms = { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), uTime: { value: 0 }, uJoy: { value: new THREE.Vector2() }, uHome: { value: new THREE.Color(home) }, uAway: { value: new THREE.Color(away) } };
+    const m = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
+      fog: true,
+      side: THREE.DoubleSide,
+      vertexShader: `
+        attribute vec4 aFlag; // rhythm, design, size, team
+        uniform float uTime;
+        uniform vec2 uJoy;
+        varying vec2 vUv;
+        varying float vShade, vDesign, vTeam;
+        #include <fog_pars_vertex>
+        void main() {
+          float joy = aFlag.w < .5 ? uJoy.x : uJoy.y, ph = aFlag.x * 6.28;
+          vUv = uv;
+          vDesign = aFlag.y;
+          vTeam = aFlag.w;
+          // Swung from side to side, faster when there is something to cheer about.
+          float t = uTime * mix(1.5, 2.6, aFlag.x), swing = sin(t + ph) * (.35 + .5 * joy);
+          float wave = sin(uv.x * 5.5 - uTime * 5. + ph) * .16 * uv.x + sin(uv.x * 9. + uv.y * 3. - uTime * 7.3 + ph) * .05 * uv.x;
+          vec3 cloth = vec3(position.x * 1.75 * cos(swing) , position.y * 1.15 - uv.x * uv.x * .22, wave + position.x * 1.2 * sin(swing)) * aFlag.z;
+          vShade = .62 + .9 * cos(uv.x * 5.5 - uTime * 5. + ph) * .32 * uv.x;
+          vec3 at = instanceMatrix[3].xyz, to = normalize(vec3(-at.x, 0., -at.z)), right = vec3(to.z, 0., -to.x);
+          at += right * (cloth.x + swing * .5) + to * cloth.z + vec3(0., cloth.y + 3.2 - abs(swing) * .3 + joy * .25, 0.);
+          vec4 mvPosition = viewMatrix * vec4(at, 1.);
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: `
+        uniform vec3 uHome, uAway;
+        varying vec2 vUv;
+        varying float vShade, vDesign, vTeam;
+        #include <fog_pars_fragment>
+        void main() {
+          vec3 team = vTeam < .5 ? uHome : uAway, white = vec3(.82);
+          float w = vDesign < .3 ? step(.5, vUv.y) : vDesign < .55 ? step(.5, fract(vUv.y * 2.5)) : vDesign < .75 ? step(.5, fract(vUv.x * 1.5)) : vDesign < .9 ? step(min(abs(vUv.x - .4), abs(vUv.y - .5) * .7), .07) : 0.;
+          vec3 c = mix(team, white, w) * vShade;
+          c = mix(c, vec3(.16), step(vUv.x, .02)); // the pole
+          gl_FragColor = vec4(c * .55, 1.);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`,
+    });
+    this.mesh = new THREE.InstancedMesh(g, m, some.length);
+    const at = new THREE.Matrix4(), look = new Float32Array(some.length * 4);
+    some.forEach((s, i) => {
+      this.mesh.setMatrixAt(i, at.makeTranslation(s.x, s.y, s.z));
+      look.set([r(), r(), 0.75 + r() * 0.6, s.side < 0 ? 1 : 0], i * 4);
+    });
+    g.setAttribute("aFlag", new THREE.InstancedBufferAttribute(look, 4));
+    this.mesh.frustumCulled = false;
+  }
+
+  update(dt: number, joy: { home: number; away: number }) {
+    const u = this.uniforms, k = 1 - Math.exp(-dt * 2);
+    u.uTime.value += dt;
+    this.joy.home += (joy.home - this.joy.home) * k;
+    this.joy.away += (joy.away - this.joy.away) * k;
+    (u.uJoy.value as THREE.Vector2).set(this.joy.home, this.joy.away);
+  }
+
+  dispose() {
+    this.mesh.geometry.dispose();
+    this.mesh.material.dispose();
+    this.mesh.dispose();
+  }
+}
+
 export type Seat = { x: number; y: number; z: number; /** Negative: the away supporters' end. */ side: number; light: number };
 
 /** Everyone in the stands. Seats are split into blocks so that only those in view are drawn. */
@@ -133,6 +226,7 @@ export class Crowd {
       uJoy: { value: new THREE.Vector2() },
       uSoft: { value: 0 },
       uLight: { value: 1 },
+      uFlash: { value: 0 },
       fogColor: { value: new THREE.Color() },
       fogNear: { value: 1 },
       fogFar: { value: 1000 },
@@ -143,11 +237,11 @@ export class Crowd {
       fog: true,
       vertexShader: `
         attribute vec3 aSeat;
-        attribute vec4 aWho; // person, rhythm, light, team (0 home, 1 away, 2 neutral)
-        uniform float uTime;
+        attribute vec4 aWho; // person (and a half: the photo the other way round), rhythm, light, team (0 home, 1 away, 2 neutral)
+        uniform float uTime, uFlash;
         uniform vec2 uJoy;
-        varying vec2 vCell;
-        varying float vLight;
+        varying vec2 vCell, vPlace;
+        varying float vLight, vFlash;
         #include <fog_pars_vertex>
         void main() {
           float joy = aWho.w < .5 ? uJoy.x : aWho.w < 1.5 ? uJoy.y : max(uJoy.x, uJoy.y) * .5;
@@ -156,8 +250,10 @@ export class Crowd {
           float pose = turn < .1 + joy * .4 ? 1. + step(.5, fract(uTime * 2.7 + ph * 9.)) : 0.;
           if (fract(ph * 3.7) < joy * .8) pose = 3.;
           float hop = pose > 2.5 ? abs(sin(uTime * 6.2 + ph * 6.28)) * .24 * joy : sin(uTime * 1.3 + ph * 40.) * .012;
-          float cell = aWho.x * ${POSES}. + pose;
-          vCell = vec2(mod(cell, ${COLS}.) + clamp(uv.x, .02, .98), ${ROWS}. - 1. - floor(cell / ${COLS}.) + clamp(uv.y, .02, .98)) / vec2(${COLS}., ${ROWS}.);
+          float cell = floor(aWho.x) * ${POSES}. + pose;
+          vPlace = uv;
+          vFlash = step(1. - uFlash, fract(sin(ph * 917.31 + floor(uTime * 14.) * .7391) * 4375.85));
+          vCell = vec2(mod(cell, ${COLS}.) + clamp(fract(aWho.x) > .25 ? 1. - uv.x : uv.x, .02, .98), ${ROWS}. - 1. - floor(cell / ${COLS}.) + clamp(uv.y, .02, .98)) / vec2(${COLS}., ${ROWS}.);
           vec3 to = cameraPosition - aSeat;
           vec3 right = normalize(vec3(to.z, 0., -to.x));
           vec3 at = aSeat + right * (position.x * ${FRAME.w} + sin(uTime * .9 + ph * 31.) * .02) + vec3(0., (position.y + .5) * ${FRAME.h} + ${FRAME.y} - .12 + hop, 0.);
@@ -169,15 +265,19 @@ export class Crowd {
       fragmentShader: `
         uniform sampler2D uPhoto;
         uniform float uSoft, uLight;
-        varying vec2 vCell;
-        varying float vLight;
+        varying vec2 vCell, vPlace;
+        varying float vLight, vFlash;
         #include <fog_pars_fragment>
         void main() {
           vec4 c = texture2D(uPhoto, vCell, uSoft);
           if (c.a < .5 - uSoft * .06) discard;
           vec3 k = c.rgb / max(c.a, .3);
           k = mix(vec3(dot(k, vec3(.3, .6, .1))), k, .82); // the stands are dimmer and greyer than the pitch
+          // Light comes from above: between the rows it gets dark.
+          k *= mix(.34, 1.06, smoothstep(.02, .5, vPlace.y));
           gl_FragColor = vec4(k * vLight * uLight, 1.);
+          vec2 d = (vPlace - vec2(.5, .56)) * vec2(${FRAME.w}, ${FRAME.h});
+          gl_FragColor.rgb += vFlash * vec3(5., 5.4, 6.) * exp(-dot(d, d) * 55.);
           #include <tonemapping_fragment>
           #include <colorspace_fragment>
           #include <fog_fragment>
@@ -198,7 +298,7 @@ export class Crowd {
         // Home supporters everywhere, except in the away end; many come in everyday clothes.
         const q = r();
         const team = s.side < 0 ? (q < 0.7 ? 1 : 2) : q < 0.5 ? 0 : 2;
-        const person = Math.floor(r() * (PEOPLE / 3)) * 3 + team;
+        const person = Math.floor(r() * (PEOPLE / 3)) * 3 + team + (r() < 0.5 ? 0.5 : 0);
         who.set([person, r(), s.light * (0.82 + r() * 0.3), team], i * 4);
       });
       g.setAttribute("aSeat", new THREE.InstancedBufferAttribute(pos, 3));
@@ -219,6 +319,9 @@ export class Crowd {
     (u.uJoy.value as THREE.Vector2).set(this.joy.home, this.joy.away);
     u.uSoft.value += (soft - u.uSoft.value) * (1 - Math.exp(-dt * 6));
     u.uLight.value = light * 0.62;
+    // A few cameras flash all the time, many when something happens.
+    const most = Math.max(this.joy.home, this.joy.away);
+    u.uFlash.value = 0.00005 + 0.0006 * most * most;
   }
 
   dispose() {

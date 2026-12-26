@@ -9,6 +9,13 @@ export function readRgb(file, size) {
   return { size, data: b, at: (x, y, c) => b[(Math.min(size - 1, Math.max(0, y)) * size + Math.min(size - 1, Math.max(0, x))) * 3 + c] };
 }
 
+/** How opaque a picture is (0–1) at a place on it. */
+export function readAlpha(file, size) {
+  const b = execFileSync("ffmpeg", ["-v", "error", "-i", file, "-vf", `scale=${size}:${size}:flags=area`, "-f", "rawvideo", "-pix_fmt", "rgba", "-"], { maxBuffer: 1 << 28 });
+  const px = (x) => Math.min(size - 1, Math.max(0, Math.floor(x * size)));
+  return (u, v) => b[(px(v) * size + px(u)) * 4 + 3] / 255;
+}
+
 export async function toWebp(file, out, size, quality, filter = "") {
   await run("ffmpeg", ["-v", "error", "-y", "-i", file, "-vf", `scale=${size}:${size}:flags=lanczos${filter}`, "-c:v", "libwebp", "-quality", String(quality), "-compression_level", "6", out]);
 }

@@ -117,6 +117,27 @@ function crest(g: CanvasRenderingContext2D, x: number, y: number, s: number, kit
   g.restore();
 }
 
+/** Cloth has a pattern woven into it in its own colour, a different one for every club: seen only from close by. */
+function weave(g: CanvasRenderingContext2D, size: number, kit: Kit, kind: number) {
+  const s = Math.round(size / 40), tile = canvas(s, s), t = tile.getContext("2d")!;
+  t.lineWidth = s * 0.16;
+  t.strokeStyle = t.fillStyle = "#ffffff";
+  t.beginPath();
+  if (kind === 0) for (const y of [-0.5, 0, 0.5, 1]) { t.moveTo(-s * 0.1, (y + 0.05) * s); t.lineTo(s / 2, (y + 0.45) * s); t.lineTo(s * 1.1, (y + 0.05) * s); } // arrows
+  else if (kind === 1) for (const x of [-1, -0.5, 0, 0.5, 1]) { t.moveTo(x * s, s * 1.05); t.lineTo((x + 1.05) * s, -s * 0.05); } // slanted lines
+  else if (kind === 2) { t.moveTo(s / 2, s * 0.08); t.lineTo(s * 0.92, s / 2); t.lineTo(s / 2, s * 0.92); t.lineTo(s * 0.08, s / 2); t.closePath(); } // diamonds
+  else for (const [x, y] of [[0.25, 0.25], [0.75, 0.75]]) { t.moveTo((x + 0.17) * s, y * s); t.arc(x * s, y * s, s * 0.17, 0, Math.PI * 2); } // dots
+  if (kind === 3) t.fill();
+  else t.stroke();
+  g.save();
+  g.globalAlpha = brightness(kit.shirt) > 0.6 ? 0.1 : 0.075;
+  g.globalCompositeOperation = brightness(kit.shirt) > 0.6 ? "multiply" : "source-over";
+  if (brightness(kit.shirt) > 0.6) { t.globalCompositeOperation = "source-in"; t.fillStyle = "#000000"; t.fillRect(0, 0, s, s); }
+  g.fillStyle = g.createPattern(tile, "repeat")!;
+  g.fillRect(0.355 * size, 0.1 * size, 0.29 * size, 0.72 * size);
+  g.restore();
+}
+
 const initials = (team: string) => {
   const w = team.split(/\s+/).filter(Boolean);
   return (w.length > 1 ? w[0][0] + w[1][0] : team.slice(0, 2)).toUpperCase();
@@ -133,7 +154,19 @@ export function paintKit(kit: Kit, team: string, size = 1024, sponsor = true): T
   // Shirt everywhere first; shorts and socks on top in their own areas.
   rect(0, 0, 1, 1, kit.shirt);
   const panels = [FRONT, BACK];
-  const w = FRONT.x1 - FRONT.x0;
+  const w = FRONT.x1 - FRONT.x0, kind = hash(team) % 4;
+  /** A seam: a fine dark line with the light catching the edge next to it. */
+  const seam = (x0: number, y0: number, x1: number, y1: number) => {
+    const l = Math.hypot(x1 - x0, y1 - y0) || 1, nx = ((y1 - y0) / l) * 0.0013, ny = (-(x1 - x0) / l) * 0.0013;
+    for (const [o, style] of [[0, "rgba(0,0,0,.26)"], [1, "rgba(255,255,255,.14)"]] as const) {
+      g.strokeStyle = style;
+      g.lineWidth = size * 0.0012;
+      g.beginPath();
+      g.moveTo((x0 + nx * o) * size, (y0 + ny * o) * size);
+      g.lineTo((x1 + nx * o) * size, (y1 + ny * o) * size);
+      g.stroke();
+    }
+  };
   for (const p of panels) {
     const down = Math.sign(p.hem - p.neck); // towards the hem
     const y = (f: number) => p.neck + (p.hem - p.neck) * f;
@@ -173,18 +206,52 @@ export function paintKit(kit: Kit, team: string, size = 1024, sponsor = true): T
     // Hem and a fine side piping.
     rect(p.x0 - 0.01, y(1.0) - down * 0.008, p.x1 + 0.01, y(1.0) + down * 0.02, kit.design === "halves" ? kit.shirt : kit.second);
   }
+  weave(g, size, kit, kind);
+  for (const m of [0, 1]) {
+    // Thin air panels down the sides, and the seams around them, over the shoulders and at the hems.
+    const x = (u: number) => (m ? 1 - u : u);
+    rect(x(0.286), 0.055, x(0.352), 0.3, mixHex(kit.shirt, "#000000", 0.13));
+    for (const [a, b] of [[0.11, 0.3], [0.6, 0.805]]) seam(x(0.3555), a, x(0.3555), b);
+    seam(x(0.36), 0.452, x(0.45), 0.452);
+  }
+  for (const p of panels) seam(p.x0, p.neck + (p.hem - p.neck) * 0.968, p.x1, p.neck + (p.hem - p.neck) * 0.968);
   // Collar: a ring around the neck opening.
   g.strokeStyle = kit.design === "yoke" ? kit.shirt : kit.second;
   g.lineWidth = size * 0.016;
   g.beginPath();
   g.ellipse(0.5 * size, 0.473 * size, 0.052 * size, 0.043 * size, 0, 0, Math.PI * 2);
   g.stroke();
+  g.lineWidth = size * 0.0012;
+  for (const [r, style] of [[0.0085, "rgba(0,0,0,.3)"], [-0.0085, "rgba(0,0,0,.2)"]] as const) {
+    g.strokeStyle = style;
+    g.beginPath();
+    g.ellipse(0.5 * size, 0.473 * size, (0.052 + r) * size, (0.043 + r) * size, 0, 0, Math.PI * 2);
+    g.stroke();
+  }
   // Sleeves: cuffs on the outer edges, and a stripe down the shoulder.
   for (const m of [0, 1]) {
     const x = (u: number) => (m ? 1 - u : u);
     if (kit.design === "yoke") rect(x(0.262), 0.3, x(0.352), 0.61, kit.second);
     rect(x(0.262), 0.3, x(0.279), 0.61, kit.design === "yoke" ? kit.shirt : kit.second);
     rect(x(0.283), 0.3, x(0.287), 0.61, kit.design === "yoke" ? kit.shirt : kit.second);
+    seam(x(0.2805), 0.3, x(0.2805), 0.61);
+    if (sponsor) {
+      // The competition's badge on the sleeve.
+      g.fillStyle = "#0c1430";
+      g.beginPath();
+      g.arc(x(0.313) * size, 0.455 * size, 0.0125 * size, 0, Math.PI * 2);
+      g.fill();
+      g.strokeStyle = "#e8c04a";
+      g.lineWidth = size * 0.0016;
+      g.stroke();
+      g.fillStyle = "#e8c04a";
+      g.beginPath();
+      for (let i = 0; i < 10; i++) {
+        const a = (i * Math.PI) / 5, r = (i % 2 ? 0.0034 : 0.0082) * size;
+        g.lineTo(x(0.313) * size - Math.cos(a) * r * (m ? -1 : 1), 0.455 * size + Math.sin(a) * r);
+      }
+      g.fill();
+    }
   }
   // Shorts with a side stripe and a hem.
   const accent = kit.shorts === kit.shirt ? kit.second : kit.shirt;
@@ -193,6 +260,11 @@ export function paintKit(kit: Kit, team: string, size = 1024, sponsor = true): T
     rect(x(0), 0, x(0.32), 0.206, kit.shorts);
     rect(x(0.29), 0, x(0.318), 0.3, kit.shorts);
     rect(x(0.0), 0.194, x(0.275), 0.206, accent);
+    // A stripe down the side in the shirt's colour, and stitching.
+    rect(x(0.1), 0.004, x(0.126), 0.206, accent);
+    rect(x(0.106), 0.004, x(0.11), 0.206, kit.shorts);
+    seam(x(0), 0.1885, x(0.275), 0.1885);
+    seam(x(0.13), 0.004, x(0.13), 0.19);
     // Socks: coloured, with two hoops at the turnover.
     rect(x(0), 0.31, x(0.262), 0.56, kit.socks);
     const ring = kit.socks === kit.shirt ? kit.second : kit.shirt;
@@ -202,6 +274,7 @@ export function paintKit(kit: Kit, team: string, size = 1024, sponsor = true): T
   // Crest (over the heart: the player's left) and the mark on the chest.
   if (sponsor) {
     crest(g, 0.553 * size, 0.585 * size, 0.034 * size, kit, initials(team));
+    crest(g, 0.81 * size, 0.158 * size, 0.026 * size, kit, initials(team)); // and on the shorts
     g.save();
     g.textAlign = "center";
     g.textBaseline = "middle";

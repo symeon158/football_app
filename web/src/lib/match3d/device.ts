@@ -1,6 +1,6 @@
 /** What this device can draw in 3D. Browser-only, except `levelFor`. */
 
-/** 3 = full TV picture, 2 = no picture effects, 1 = no shadows, 0 = no graphics card at all. */
+/** 3 = full TV picture, 2 = no picture effects, 1 = shadows on the grass only, 0 = no graphics card at all. */
 export type Level = 0 | 1 | 2 | 3;
 
 let card: string | null | undefined;

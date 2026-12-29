@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { getFriendlyOpponent } from "@/lib/data/friendly";
+import { getLeagueRules } from "@/lib/data/leagues";
 import { getFormations, getSquadCards, getSquads } from "@/lib/data/team";
 import { getStadium } from "@/lib/data/stadium";
 import { liveSegment, type LiveSegment } from "@/lib/engine/live";
@@ -14,6 +15,7 @@ import { playMatch } from "@/lib/engine/simulate";
 import { buildTeamSheet } from "@/lib/engine/team-sheet";
 import { ENGINE_VERSION, type MatchInput, type MatchOrder, type MatchResult } from "@/lib/engine/types";
 import { toUserMessage } from "@/lib/errors";
+import { withRules } from "@/lib/game/league";
 import { levelForXp } from "@/lib/game/progression";
 import { homeBonus } from "@/lib/game/stadium";
 import { Tape } from "@/lib/play/controls";
@@ -23,6 +25,7 @@ import { LENGTHS } from "@/lib/play/team";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient, getUserId } from "@/lib/supabase/server";
 import { usernameSchema } from "@/lib/validation/auth";
+import { playableRulesSchema, type LeagueRules } from "@/lib/validation/league";
 import { idempotencyKeySchema } from "@/lib/validation/market";
 
 export type KickoffState = { ok: boolean; message?: string };
@@ -33,6 +36,7 @@ const kickoffSchema = z.object({
   difficulty: z.enum(["easy", "normal", "hard"]),
   key: idempotencyKeySchema,
   opponent: usernameSchema.optional(), // friend match: another manager's username
+  league: z.uuid().optional(), // league match: played by the league's house rules, between two members
   // "play": the user moves the footballers. "manage": the server plays, the user decides from the touchline.
   mode: z.enum(["play", "manage"]).default("play"),
   minutes: z.coerce.number().refine((m) => (LENGTHS as readonly number[]).includes(m)).default(6),
@@ -48,6 +52,8 @@ const kickoffSchema = z.object({
  *  4. Results are computed by the server from the seed and what the user did (their
  *     decisions, or the buttons they pressed: `settlePlayed`) and settled by
  *     finish_match, which pays rewards. Users can never submit a score.
+ * In a league match the rules are read here too, never taken from the form. They are copied into
+ * the match, and start_match refuses it if they are not the league's rules at that moment.
  */
 export async function kickOff(_prev: KickoffState, form: FormData): Promise<KickoffState> {
   const parsed = kickoffSchema.safeParse({
@@ -56,14 +62,26 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     difficulty: form.get("difficulty"),
     key: form.get("key"),
     opponent: form.get("opponent") || undefined,
+    league: form.get("league") || undefined,
     mode: form.get("mode") || undefined,
     minutes: form.get("minutes") || undefined,
   });
   if (!parsed.success) return { ok: false, message: "Choose a tactic and difficulty, then try again." };
   const userId = await getUserId();
   if (!userId) return { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
-  const { teamId, tactic, key, opponent, mode, minutes } = parsed.data;
+  const { teamId, tactic, key, opponent, league, mode, minutes } = parsed.data;
   const difficulty = opponent ? "normal" : parsed.data.difficulty;
+
+  let rules: LeagueRules | null = null;
+  if (league) {
+    // A managed match has no real length, so it can't keep the league's rules.
+    if (mode !== "play" || !opponent) return { ok: false, message: "League matches are played by hand, against another member." };
+    const found = await getLeagueRules(league);
+    if (!found) return { ok: false, message: toUserMessage({ message: "LEAGUE_NOT_FOUND" }) };
+    const checked = playableRulesSchema.safeParse(found.rules);
+    if (!checked.success) return { ok: false, message: `This league can't play yet. ${checked.error.issues[0].message}` };
+    rules = checked.data;
+  }
 
   const [squads, formations, cards, stadium] = await Promise.all([getSquads(userId), getFormations(), getSquadCards(userId), getStadium(userId)]);
   const squad = squads.find((s) => s.id === teamId);
@@ -95,13 +113,12 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     away = generateOpponent(seed, opponentRating);
   }
   const homeBonusPct = homeBonus(stadium.levels, stadium.costs);
+  const byHand = (): Fixture => ({
+    play: 1, seed, level: difficulty, minutes,
+    home: playTeam(built.sheet, formations[squad.formation] ?? [], homeBonusPct), away: playTeam(away, formations[away.formation] ?? []),
+  });
   const input: MatchInput | Fixture =
-    mode === "manage"
-      ? { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true }
-      : {
-          play: 1, seed, level: difficulty, minutes,
-          home: playTeam(built.sheet, formations[squad.formation] ?? [], homeBonusPct), away: playTeam(away, formations[away.formation] ?? []),
-        };
+    mode === "manage" ? { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true } : rules ? withRules(byHand(), rules) : byHand();
 
   const admin = createAdminClient();
   const { data: matchId, error } = await admin.rpc("start_match", {
@@ -117,6 +134,7 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
       opponent_rating: Math.round(opponentRating),
       opponent_user_id: friend?.userId ?? null,
       opponent_team_id: friend?.teamId ?? null,
+      league_id: league ?? null,
       // Everything needed to replay and verify the match later.
       team_snapshot: input,
       stats: {

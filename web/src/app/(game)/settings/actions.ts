@@ -57,7 +57,7 @@ export async function exportMyData(): Promise<SettingsResult> {
   const userId = await getUserId();
   if (!userId) return { ok: false, message: "Please sign in again." };
   const supabase = await createClient();
-  const [profile, wallet, transactions, cards, teams, stadium, upgrades, matches, packs, challenges, achievements] = await Promise.all([
+  const [profile, wallet, transactions, cards, teams, stadium, upgrades, matches, packs, challenges, achievements, leagues] = await Promise.all([
     supabase.from("profiles").select("username, display_name, avatar_key, level, xp, created_at").eq("id", userId).single(),
     supabase.from("wallets").select("balance, updated_at").eq("user_id", userId).single(),
     supabase.from("coin_transactions").select("amount, balance_after, tx_type, reference_type, reference_id, created_at").eq("user_id", userId).order("id"),
@@ -69,8 +69,9 @@ export async function exportMyData(): Promise<SettingsResult> {
     supabase.from("pack_openings").select("price_paid, created_at, card_packs(name)").eq("user_id", userId).order("created_at"),
     supabase.from("user_challenges").select("challenge_id, period_start, progress, completed_at, claimed_at").eq("user_id", userId),
     supabase.from("user_achievements").select("achievement_id, unlocked_at, claimed_at").eq("user_id", userId),
+    supabase.from("league_members").select("joined_at, leagues(name, rules, owner_id, created_at)").eq("user_id", userId).order("joined_at"),
   ]);
-  const failed = [profile, wallet, transactions, cards, teams, stadium, upgrades, matches, packs, challenges, achievements].find((r) => r.error);
+  const failed = [profile, wallet, transactions, cards, teams, stadium, upgrades, matches, packs, challenges, achievements, leagues].find((r) => r.error);
   if (failed?.error) return { ok: false, message: "Could not export your data. Please try again." };
 
   const exportDoc = {
@@ -87,6 +88,7 @@ export async function exportMyData(): Promise<SettingsResult> {
     pack_openings: packs.data,
     challenges_claimed: challenges.data,
     achievements: achievements.data,
+    leagues: leagues.data?.map(({ joined_at, leagues: l }) => ({ name: l.name, joined_at, owned_by_me: l.owner_id === userId, rules: l.rules, created_at: l.created_at })),
   };
   return { ok: true, data: JSON.stringify(exportDoc, null, 2) };
 }

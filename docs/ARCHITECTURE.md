@@ -29,7 +29,7 @@ football_app/
 │   │   │   ├── data/                     Server-only data loaders (RLS-scoped): viewer, dashboard
 │   │   │   ├── game/                     Pure, unit-tested rules: progression (XP→level),
 │   │   │   │                             team rating, challenge periods, rarity styles
-│   │   │   ├── navigation.ts             Single source for all 12 screens + their roadmap phase
+│   │   │   ├── navigation.ts             Single source for all screens + their roadmap phase
 │   │   │   ├── validation/               zod schemas shared by forms and actions
 │   │   │   ├── env.ts / env.server.ts    Validated configuration (public / secret)
 │   │   │   ├── routes.ts                 Protected routes + open-redirect guard
@@ -384,6 +384,13 @@ replay (`data-match-live`) so the reward can't spoil the result.
   - The 3D view reads both kinds of match through one interface, `lib/match3d/stage.ts` (`Director` for matches that are shown, `Game` for those played by hand). It needs WebGL; there is no classic view.
   - `?minutes=` (0.2 to 20) sets the length of a practice match, which the browser tests use.
 
+- **Leagues and house rules.** A league is a group of friends (`/leagues`, at most 20 members, 5 leagues per owner) who play each other by the same rules. Its id is the invitation code (`join_league`).
+  - **Rules** (`lib/validation/league.ts`, shared by forms and actions; the same checks in `private.assert_playable_rules`): `format`, `halfMinutes`, `offside`, `goldenGoal`, `firstTo`, `homePitch`. There are two checks: `leagueRulesSchema` says what rules look like, `playableRulesSchema` lets through only what the match can keep. For now that is 11v11 with a chosen length. 3v3, 5v5, offside, golden goal and first-to-N are refused by name. When the match learns one of them, take its line out in both places.
+  - `homePitch` is stored and shown, but has **no effect on physics yet**.
+  - The owner may change the rules until the league's first match (`set_league_rules`). Kick-off holds a lock on the league, so a rule can't change in between.
+  - **A match keeps its own copy.** `kickOff` copies the rules into the fixture (`withRules`, `matches.team_snapshot.rules`), and `start_match` refuses the match if they are not the league's rules at that moment. Only `halfMinutes` changes how it is played, through `Fixture.minutes`; `lib/play` knows nothing of leagues, so older matches replay as before (`lib/game/league.test.ts`).
+  - League matches are played by hand, between two members: a managed match has no real length. They pay like any challenge. Members read the league and each other's names, not each other's matches.
+
 - **After a deployment** an open page still calls server actions of the old build, which the new server does not know. `lib/outdated.ts` recognises that answer and loads the page again, once. A match goes on where it was.
 
 - **Ball physics (3D view).**
@@ -411,6 +418,7 @@ All tables live in `public` with RLS enabled, except `private.audit_log`.
 | `stadium_upgrades` | History of paid upgrades | FK to the paying `coin_transactions` row |
 | `wallets` | Current balance | `balance >= 0`; no client UPDATE grant; trigger blocks non-owner edits |
 | `coin_transactions` | Append-only ledger | `amount <> 0`, `balance_after >= 0`, `unique(user_id, idempotency_key)`; update/delete blocked |
+| `leagues` / `league_members` | Groups of friends with house rules (`rules` jsonb) | rules checked by `private.valid_league_rules`; members read, writes only through functions |
 | `matches` / `match_events` | Simulated matches + timeline | seed + engine version for replay; events unique `(match_id, seq)` |
 | `challenges` / `user_challenges` | Daily, weekly, team-building, milestone | progress per `(user, challenge, period_start)`; claim requires completion |
 | `achievements` / `user_achievements` | Badges | PK `(user, achievement)` prevents double unlock |

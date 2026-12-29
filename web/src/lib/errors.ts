@@ -34,6 +34,16 @@ const GAME_ERROR_MESSAGES: Record<string, string> = {
   CANNOT_CHALLENGE_SELF: "You can't challenge your own club.",
   OPPONENT_NOT_FOUND: "That manager's club isn't available to play right now.",
   OPPONENT_NOT_READY: "That manager doesn't have a full starting XI yet.",
+  LEAGUE_NOT_FOUND: "That league could not be found, or you aren't a member of it.",
+  NOT_LEAGUE_OWNER: "Only the league's owner can change its rules.",
+  LEAGUE_STARTED: "The league has played its first match, so its rules can't change any more.",
+  LEAGUE_FULL: "That league is full.",
+  LEAGUE_LIMIT_REACHED: "You can own up to 5 leagues.",
+  INVALID_LEAGUE_NAME: "League names have 3 to 30 characters.",
+  INVALID_LEAGUE_RULES: "Those rules aren't valid. Please check them and try again.",
+  LEAGUE_RULE_NOT_SUPPORTED: "One of these rules can't be played yet.",
+  LEAGUE_RULES_CHANGED: "The league's rules have just changed. Reload the page to see them, then kick off again.",
+  OPPONENT_NOT_IN_LEAGUE: "That manager isn't a member of this league.",
 };
 
 const DEFAULT_MESSAGE = "Something went wrong. Please try again.";

@@ -306,6 +306,66 @@ test.describe("Football Legends — core journeys", () => {
     await other.close();
   });
 
+  test("league: friends join by code, a match is played by the house rules, and then the rules are fixed", async ({ page, browser }) => {
+    test.setTimeout(300_000); // without a graphics card (GitHub) the pictures come very slowly
+    const other = await browser.newContext({ baseURL: test.info().project.use.baseURL, viewport: { width: 1440, height: 1500 } });
+    const op = await other.newPage();
+    const { username: owner } = await signUp(op, "own");
+    const { username: me } = await signUp(page, "mem");
+
+    // The owner makes the league; what the match can't do yet can't be chosen.
+    await op.goto("/leagues");
+    await expect(op.getByRole("radio", { name: "3 v 3" })).toBeDisabled();
+    await expect(op.getByRole("radio", { name: "11 v 11" })).toBeChecked();
+    await expect(op.getByText("Offside can't be played yet")).toBeVisible();
+    await op.getByLabel("Name").fill("Friday friends");
+    await op.getByRole("button", { name: "Create league" }).click();
+    await op.waitForURL(/\/leagues\/[0-9a-f-]{36}$/);
+    const path = new URL(op.url()).pathname, rules = (p: typeof page) => p.getByRole("region", { name: /^House rules/ });
+    // (Next keeps the page before this one, with the same fields, hidden in the background.)
+    await op.getByRole("combobox", { name: "Minutes in each half" }).selectOption("2");
+    await op.locator("label:has(input[value=street])").filter({ visible: true }).click();
+    await op.getByRole("button", { name: "Save rules" }).click();
+    await expect(op.getByText("Rules saved.")).toBeVisible();
+    await expect(rules(op).getByText("2 × 2 min")).toBeVisible();
+
+    // Nobody sees it without an invitation.
+    await page.goto(path);
+    await expect(page.getByText("Friday friends")).toHaveCount(0);
+    await page.goto("/leagues");
+    await page.getByLabel("Invitation code").fill(path.split("/").at(-1)!);
+    await page.getByRole("button", { name: "Join" }).click();
+    await page.waitForURL(`**${path}`);
+    await expect(rules(page).getByText("Street")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save rules" })).toHaveCount(0);
+
+    await page.getByRole("link", { name: `Play ${owner}` }).click();
+    await expect(rules(page).getByText("2 × 2 min")).toBeVisible();
+    await expect(page.getByRole("radio", { name: /Manage the team/ })).toBeHidden();
+    await page.getByRole("button", { name: /^Challenge / }).click();
+    await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
+    const id = new URL(page.url()).pathname.split("/").at(-1)!, match = page.getByRole("region", { name: "Match", exact: true });
+    await expect(match.getByText(/4 minutes/)).toBeVisible({ timeout: 90_000 });
+    await match.getByRole("button", { name: "Kick off" }).click({ timeout: 90_000 });
+    await expect(match).toHaveAttribute("data-state", "restart", { timeout: 90_000 });
+    await page.keyboard.press("p");
+    await expect(match.getByRole("dialog", { name: "Paused" })).toBeVisible();
+
+    await op.goto(path);
+    await expect(op.getByText("the rules can't change any more")).toBeVisible();
+    await expect(op.getByRole("button", { name: "Save rules" })).toHaveCount(0);
+    await expect(op.getByText(me)).toBeVisible();
+
+    // The server plays it again with the rules in the match, and agrees.
+    await playOnFast(page, id);
+    await page.getByRole("link", { name: /Unfinished match/ }).click();
+    const result = match.getByRole("dialog", { name: "Full time" });
+    await expect(result.getByText(/^\+\d+ XP$/)).toBeVisible({ timeout: 90_000 });
+    await result.getByRole("button", { name: "Match report" }).click();
+    await expect(page.getByLabel("Match details").getByText(/11 v 11 · 2 × 2 min · Street pitch/)).toBeVisible();
+    await other.close();
+  });
+
   test("forgot password: e-mailed link lets the player choose a new password", async ({ page, context }) => {
     const { username, password } = await signUp(page);
     const email = `${username}@example.test`;

@@ -15,6 +15,7 @@ import { getViewer } from "@/lib/data/viewer";
 import { levelForXp } from "@/lib/game/progression";
 import { cn } from "@/lib/utils";
 import { uuidSchema } from "@/lib/validation/collection";
+import { formatLabel, PITCH_LABELS } from "@/lib/validation/league";
 
 export const metadata: Metadata = { title: "Match" };
 
@@ -93,6 +94,12 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         <span className="capitalize">
           {defending ? `Challenge from ${challenger}` : opponentUsername ? `Challenge vs ${opponentUsername}` : match.difficulty} · {match.tactic}
         </span>
+        {match.rules && (
+          <span>
+            {match.league ? <Link href={`/leagues/${match.league.id}`} className="text-primary hover:underline">{match.league.name}</Link> : "League match"}
+            {" "}· {formatLabel(match.rules.format)} · 2 × {match.rules.halfMinutes} min · {PITCH_LABELS[match.rules.homePitch]} pitch
+          </span>
+        )}
         <span>{match.stats.homeFormation} vs {match.stats.awayFormation}</span>
         {defending ? (
           <span>Their rating {match.stats.homeOverall} · your club {match.opponent_rating}</span>
@@ -120,7 +127,7 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
             </Link>
           )
         ) : opponentUsername ? (
-          <Link href={`/matches/challenge/${encodeURIComponent(opponentUsername)}`} className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Rematch</Link>
+          <Link href={`/matches/challenge/${encodeURIComponent(opponentUsername)}${match.league ? `?league=${match.league.id}` : ""}`} className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Rematch</Link>
         ) : (
           <Link href="/matches" className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Play again</Link>
         )}

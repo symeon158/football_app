@@ -12,6 +12,7 @@ test("mobile: every game screen fits the phone width", async ({ page }) => {
     ["/stadium", "Construction history"],
     ["/matches", "Season record"],
     ["/matches/play", "you move the players"],
+    ["/leagues", "Create a league"],
     ["/challenges", "Daily challenges"],
     ["/leaderboards", "Top managers"],
     ["/profile", "Badges"],

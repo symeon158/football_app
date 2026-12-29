@@ -151,6 +151,52 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"league_members": {
+                  Row: {
+                    "joined_at": string,"league_id": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "joined_at"?: string,"league_id": string,"user_id": string
+                  }
+                  Update: {
+                    "joined_at"?: string,"league_id"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "league_members_league_id_fkey"
+      columns: ["league_id"]
+isOneToOne: false
+      referencedRelation: "leagues"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "league_members_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"leagues": {
+                  Row: {
+                    "created_at": string,"id": string,"name": string,"owner_id": string,"rules": NonNullable<Json>
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"id"?: string,"name": string,"owner_id": string,"rules": NonNullable<Json>
+                  }
+                  Update: {
+                    "created_at"?: string,"id"?: string,"name"?: string,"owner_id"?: string,"rules"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "leagues_owner_id_fkey"
+      columns: ["owner_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"match_events": {
                   Row: {
                     "assist_ownership_id": string | null,"assist_player_name": string | null,"detail": string | null,"event_type": Database["public"]['Enums']["match_event_type"],"id": number,"match_id": string,"minute": number,"ownership_id": string | null,"player_name": string | null,"seq": number,"side": Database["public"]['Enums']["match_side"] | null
@@ -197,17 +243,23 @@ isOneToOne: false
                   ]
                 },"matches": {
                   Row: {
-                    "away_score": number,"completed_at": string | null,"created_at": string,"decisions": NonNullable<Json>,"difficulty": string,"engine_version": string,"home_score": number,"id": string,"idempotency_key": string | null,"opponent_name": string,"opponent_rating": number,"opponent_team_id": string | null,"opponent_user_id": string | null,"orders": NonNullable<Json>,"revealed_minute": number,"reward_coins": number,"rewarded": boolean,"seed": number,"stats": NonNullable<Json>,"status": Database["public"]['Enums']["match_status"],"tactic": Database["public"]['Enums']["match_tactic"],"team_id": string | null,"team_snapshot": NonNullable<Json>,"user_id": string,"xp_gained": number
+                    "away_score": number,"completed_at": string | null,"created_at": string,"decisions": NonNullable<Json>,"difficulty": string,"engine_version": string,"home_score": number,"id": string,"idempotency_key": string | null,"league_id": string | null,"opponent_name": string,"opponent_rating": number,"opponent_team_id": string | null,"opponent_user_id": string | null,"orders": NonNullable<Json>,"revealed_minute": number,"reward_coins": number,"rewarded": boolean,"seed": number,"stats": NonNullable<Json>,"status": Database["public"]['Enums']["match_status"],"tactic": Database["public"]['Enums']["match_tactic"],"team_id": string | null,"team_snapshot": NonNullable<Json>,"user_id": string,"xp_gained": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "away_score"?: number,"completed_at"?: string | null,"created_at"?: string,"decisions"?: NonNullable<Json>,"difficulty"?: string,"engine_version": string,"home_score"?: number,"id"?: string,"idempotency_key"?: string | null,"opponent_name": string,"opponent_rating": number,"opponent_team_id"?: string | null,"opponent_user_id"?: string | null,"orders"?: NonNullable<Json>,"revealed_minute"?: number,"reward_coins"?: number,"rewarded"?: boolean,"seed": number,"stats"?: NonNullable<Json>,"status"?: Database["public"]['Enums']["match_status"],"tactic": Database["public"]['Enums']["match_tactic"],"team_id"?: string | null,"team_snapshot"?: NonNullable<Json>,"user_id": string,"xp_gained"?: number
+                    "away_score"?: number,"completed_at"?: string | null,"created_at"?: string,"decisions"?: NonNullable<Json>,"difficulty"?: string,"engine_version": string,"home_score"?: number,"id"?: string,"idempotency_key"?: string | null,"league_id"?: string | null,"opponent_name": string,"opponent_rating": number,"opponent_team_id"?: string | null,"opponent_user_id"?: string | null,"orders"?: NonNullable<Json>,"revealed_minute"?: number,"reward_coins"?: number,"rewarded"?: boolean,"seed": number,"stats"?: NonNullable<Json>,"status"?: Database["public"]['Enums']["match_status"],"tactic": Database["public"]['Enums']["match_tactic"],"team_id"?: string | null,"team_snapshot"?: NonNullable<Json>,"user_id": string,"xp_gained"?: number
                   }
                   Update: {
-                    "away_score"?: number,"completed_at"?: string | null,"created_at"?: string,"decisions"?: NonNullable<Json>,"difficulty"?: string,"engine_version"?: string,"home_score"?: number,"id"?: string,"idempotency_key"?: string | null,"opponent_name"?: string,"opponent_rating"?: number,"opponent_team_id"?: string | null,"opponent_user_id"?: string | null,"orders"?: NonNullable<Json>,"revealed_minute"?: number,"reward_coins"?: number,"rewarded"?: boolean,"seed"?: number,"stats"?: NonNullable<Json>,"status"?: Database["public"]['Enums']["match_status"],"tactic"?: Database["public"]['Enums']["match_tactic"],"team_id"?: string | null,"team_snapshot"?: NonNullable<Json>,"user_id"?: string,"xp_gained"?: number
+                    "away_score"?: number,"completed_at"?: string | null,"created_at"?: string,"decisions"?: NonNullable<Json>,"difficulty"?: string,"engine_version"?: string,"home_score"?: number,"id"?: string,"idempotency_key"?: string | null,"league_id"?: string | null,"opponent_name"?: string,"opponent_rating"?: number,"opponent_team_id"?: string | null,"opponent_user_id"?: string | null,"orders"?: NonNullable<Json>,"revealed_minute"?: number,"reward_coins"?: number,"rewarded"?: boolean,"seed"?: number,"stats"?: NonNullable<Json>,"status"?: Database["public"]['Enums']["match_status"],"tactic"?: Database["public"]['Enums']["match_tactic"],"team_id"?: string | null,"team_snapshot"?: NonNullable<Json>,"user_id"?: string,"xp_gained"?: number
                   }
                   Relationships: [
                     {
+      foreignKeyName: "matches_league_id_fkey"
+      columns: ["league_id"]
+isOneToOne: false
+      referencedRelation: "leagues"
+      referencedColumns: ["id"]
+    },{
       foreignKeyName: "matches_opponent_team_id_fkey"
       columns: ["opponent_team_id"]
 isOneToOne: false
@@ -564,6 +616,9 @@ isOneToOne: false
 "claim_challenge":
 { Args: { "p_challenge_id": string }; Returns: Json
                            },
+"create_league":
+{ Args: { "p_name": string,"p_rules": Json }; Returns: string
+                           },
 "create_team":
 { Args: { "p_copy_from"?: string,"p_logo_template"?: string,"p_name": string,"p_primary_color"?: string,"p_secondary_color"?: string }; Returns: string
                            },
@@ -607,8 +662,22 @@ isOneToOne: false
 "get_manager_profile":
 { Args: { "p_username": string }; Returns: Json
                            },
+"is_league_member":
+{ Args: { "p_league": string }; Returns: boolean
+                           },
 "is_username_available":
 { Args: { "p_username": string }; Returns: boolean
+                           },
+"join_league":
+{ Args: { "p_league": string }; Returns: string
+                           },
+"league_limits":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "members": number,"owned_per_manager": number
+            }[]
+                           },
+"league_started":
+{ Args: { "p_league": string }; Returns: boolean
                            },
 "level_for_xp":
 { Args: { "p_xp": number }; Returns: number
@@ -649,6 +718,9 @@ isOneToOne: false
                            },
 "set_active_team":
 { Args: { "p_team_id": string }; Returns: undefined
+                           },
+"set_league_rules":
+{ Args: { "p_league": string,"p_rules": Json }; Returns: undefined
                            },
 "start_match":
 { Args: { "p_idempotency_key": string,"p_payload": Json,"p_team_id": string,"p_user_id": string }; Returns: string

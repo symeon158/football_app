@@ -8,6 +8,7 @@ export const PROTECTED_PREFIXES = [
   "/stadium",
   "/marketplace",
   "/matches",
+  "/leagues",
   "/challenges",
   "/leaderboards",
   "/profile",

@@ -7,6 +7,7 @@ import { ENGINE_VERSION } from "@/lib/engine/types";
 import { buildTeamSheet } from "@/lib/engine/team-sheet";
 import { getStadium } from "@/lib/data/stadium";
 import { getFormations, getSquadCards, getSquads } from "@/lib/data/team";
+import { rulesOf } from "@/lib/game/league";
 import { homeBonus, matchdayIncome } from "@/lib/game/stadium";
 import { isFixture, type Fixture, type PlayedStats } from "@/lib/play/record";
 import { createClient } from "@/lib/supabase/server";
@@ -90,7 +91,7 @@ export async function getMatch(matchId: string) {
   const [match, events] = await Promise.all([
     supabase
       .from("matches")
-      .select("id, user_id, opponent_user_id, status, decisions, orders, revealed_minute, team_id, team_snapshot, opponent_name, opponent_rating, tactic, difficulty, seed, engine_version, home_score, away_score, stats, reward_coins, xp_gained, rewarded, completed_at, challenger:profiles!matches_user_id_fkey(username), opponent:profiles!matches_opponent_user_id_fkey(username)")
+      .select("id, user_id, opponent_user_id, status, decisions, orders, revealed_minute, team_id, team_snapshot, opponent_name, opponent_rating, tactic, difficulty, seed, engine_version, home_score, away_score, stats, reward_coins, xp_gained, rewarded, completed_at, challenger:profiles!matches_user_id_fkey(username), opponent:profiles!matches_opponent_user_id_fkey(username), league:leagues(id, name)")
       .eq("id", matchId)
       .maybeSingle(),
     supabase
@@ -110,7 +111,7 @@ export async function getMatch(matchId: string) {
     // Played by hand: the browser plays it, and `settlePlayed` has checked the result of a finished one.
     return {
       ...m, homeName, decisions: [], stats: m.stats as unknown as MatchStats, events: events.data ?? [],
-      verification: "played" as const, live: null, matchday: false, scouting: null, fixture: stored,
+      verification: "played" as const, live: null, matchday: false, scouting: null, fixture: stored, rules: rulesOf(stored),
     };
   }
   const snapshot = stored as MatchInput;
@@ -136,6 +137,7 @@ export async function getMatch(matchId: string) {
           }
         : null,
       fixture: null,
+      rules: null,
     };
   }
   return {
@@ -145,6 +147,7 @@ export async function getMatch(matchId: string) {
     matchday: Boolean(snapshot?.matchday),
     scouting: null,
     fixture: null,
+    rules: null,
   };
 }
 

@@ -8,6 +8,7 @@ import {
   Store,
   Swords,
   Target,
+  Trophy,
   User,
   Users,
   type LucideIcon,
@@ -30,6 +31,7 @@ export const MAIN_NAV: NavItem[] = [
   { href: "/stadium", label: "Home Ground", short: "Ground", icon: Building2, phase: 6, description: "Grow your neighbourhood ground from a street court to a local fortress." },
   { href: "/marketplace", label: "Marketplace", short: "Market", icon: Store, phase: 5, description: "Buy players and open packs with transparent odds." },
   { href: "/matches", label: "Match Centre", short: "Match", icon: Swords, phase: 7, description: "Pick tactics, kick off and follow the action live." },
+  { href: "/leagues", label: "Leagues", short: "Leagues", icon: Trophy, phase: 9, description: "Play your friends by your own house rules." },
   { href: "/challenges", label: "Challenges", short: "Goals", icon: Target, phase: 8, description: "Daily, weekly and team-building challenges." },
   { href: "/leaderboards", label: "Leaderboards", short: "Ranks", icon: ChartColumn, phase: 8, description: "See how your club ranks against other managers." },
 ];

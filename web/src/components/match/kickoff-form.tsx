@@ -8,11 +8,13 @@ import { useActionState, useEffect, useState, useSyncExternalStore, useTransitio
 import { kickOff, type KickoffState } from "@/app/(game)/matches/actions";
 import { Coins } from "@/components/game/coins";
 import { Crest } from "@/components/game/crest";
+import { RulesList } from "@/components/league/rules-list";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { graphicsCard } from "@/lib/match3d/device";
 import { LENGTHS } from "@/lib/play/team";
 import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
+import type { LeagueRules } from "@/lib/validation/league";
 
 type SquadOption = {
   id: string;
@@ -41,6 +43,8 @@ type Props = {
   playsLeft: number;
   /** Challenge mode: play this manager's active squad instead of a generated opponent. */
   challenge?: { username: string; teamName: string; rewardedLeft: number; rewardedPerOpponent: number };
+  /** League match: the league's rules decide how it is played, so there is no choice of mode and length. */
+  league?: { id: string; name: string; rules: LeagueRules };
 };
 
 const MODES = [
@@ -112,7 +116,7 @@ function RewardAllowance({ left, perDay, hydrated }: { left: number; perDay: num
   );
 }
 
-export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBonusCap, matchdayIncome, rewardedLeft: dailyLeft, rewardedPerDay, playsLeft, challenge }: Props) {
+export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBonusCap, matchdayIncome, rewardedLeft: dailyLeft, rewardedPerDay, playsLeft, challenge, league }: Props) {
   const [state, action, pending] = useActionState<KickoffState, FormData>(kickOff, { ok: false });
   const hydrated = useHydrated();
   const initial = squads.find((s) => s.isActive) ?? squads[0];
@@ -122,7 +126,7 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
   // To move the players the browser has to show the stadium in 3D.
   const webgl = useSyncExternalStore(noSubscribe, hasWebGL, () => true);
   const [wish, setMode] = useState<(typeof MODES)[number]["value"]>("play");
-  const mode = webgl ? wish : "manage";
+  const mode = league ? "play" : webgl ? wish : "manage";
   const [minutes, setMinutes] = useState<number>(6);
   // With the browser's back button this page is as it was at the last kick-off, and its key would lead to that match again.
   const router = useRouter();
@@ -134,14 +138,24 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
   const rewardedLeft = challenge ? Math.min(dailyLeft, challenge.rewardedLeft) : dailyLeft;
   const squad = squads.find((s) => s.id === teamId) ?? initial;
   const reward = (result: string) => rewards.find((r) => r.difficulty === difficulty && r.result === result);
-  const canPlay = Boolean(squad?.ready) && playsLeft > 0;
+  const canPlay = Boolean(squad?.ready) && playsLeft > 0 && (!league || webgl);
 
   return (
     <form action={action} onSubmit={() => void (used = idempotencyKey)} className="space-y-5">
       <input type="hidden" name="key" value={idempotencyKey} />
 
+      {league && (
+        <section aria-label="House rules" className="space-y-2 rounded-xl border bg-background/40 p-3">
+          <input type="hidden" name="league" value={league.id} />
+          <input type="hidden" name="mode" value="play" />
+          <h2 className="text-sm font-semibold">House rules of {league.name}</h2>
+          <RulesList rules={league.rules} />
+          {!webgl && <p role="alert" className="text-sm text-gold">League matches are played by hand, and this browser can&apos;t show 3D. Turn on graphics acceleration or try another device.</p>}
+        </section>
+      )}
+
       {/* Played by hand, or managed */}
-      <fieldset className="space-y-2">
+      <fieldset className={cn("space-y-2", league && "hidden")} disabled={Boolean(league)}>
         <legend className="text-sm font-semibold">How do you want to play?</legend>
         <div className="grid gap-2 sm:grid-cols-2">
           {MODES.map(({ value, label, icon: Icon, hint }) => (
@@ -216,7 +230,7 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
       </fieldset>
 
       {/* Length (played by hand only) */}
-      {mode === "play" && (
+      {mode === "play" && !league && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-semibold">Length</legend>
           <div className="grid grid-cols-3 gap-2">

@@ -9,44 +9,50 @@ import { Crest } from "@/components/game/crest";
 import { KickoffForm } from "@/components/match/kickoff-form";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getFriendlyOpponent } from "@/lib/data/friendly";
+import { getLeague } from "@/lib/data/leagues";
 import { getMatchCentre } from "@/lib/data/matches";
 import { getManagerArea } from "@/lib/data/progression";
 import { getFormations } from "@/lib/data/team";
 import { getViewer } from "@/lib/data/viewer";
 import { buildTeamSheet } from "@/lib/engine/team-sheet";
 import { usernameSchema } from "@/lib/validation/auth";
+import { uuidSchema } from "@/lib/validation/collection";
 
 export const metadata: Metadata = { title: "Challenge" };
 
-export default function ChallengePage({ params }: PageProps<"/matches/challenge/[username]">) {
+export default function ChallengePage({ params, searchParams }: PageProps<"/matches/challenge/[username]">) {
   return (
     <div className="space-y-4 sm:space-y-6">
       <Link href="/matches/challenge" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
         <ArrowLeft className="size-4" /> Choose another manager
       </Link>
       <Suspense fallback={<Skeleton className="h-[36rem] rounded-2xl" />}>
-        <ChallengeContent params={params} />
+        <ChallengeContent params={params} searchParams={searchParams} />
       </Suspense>
     </div>
   );
 }
 
-async function ChallengeContent({ params }: Pick<PageProps<"/matches/challenge/[username]">, "params">) {
+async function ChallengeContent({ params, searchParams }: Pick<PageProps<"/matches/challenge/[username]">, "params" | "searchParams">) {
   const viewer = await getViewer();
   const username = decodeURIComponent((await params).username);
   if (!usernameSchema.safeParse(username).success) notFound();
   if (username.toLowerCase() === viewer.username.toLowerCase()) redirect("/matches");
 
+  // "?league=": a league match, by the rules of a league that both are members of.
+  const leagueId = uuidSchema.safeParse((await searchParams).league).data;
+
   const now = new Date();
-  const [opp, centre, formations, myArea, theirArea] = await Promise.all([
+  const [opp, centre, formations, myArea, theirArea, league] = await Promise.all([
     getFriendlyOpponent(username),
     getMatchCentre(viewer.userId, now),
     getFormations(),
     getManagerArea(viewer.username),
     getManagerArea(username),
+    leagueId ? getLeague(leagueId) : null,
   ]);
   const derby = Boolean(myArea && theirArea && myArea.toLocaleLowerCase() === theirArea.toLocaleLowerCase());
-  if (!opp) notFound();
+  if (!opp || (leagueId && !league?.members.some((m) => m.userId === opp.userId))) notFound();
 
   const built = opp.squad ? buildTeamSheet(opp.squad, formations[opp.squad.formation] ?? [], opp.cards, opp.squad.tactic) : null;
   const idempotencyKey = crypto.randomUUID();
@@ -55,7 +61,7 @@ async function ChallengeContent({ params }: Pick<PageProps<"/matches/challenge/[
   return (
     <>
       <header>
-        <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary">Challenge a manager</p>
+        <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary">{league ? league.name : "Challenge a manager"}</p>
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">{opp.squad ? `vs ${opp.squad.name}` : opp.displayName}</h1>
         {derby ? (
           <p className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-gold/50 bg-gold/15 px-3 py-1 text-sm font-semibold text-gold">
@@ -94,6 +100,7 @@ async function ChallengeContent({ params }: Pick<PageProps<"/matches/challenge/[
                 rewardedLeft: opp.rewardedLeftVsOpponent,
                 rewardedPerOpponent: opp.rewardedPerOpponent,
               }}
+              league={league ? { id: league.id, name: league.name, rules: league.rules } : undefined}
             />
             <p className="mt-4 text-xs text-muted-foreground">
               You play at home in {centre.stadium.name} (+{centre.stadium.bonus}%) against {opp.username}&apos;s saved active squad.

@@ -1,5 +1,6 @@
 import "server-only";
 
+import type { LeagueResult } from "@/lib/game/league-table";
 import { createClient } from "@/lib/supabase/server";
 import type { LeagueRules } from "@/lib/validation/league";
 
@@ -18,15 +19,18 @@ export async function getLeagues() {
   };
 }
 
-/** One league with its members; null when it does not exist or the viewer is not a member. */
+export type League = NonNullable<Awaited<ReturnType<typeof getLeague>>>;
+
+/** One league with its members and the results that count for its table; null when it does not exist or the viewer is not a member. */
 export async function getLeague(id: string) {
   const supabase = await createClient();
-  const [league, started, limits] = await Promise.all([
+  const [league, started, limits, results] = await Promise.all([
     supabase.from("leagues").select("id, name, rules, owner_id, league_members(user_id, joined_at, profiles(username, level))").eq("id", id).maybeSingle(),
     supabase.rpc("league_started", { p_league: id }),
     supabase.rpc("league_limits").single(),
+    supabase.rpc("league_results", { p_league: id }),
   ]);
-  for (const r of [league, started, limits]) if (r.error) throw new Error(`Failed to load league: ${r.error.message}`);
+  for (const r of [league, started, limits, results]) if (r.error) throw new Error(`Failed to load league: ${r.error.message}`);
   if (!league.data) return null;
   const { name, rules, owner_id: ownerId, league_members } = league.data;
   return {
@@ -36,6 +40,13 @@ export async function getLeague(id: string) {
     ownerId,
     started: started.data === true,
     maxMembers: limits.data!.members,
+    results: results.data!.map((r): LeagueResult => ({
+      homeId: r.home_id,
+      awayId: r.away_id,
+      score: r.played ? { home: r.home_goals, away: r.away_goals } : null,
+      playedAt: r.played_at,
+      matchId: r.match_id,
+    })),
     members: [...league_members]
       .sort((a, b) => a.joined_at.localeCompare(b.joined_at))
       .map((m) => ({ userId: m.user_id, username: m.profiles?.username ?? "A manager", level: m.profiles?.level ?? 1 })),

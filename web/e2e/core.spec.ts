@@ -51,6 +51,9 @@ test.describe("Football Legends — core journeys", () => {
     await page.goto("/team");
     const st = page.locator('[aria-label^="ST: "]').first();
     const bench = page.locator('[aria-label^="Bench: "]').first();
+    // A page that is still arriving is already in the document, but hidden: without this there is no box to measure.
+    await expect(bench).toBeVisible();
+    await expect(st).toBeVisible();
     const benchName = ((await bench.getAttribute("aria-label")) ?? "").replace("Bench: ", "").split(",")[0];
 
     const a = (await bench.boundingBox())!, b = (await st.boundingBox())!;
@@ -339,8 +342,11 @@ test.describe("Football Legends — core journeys", () => {
     await expect(rules(page).getByText("Street")).toBeVisible();
     await expect(page.getByRole("button", { name: "Save rules" })).toHaveCount(0);
 
+    const row = (p: typeof page, who: string) => p.getByRole("region", { name: "Table" }).getByRole("row").filter({ hasText: who }).filter({ visible: true });
+    await expect(row(page, owner)).toContainText(/0\s*$/);
     await page.getByRole("link", { name: `Play ${owner}` }).click();
     await expect(rules(page).getByText("2 × 2 min")).toBeVisible();
+    await expect(rules(page).getByText("counts for the table")).toBeVisible();
     await expect(page.getByRole("radio", { name: /Manage the team/ })).toBeHidden();
     await page.getByRole("button", { name: /^Challenge / }).click();
     await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
@@ -354,7 +360,8 @@ test.describe("Football Legends — core journeys", () => {
     await op.goto(path);
     await expect(op.getByText("the rules can't change any more")).toBeVisible();
     await expect(op.getByRole("button", { name: "Save rules" })).toHaveCount(0);
-    await expect(op.getByText(me)).toBeVisible();
+    await expect(op.getByText("Home not played · Away not finished")).toBeVisible();
+    await expect(op.getByText("0 of 2 matches played.")).toBeVisible();
 
     // The server plays it again with the rules in the match, and agrees.
     await playOnFast(page, id);
@@ -363,6 +370,19 @@ test.describe("Football Legends — core journeys", () => {
     await expect(result.getByText(/^\+\d+ XP$/)).toBeVisible({ timeout: 90_000 });
     await result.getByRole("button", { name: "Match report" }).click();
     await expect(page.getByLabel("Match details").getByText(/11 v 11 · 2 × 2 min · Street pitch/)).toBeVisible();
+
+    // The result is in the table, for both; a second home match would be an extra.
+    const [home, away] = (await page.getByLabel("Scoreboard").getByText(/^\d+ – \d+$/).first().innerText()).split(" – ").map(Number);
+    const points = (a: number, b: number) => (a > b ? 3 : a === b ? 1 : 0);
+    for (const p of [op, page]) {
+      await p.goto(path);
+      await expect(p.getByText("1 of 2 matches played.")).toBeVisible();
+      await expect(p.getByRole("region", { name: "Latest results" }).getByText(`${home}–${away}`)).toBeVisible();
+      await expect(row(p, me).getByRole("cell").last()).toHaveText(String(points(home, away)));
+      await expect(row(p, owner).getByRole("cell").last()).toHaveText(String(points(away, home)));
+    }
+    await page.getByRole("link", { name: `Play again ${owner}` }).click();
+    await expect(page.getByText("this one is just for fun")).toBeVisible();
     await other.close();
   });
 
@@ -373,8 +393,10 @@ test.describe("Football Legends — core journeys", () => {
 
     await page.goto("/login");
     await page.getByRole("link", { name: "Forgot password?" }).click();
-    await page.fill("#email", email);
-    await page.click("button[type=submit]");
+    // The sign-in page stays in the document, hidden, with an e-mail field of its own.
+    await page.waitForURL("**/forgot-password");
+    await page.locator("#email").filter({ visible: true }).fill(email);
+    await page.getByRole("button", { name: "Send reset link" }).click();
     await expect(page.getByText("a reset link is on its way")).toBeVisible();
 
     // Local Supabase delivers e-mail to Mailpit.

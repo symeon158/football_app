@@ -33,7 +33,7 @@ async function LeaguesContent() {
   // Next keeps this page while another one is open: with a new league (a new key) the forms are empty again.
   const owned = leagues.filter((l) => l.ownerId === viewer.userId).length;
   return (
-    <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 sm:gap-6 lg:grid-cols-2">
       <div className="space-y-4 sm:space-y-6">
         <Panel title="Your leagues">
           {leagues.length === 0 ? (

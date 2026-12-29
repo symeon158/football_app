@@ -54,6 +54,8 @@ async function ChallengeContent({ params, searchParams }: Pick<PageProps<"/match
   const derby = Boolean(myArea && theirArea && myArea.toLocaleLowerCase() === theirArea.toLocaleLowerCase());
   if (!opp || (leagueId && !league?.members.some((m) => m.userId === opp.userId))) notFound();
 
+  // Only the first home match against each member counts for the league's table.
+  const first = league?.results.find((r) => r.homeId === viewer.userId && r.awayId === opp.userId);
   const built = opp.squad ? buildTeamSheet(opp.squad, formations[opp.squad.formation] ?? [], opp.cards, opp.squad.tactic) : null;
   const idempotencyKey = crypto.randomUUID();
   const played = opp.h2h.won + opp.h2h.drawn + opp.h2h.lost;
@@ -100,7 +102,7 @@ async function ChallengeContent({ params, searchParams }: Pick<PageProps<"/match
                 rewardedLeft: opp.rewardedLeftVsOpponent,
                 rewardedPerOpponent: opp.rewardedPerOpponent,
               }}
-              league={league ? { id: league.id, name: league.name, rules: league.rules } : undefined}
+              league={league ? { id: league.id, name: league.name, rules: league.rules, first: first && { matchId: first.matchId, finished: first.score !== null } } : undefined}
             />
             <p className="mt-4 text-xs text-muted-foreground">
               You play at home in {centre.stadium.name} (+{centre.stadium.bonus}%) against {opp.username}&apos;s saved active squad.

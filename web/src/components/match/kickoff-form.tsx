@@ -44,7 +44,13 @@ type Props = {
   /** Challenge mode: play this manager's active squad instead of a generated opponent. */
   challenge?: { username: string; teamName: string; rewardedLeft: number; rewardedPerOpponent: number };
   /** League match: the league's rules decide how it is played, so there is no choice of mode and length. */
-  league?: { id: string; name: string; rules: LeagueRules };
+  league?: {
+    id: string;
+    name: string;
+    rules: LeagueRules;
+    /** The viewer's home match against this opponent that counts for the table, once it has been started. */
+    first?: { matchId: string | null; finished: boolean };
+  };
 };
 
 const MODES = [
@@ -150,6 +156,16 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
           <input type="hidden" name="mode" value="play" />
           <h2 className="text-sm font-semibold">House rules of {league.name}</h2>
           <RulesList rules={league.rules} />
+          {!league.first ? (
+            <p className="text-sm">This match <span className="font-semibold">counts for the table</span>: it is your home match against {challenge?.username}.</p>
+          ) : league.first.finished ? (
+            <p className="text-sm text-muted-foreground">Your home match against {challenge?.username} is played, so this one is just for fun and doesn&apos;t change the table.</p>
+          ) : (
+            <p className="text-sm text-gold">
+              You haven&apos;t finished your home match against {challenge?.username}, and that is the one that counts for the table.{" "}
+              <Link href={`/matches/${league.first.matchId}`} className="font-semibold underline">Finish it</Link>
+            </p>
+          )}
           {!webgl && <p role="alert" className="text-sm text-gold">League matches are played by hand, and this browser can&apos;t show 3D. Turn on graphics acceleration or try another device.</p>}
         </section>
       )}

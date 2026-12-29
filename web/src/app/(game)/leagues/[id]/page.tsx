@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronRight, Lock } from "lucide-react";
+import { ArrowLeft, Lock } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -7,6 +7,7 @@ import { Suspense } from "react";
 import { Panel } from "@/components/dashboard/panel";
 import { ChangeRulesForm, InvitationCode } from "@/components/league/league-forms";
 import { RulesList } from "@/components/league/rules-list";
+import { Pairing, Results, Standings } from "@/components/league/standings";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getLeague } from "@/lib/data/leagues";
 import { getViewer } from "@/lib/data/viewer";
@@ -41,37 +42,41 @@ async function LeagueContent({ params }: Pick<PageProps<"/leagues/[id]">, "param
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary">League</p>
         <h1 className="break-words text-2xl font-bold tracking-tight sm:text-3xl">{league.name}</h1>
       </header>
-      <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
-        <Panel title="House rules">
-          <RulesList rules={league.rules} />
-          <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground">
-            {league.started && <Lock className="mt-0.5 size-3.5 shrink-0" />}
-            {league.started
-              ? "The league has played its first match, so the rules can't change any more."
-              : mine
-                ? "You can change the rules until the league's first match."
-                : "The owner can change the rules until the league's first match."}
-          </p>
+      <div className="grid grid-cols-1 items-start gap-4 sm:gap-6 lg:grid-cols-2">
+        <Panel title="Table" className="lg:col-span-2">
+          <Standings league={league} viewerId={viewer.userId} />
+        </Panel>
+        <Panel title="Members">
+          <ul className="divide-y">
+            {league.members.map((m) => (
+              <li key={m.userId} className="py-2.5 text-sm">
+                <p className="truncate">
+                  <span className="font-semibold">{m.username}</span>{" "}
+                  <span className="text-muted-foreground">· Lv {m.level}{m.userId === league.ownerId ? " · owner" : ""}{m.userId === viewer.userId ? " · you" : ""}</span>
+                </p>
+                {m.userId !== viewer.userId && (
+                  <div className="mt-0.5 flex items-center gap-3">
+                    <Pairing league={league} viewerId={viewer.userId} opponent={m} />
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
         </Panel>
         <div className="space-y-4 sm:space-y-6">
-          <Panel title="Members">
-            <ul className="divide-y">
-              {league.members.map((m) => (
-                <li key={m.userId} className="flex items-center gap-3 py-2.5 text-sm">
-                  <span className="min-w-0 flex-1 truncate">
-                    <span className="font-semibold">{m.username}</span>{" "}
-                    <span className="text-muted-foreground">· Lv {m.level}{m.userId === league.ownerId ? " · owner" : ""}</span>
-                  </span>
-                  {m.userId === viewer.userId ? (
-                    <span className="text-xs text-muted-foreground">You</span>
-                  ) : (
-                    <Link href={`/matches/challenge/${encodeURIComponent(m.username)}?league=${league.id}`} aria-label={`Play ${m.username}`} className="flex items-center gap-0.5 text-xs font-medium text-primary hover:underline">
-                      Play <ChevronRight className="size-3.5" />
-                    </Link>
-                  )}
-                </li>
-              ))}
-            </ul>
+          <Panel title="Latest results">
+            <Results league={league} />
+          </Panel>
+          <Panel title="House rules">
+            <RulesList rules={league.rules} />
+            <p className="mt-3 flex items-start gap-1.5 text-xs text-muted-foreground">
+              {league.started && <Lock className="mt-0.5 size-3.5 shrink-0" />}
+              {league.started
+                ? "The league has played its first match, so the rules can't change any more."
+                : mine
+                  ? "You can change the rules until the league's first match."
+                  : "The owner can change the rules until the league's first match."}
+            </p>
           </Panel>
           <Panel title="Invite friends">
             <p className="mb-3 text-sm text-muted-foreground">

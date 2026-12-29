@@ -676,6 +676,11 @@ isOneToOne: false
               "members": number,"owned_per_manager": number
             }[]
                            },
+"league_results":
+{ Args: { "p_league": string }; Returns: {
+              "away_goals": number,"away_id": string,"home_goals": number,"home_id": string,"match_id": string,"played": boolean,"played_at": string
+            }[]
+                           },
 "league_started":
 { Args: { "p_league": string }; Returns: boolean
                            },

@@ -19,23 +19,23 @@ import { other, type Body, type Level, type PlayTeam } from "./team";
  */
 export const PLAY_VERSION = "play-bbd1c4f2";
 
-/** A match that has been arranged. Together with a tape it is all there is to know about it. */
-export type Fixture = { play: 1; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam };
+/** A match that has been arranged. Together with a tape (two in a live match, `two`) it is all there is to know about it. */
+export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam };
 
 export const isFixture = (s: unknown): s is Fixture => typeof s === "object" && s !== null && (s as Fixture).play === 1;
 
-export const gameOf = (f: Fixture, unseen = false) => new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, unseen });
+export const gameOf = (f: Fixture, unseen = false) => new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, two: f.two, unseen });
 
 /** Nobody needs longer than this for it: goals, restarts and somebody who takes their time included (ticks). */
 export const longest = (f: Fixture) => Math.round((f.minutes * 4 + 4) * 60 * PACE / TICK);
 /** The time a tape took at least (seconds): nobody can play faster than the clock on the wall. */
 export const secondsOf = (tape: Tape) => (tape.ticks * TICK) / PACE;
 
-/** Plays the match again as the tape says, as far as it goes. */
-export function replay(f: Fixture, tape: Tape, unseen = false): Game {
-  const g = gameOf(f, unseen), input = tape.player();
+/** Plays the match again as the tape says (and the visitors' tape, in a live match), as far as it goes. */
+export function replay(f: Fixture, tape: Tape, unseen = false, visitors = new Tape()): Game {
+  const g = gameOf(f, unseen), input = tape.player(), theirs = visitors.player();
   g.start();
-  while (g.tick < tape.ticks && g.state !== "over") g.step(input(g.tick));
+  while (g.tick < tape.ticks && g.state !== "over") g.step(input(g.tick), theirs(g.tick));
   return g;
 }
 

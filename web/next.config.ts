@@ -24,7 +24,8 @@ const csp = [
   "style-src 'self' 'unsafe-inline'",
   `img-src 'self' blob: data:${supabaseOrigin ? ` ${supabaseOrigin}` : ""}`,
   "font-src 'self'",
-  `connect-src 'self'${supabaseOrigin ? ` ${supabaseOrigin}` : ""}`,
+  // (https does not cover wss: live matches meet over a web socket.)
+  `connect-src 'self'${supabaseOrigin ? ` ${supabaseOrigin} ${supabaseOrigin.replace(/^http/, "ws")}` : ""}`,
   "object-src 'none'",
   "base-uri 'self'",
   "form-action 'self'",

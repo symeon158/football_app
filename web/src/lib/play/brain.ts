@@ -77,7 +77,7 @@ function meet(g: Game, m: Body, high: boolean) {
  * at a sensible distance (`far`: how far the user has charged it).
  */
 export function choosePass(g: Game, from: Body, dir: Vec, high: boolean, far?: number): { to: Body } | null {
-  const b = g.ball.pos;
+  const b = g.ball.pos, marked = g.hands[from.side]?.mate;
   let best: Body | null = null, bs = Infinity;
   for (const m of g.bodies) {
     if (m.side !== from.side || m === from || m.a.fall > 0) continue;
@@ -89,7 +89,7 @@ export function choosePass(g: Game, from: Body, dir: Vec, high: boolean, far?: n
     let s = (1 - c) * 9 + (1 - safety(g, from.side, at, t, high)) * 0.9;
     s += far !== undefined ? Math.abs(d - far) / 12 : high ? Math.abs(d - 26) / 30 : d / 26 + (d < 5 ? 0.3 : 0);
     if (m.a.isKeeper) s += 1.2;
-    if (m.i === g.mate) s -= 0.2; // the marked man stays the marked man unless another is clearly better
+    if (m.i === marked) s -= 0.2; // the marked man stays the marked man unless another is clearly better
     if (s < bs) [bs, best] = [s, m];
   }
   return best && { to: best };
@@ -193,7 +193,7 @@ function clearWay(foes: Body[], a: Vec, b: Vec) {
 
 function defend(g: Game, side: Side, at: Vec) {
   const men = g.outfield(side), d = men[0].dir, u = at.x * d, goal = { x: -d * L, z: 0 };
-  const user = side === "home" && !g.auto ? g.bodies[g.me] : null;
+  const hands = g.hands[side], user = hands && g.bodies[hands.me];
   const push = g.push[side], back = clamp(u * 0.62 - 17 + push * 0.8, -42, -2 + push), front = back + 27 - 5 * clamp((-u - 20) / 25, 0, 1);
   for (const p of men) {
     p.job = null;
@@ -220,7 +220,7 @@ function defend(g: Game, side: Side, at: Vec) {
   }
   const free = order.filter((p) => p !== user);
   // The user's own man does the pressing if he is near enough; after a while a team-mate helps him.
-  const his = user !== null && dist(user.a.pos, at) < 11 && g.now - g.lost < g.help;
+  const his = user !== null && dist(user.a.pos, at) < 11 && g.now - hands!.lost < g.help;
   g.presser[side] = free[0]?.i ?? -1; // (the job does not hop from one man to the next)
   if (free[0]) free[0].job = his ? "cover" : "press";
   if (free[1] && !his) free[1].job = "cover";

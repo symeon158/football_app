@@ -21,8 +21,9 @@ import { LENGTHS, type Level, type PlayTeam } from "@/lib/play/team";
 import { cn } from "@/lib/utils";
 
 import { Devices, type Device } from "./devices";
-import { Bottom, ButtonHints, drawGauges, Help, hintFor, labelsFor, TouchPad, type Situation } from "./hud";
+import { Bottom, ButtonHints, drawGauges, Help, hintFor, labelsFor, TouchPad } from "./hud";
 import { forget, keep, kept } from "./kept";
+import { look, same } from "./scene";
 
 export type PlayArenaProps = {
   home: PlayTeam;
@@ -48,31 +49,6 @@ const beside = () => window.innerWidth >= 768 || (window.innerWidth > window.inn
 const PANEL = "w-full overflow-y-auto rounded-2xl border border-white/15 p-4 pb-0 text-white shadow-2xl";
 /** The buttons of a panel stay in sight, however little room there is for what is above them. */
 const ACTIONS = "sticky bottom-0 -mx-4 flex flex-wrap gap-2 bg-slate-950 px-4 pb-4 pt-2";
-
-/** What the page shows besides the picture. It changes a few times a minute, not with every picture. */
-type Scene = {
-  state: Game["state"];
-  minute: number;
-  home: number;
-  away: number;
-  camera: string;
-  face: number;
-  me: number;
-  steering: boolean;
-} & Situation;
-
-const look = (g: Game, face: number): Scene => {
-  const r = g.restart, me = g.bodies[g.me], held = g.ball.held && g.ball.owner === g.me;
-  return {
-    state: g.state, minute: g.minute, home: g.score.home, away: g.score.away, camera: g.camera, face, me: g.me,
-    steering: g.pointer !== null,
-    attacking: g.attacking, held: held && !r,
-    close: Math.sqrt((52.5 - me.a.pos.x) ** 2 + me.a.pos.z ** 2) < 32,
-    restart: r && (r.side === "home" || r.kind === "penalty") ? r.kind : null,
-    against: r?.side === "away",
-  };
-};
-const same = (a: Scene, b: Scene) => (Object.keys(a) as (keyof Scene)[]).every((k) => a[k] === b[k]);
 
 export default function PlayArena({ home, away, seed, minutes, counts, settle }: PlayArenaProps) {
   const router = useRouter();

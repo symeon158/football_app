@@ -1,0 +1,62 @@
+import type { Side, Vec } from "../match3d/director";
+import { A, B, IDLE, unpack, X } from "./controls";
+import { len, unit } from "./maths";
+import { other } from "./team";
+
+/**
+ * Everything the match knows about one user: what their hands do right now, and which player of
+ * their side they have. A match against the computer has one of these (home), a live match between
+ * two people one for each side.
+ */
+export class Hands {
+  /** The player under control (index), and the team-mate the next pass goes to (−1 when none). */
+  me: number;
+  mate = -1;
+  /** Where the stick points, which buttons are down, and which of them have changed in this step. */
+  stick: Vec = { x: 0, z: 0 };
+  keys = 0;
+  pressed = 0;
+  released = 0;
+  /** The button that is being held for power; and the kick that waits for a ball on its way. */
+  charge: { key: number; t: number } | null = null;
+  queued: { key: number; t: number; till: number } | null = null;
+  /** The stick (not the plan) moves the player in this step. */
+  steered = false;
+  /** When the game gave this user another man; whether they have moved him since; and where the stick pointed at that moment. */
+  switched = 0;
+  used = false;
+  carried: Vec | null = null;
+  /** When this side lost the ball. */
+  lost = 0;
+  /** Has asked to go on (past a celebration, a replay, the break). */
+  onward = false;
+  readonly foe: Side;
+
+  constructor(readonly side: Side) {
+    this.me = side === "home" ? 0 : 11;
+    this.foe = other(side);
+  }
+
+  /** Takes in the input of one step. */
+  read(code = IDLE) {
+    const { x, z, keys } = unpack(code);
+    this.pressed = keys & ~this.keys;
+    this.released = this.keys & ~keys;
+    this.keys = keys;
+    this.stick = { x, z };
+  }
+
+  /** One of the three buttons has just gone down. */
+  get tapped() {
+    return (this.pressed & (A | B | X)) !== 0;
+  }
+
+  /** Where the stick points, or null. */
+  pointing(): Vec | null {
+    return len(this.stick.x, this.stick.z) > 0.2 ? unit(this.stick.x, this.stick.z) : null;
+  }
+  /** Whatever was about to be kicked is off. */
+  drop() {
+    this.charge = this.queued = null;
+  }
+}

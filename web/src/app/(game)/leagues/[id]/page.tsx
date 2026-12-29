@@ -5,6 +5,7 @@ import { notFound } from "next/navigation";
 import { Suspense } from "react";
 
 import { Panel } from "@/components/dashboard/panel";
+import { Invitations, LiveAgainst } from "@/components/live/live-forms";
 import { ChangeRulesForm, InvitationCode } from "@/components/league/league-forms";
 import { RulesList } from "@/components/league/rules-list";
 import { Pairing, Results, Standings } from "@/components/league/standings";
@@ -42,6 +43,7 @@ async function LeagueContent({ params }: Pick<PageProps<"/leagues/[id]">, "param
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary">League</p>
         <h1 className="break-words text-2xl font-bold tracking-tight sm:text-3xl">{league.name}</h1>
       </header>
+      <Invitations userId={viewer.userId} />
       <div className="grid grid-cols-1 items-start gap-4 sm:gap-6 lg:grid-cols-2">
         <Panel title="Table" className="lg:col-span-2">
           <Standings league={league} viewerId={viewer.userId} />
@@ -55,8 +57,9 @@ async function LeagueContent({ params }: Pick<PageProps<"/leagues/[id]">, "param
                   <span className="text-muted-foreground">· Lv {m.level}{m.userId === league.ownerId ? " · owner" : ""}{m.userId === viewer.userId ? " · you" : ""}</span>
                 </p>
                 {m.userId !== viewer.userId && (
-                  <div className="mt-0.5 flex items-center gap-3">
+                  <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1">
                     <Pairing league={league} viewerId={viewer.userId} opponent={m} />
+                    <LiveAgainst league={league.id} opponent={{ userId: m.userId, username: m.username }} />
                   </div>
                 )}
               </li>

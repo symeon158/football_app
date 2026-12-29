@@ -3,7 +3,7 @@
 import { FileText, Loader2, Maximize, Minimize, Pause, Play, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useRef, useState, useTransition, type ReactNode } from "react";
+import { useEffect, useRef, useState, useTransition } from "react";
 
 import type { Played, Settled } from "@/app/(game)/matches/actions";
 import { Coins } from "@/components/game/coins";
@@ -15,7 +15,7 @@ import { SERIES_COLORS } from "@/components/players/series-colors";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { TICK } from "@/lib/play/ball";
 import { A, IDLE, pack, Tape } from "@/lib/play/controls";
-import { Game, PACE, type Goal, type Stats } from "@/lib/play/game";
+import { Game, PACE } from "@/lib/play/game";
 import { gameOf, PLAY_VERSION, replay, type Fixture } from "@/lib/play/record";
 import { LENGTHS, type Level, type PlayTeam } from "@/lib/play/team";
 import { cn } from "@/lib/utils";
@@ -23,6 +23,7 @@ import { cn } from "@/lib/utils";
 import { Devices, type Device } from "./devices";
 import { Bottom, ButtonHints, drawGauges, Help, hintFor, labelsFor, TouchPad } from "./hud";
 import { forget, keep, kept } from "./kept";
+import { ACTIONS, Numbers, PANEL, Scorers } from "./report";
 import { look, same } from "./scene";
 
 export type PlayArenaProps = {
@@ -46,9 +47,6 @@ const LEVELS: { value: Level; label: string; hint: string }[] = [
 const BREAK = 16;
 /** The panel before the match stands beside the teams, not under them (as the variant `beside` in globals.css says). */
 const beside = () => window.innerWidth >= 768 || (window.innerWidth > window.innerHeight && window.innerHeight <= 500);
-const PANEL = "w-full overflow-y-auto rounded-2xl border border-white/15 p-4 pb-0 text-white shadow-2xl";
-/** The buttons of a panel stay in sight, however little room there is for what is above them. */
-const ACTIONS = "sticky bottom-0 -mx-4 flex flex-wrap gap-2 bg-slate-950 px-4 pb-4 pt-2";
 
 export default function PlayArena({ home, away, seed, minutes, counts, settle }: PlayArenaProps) {
   const router = useRouter();
@@ -391,49 +389,5 @@ function Reward({ settled, busy, onRetry }: { settled: Settled | null; busy: boo
         <p className="text-sm font-normal text-white/80">Saved. No coins this time: today&apos;s paid matches are used up.</p>
       )}
     </div>
-  );
-}
-
-/** Who scored for one side, and when. */
-function Scorers({ goals, right }: { goals: Goal[]; right?: boolean }) {
-  const names = new Map<string, string[]>();
-  for (const g of goals) {
-    const who = g.own ? `${g.name} (own goal)` : g.name;
-    names.set(who, [...(names.get(who) ?? []), `${g.minute}'${g.penalty ? " pen." : ""}`]);
-  }
-  return (
-    <ul className={cn("min-w-0 space-y-0.5", right && "text-right")}>
-      {[...names].map(([who, when]) => (
-        <li key={who}>{who} <span className="tabular-nums text-white/60">{when.join(", ")}</span></li>
-      ))}
-    </ul>
-  );
-}
-
-/** The match in numbers. */
-function Numbers({ home, away }: { home: Stats; away: Stats }): ReactNode {
-  const total = home.ball + away.ball || 1, share = Math.round((home.ball / total) * 100);
-  const rate = (s: Stats) => (s.passes ? `${s.found}/${s.passes}` : "0");
-  const rows: [string, string | number, string | number][] = [
-    ["Ball possession", `${share}%`, `${100 - share}%`],
-    ["Shots (on target)", `${home.shots} (${home.onTarget})`, `${away.shots} (${away.onTarget})`],
-    ["Passes that arrived", rate(home), rate(away)],
-    ["Balls won", home.won, away.won],
-    ["Saves", home.saves, away.saves],
-    ["Corners", home.corners, away.corners],
-    ["Fouls", home.fouls, away.fouls],
-  ];
-  return (
-    <table className="w-full text-sm">
-      <tbody>
-        {rows.map(([name, a, b]) => (
-          <tr key={name} className="border-t border-white/10">
-            <td className="w-24 py-0.5 text-right font-semibold tabular-nums">{a}</td>
-            <th scope="row" className="py-0.5 text-center text-xs font-normal text-white/70">{name}</th>
-            <td className="w-24 py-0.5 font-semibold tabular-nums">{b}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }

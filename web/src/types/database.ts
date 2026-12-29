@@ -197,6 +197,44 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"live_rooms": {
+                  Row: {
+                    "closed_at": string | null,"created_at": string,"fixture": Json | null,"guest_id": string | null,"host_id": string,"id": string,"invited_id": string | null,"joined_at": string | null,"league_id": string | null,"minutes": number,"version": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"guest_id"?: string | null,"host_id": string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes": number,"version"?: string | null
+                  }
+                  Update: {
+                    "closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"guest_id"?: string | null,"host_id"?: string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes"?: number,"version"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "live_rooms_guest_id_fkey"
+      columns: ["guest_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "live_rooms_host_id_fkey"
+      columns: ["host_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "live_rooms_invited_id_fkey"
+      columns: ["invited_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "live_rooms_league_id_fkey"
+      columns: ["league_id"]
+isOneToOne: false
+      referencedRelation: "leagues"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"match_events": {
                   Row: {
                     "assist_ownership_id": string | null,"assist_player_name": string | null,"detail": string | null,"event_type": Database["public"]['Enums']["match_event_type"],"id": number,"match_id": string,"minute": number,"ownership_id": string | null,"player_name": string | null,"seq": number,"side": Database["public"]['Enums']["match_side"] | null
@@ -616,6 +654,9 @@ isOneToOne: false
 "claim_challenge":
 { Args: { "p_challenge_id": string }; Returns: Json
                            },
+"close_live_room":
+{ Args: { "p_room": string }; Returns: undefined
+                           },
 "create_league":
 { Args: { "p_name": string,"p_rules": Json }; Returns: string
                            },
@@ -665,11 +706,17 @@ isOneToOne: false
 "is_league_member":
 { Args: { "p_league": string }; Returns: boolean
                            },
+"is_live_channel":
+{ Args: { "p_topic": string }; Returns: boolean
+                           },
 "is_username_available":
 { Args: { "p_username": string }; Returns: boolean
                            },
 "join_league":
 { Args: { "p_league": string }; Returns: string
+                           },
+"join_live_room":
+{ Args: { "p_fixture": Json,"p_room": string,"p_user_id": string,"p_version": string }; Returns: undefined
                            },
 "league_limits":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -687,6 +734,11 @@ isOneToOne: false
 "level_for_xp":
 { Args: { "p_xp": number }; Returns: number
                            },
+"live_invitation":
+{ Args: { "p_room": string }; Returns: {
+              "host_id": string,"host_username": string,"league_name": string,"minutes": number
+            }[]
+                           },
 "match_limits":
 { Args: Record<PropertyKey, never>; Returns: {
               "cooldown_seconds": number,"goal_bonus": number,"goal_bonus_cap": number,"max_per_day": number,"rewarded_per_day": number
@@ -696,6 +748,9 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "coins": number,"difficulty": string,"result": string,"xp": number
             }[]
+                           },
+"open_live_room":
+{ Args: { "p_invited"?: string,"p_league"?: string,"p_minutes"?: number }; Returns: string
                            },
 "open_pack":
 { Args: { "p_idempotency_key": string,"p_pack_id": string }; Returns: string

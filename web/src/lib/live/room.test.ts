@@ -1,0 +1,180 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PLAY_VERSION, type Fixture } from "../play/record";
+import type { Desk, LinkEvents, OpenDesk } from "./link";
+import { Room, type RoomState } from "./room";
+
+const team = (name: string) => ({ name, slots: [], cards: [] });
+const fixture = { play: 1, two: true, seed: 7, level: "normal", minutes: 3, home: team("Home"), away: team("Away") } as Fixture;
+
+/** A desk for everybody who comes to it; `lose` says which messages never arrive. */
+function office() {
+  const all = new Set<(kind: string, data: unknown) => void>(), said: string[] = [];
+  const o = { said, lose: (() => false) as (kind: string) => boolean, open: (async (hear) => {
+    all.add(hear);
+    const desk: Desk = {
+      send: (kind, data) => {
+        said.push(kind);
+        if (o.lose(kind)) return;
+        for (const other of all) if (other !== hear) setTimeout(() => all.has(other) && other(kind, structuredClone(data)), 20);
+      },
+      close: () => void all.delete(hear),
+    };
+    return desk;
+  }) as OpenDesk, say: (kind: string, data: unknown) => all.forEach((hear) => hear(kind, data)) };
+  return o;
+}
+/** A line that goes over the desk, as the real one does when there is no direct way. */
+const line = (_: boolean, events: LinkEvents) => {
+  let desk: Desk | null = null;
+  return {
+    way: null as "relay" | null,
+    async open(d: Desk) { desk = d; this.way = "relay"; events.onOpen("relay"); },
+    async hear(kind: string, data: unknown) { if (kind === "text") events.onText(String(data)); return undefined; },
+    send: (text: string) => desk?.send("text", text),
+    close: () => {},
+  };
+};
+
+function person(o: ReturnType<typeof office>, side: "home" | "away", known = true, dice?: () => number) {
+  const p = { states: [] as RoomState[], guest: 0, room: null as unknown as Room, get now() { return p.states.at(-1)!; } };
+  p.room = new Room(side, { onState: (s) => p.states.push(s), onGuest: () => p.guest++, link: line, dice });
+  if (known) p.room.arrange(fixture);
+  void p.room.enter(o.open);
+  return p;
+}
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+
+describe("the waiting room", () => {
+  beforeEach(() => void vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] }));
+  afterEach(() => void vi.useRealTimers());
+
+  const both = async (o = office()) => {
+    const host = person(o, "home"), guest = person(o, "away");
+    await pass(100);
+    host.room.setReady(true);
+    guest.room.setReady(true);
+    return { o, host, guest };
+  };
+
+  it("starts the same match on both when both are ready, and not before", async () => {
+    const o = office(), host = person(o, "home"), guest = person(o, "away");
+    await pass(100);
+    expect(host.now).toEqual({ at: "lobby", ready: false, here: true, theyReady: false });
+    guest.room.setReady(true);
+    await pass(5000);
+    expect(host.now).toEqual({ at: "lobby", ready: false, here: true, theyReady: true });
+    host.room.setReady(true);
+    await pass(1500);
+    for (const p of [host, guest]) expect(p.now).toMatchObject({ at: "match", way: "relay", fixture });
+  });
+
+  it("the host waits quietly, and hears when somebody has come in", async () => {
+    const o = office(), host = person(o, "home", false);
+    await pass(60_000);
+    expect(o.said).toEqual(["here"]);
+    const guest = person(o, "away");
+    guest.room.setReady(true);
+    host.room.setReady(true);
+    await pass(200);
+    expect(host.guest).toBeGreaterThan(0);
+    expect(host.now.at).toBe("lobby"); // no teams yet
+    host.room.arrange(fixture);
+    await pass(5000);
+    expect([host.now.at, guest.now.at]).toEqual(["match", "match"]);
+  });
+
+  it("who changes their mind is not dragged onto the pitch", async () => {
+    const o = office(), host = person(o, "home"), guest = person(o, "away");
+    await pass(100);
+    guest.room.setReady(true);
+    await pass(100);
+    guest.room.setReady(false);
+    await pass(100);
+    host.room.setReady(true);
+    await pass(8000);
+    expect([host.now.at, guest.now.at]).toEqual(["lobby", "lobby"]);
+  });
+
+  it("a lost message only costs time", async () => {
+    let n = 0;
+    const o = office();
+    o.lose = (kind) => kind !== "text" && kind !== "bye" && n++ % 2 === 0;
+    const { host, guest } = await both(o);
+    await pass(30_000);
+    expect([host.now.at, guest.now.at]).toEqual(["match", "match"]);
+  });
+
+  it("shows who has gone, with and without a goodbye", async () => {
+    const o = office(), host = person(o, "home"), guest = person(o, "away");
+    await pass(100);
+    guest.room.close();
+    await pass(100);
+    expect(host.now).toMatchObject({ at: "lobby", here: false });
+    const back = person(o, "away");
+    await pass(100);
+    expect(host.now).toMatchObject({ here: true });
+    o.lose = () => true;
+    await pass(15_000);
+    expect(host.now).toMatchObject({ here: false });
+    expect(back.now).toMatchObject({ here: false });
+  });
+
+  it("leaving or reloading ends the match for the other one, but not after full time", async () => {
+    const one = await both();
+    await pass(2000);
+    one.guest.room.close();
+    person(one.o, "away"); // back in the waiting room
+    await pass(1000);
+    expect(one.host.now.at).toBe("match"); // (what was pressed last may still arrive)
+    await pass(2000);
+    expect(one.host.now).toEqual({ at: "ended", why: "left" });
+
+    const two = await both();
+    await pass(2000);
+    two.o.lose = (kind) => kind === "bye" || kind === "text"; // no goodbye
+    two.guest.room.close();
+    person(two.o, "away");
+    await pass(3000);
+    expect(two.host.now).toEqual({ at: "ended", why: "reloaded" });
+
+    const three = await both();
+    await pass(2000);
+    three.host.room.finish();
+    three.guest.room.close();
+    person(three.o, "away");
+    await pass(5000);
+    expect(three.host.now.at).toBe("match");
+  });
+
+  it("plays again with other dice", async () => {
+    const { o, host, guest } = await both();
+    await pass(2000);
+    host.room.finish();
+    guest.room.finish();
+    host.room.close();
+    guest.room.close();
+    const h = person(o, "home", true, () => 99), g = person(o, "away", true, () => 98);
+    await pass(100);
+    h.room.setReady(true);
+    g.room.setReady(true);
+    await pass(2000);
+    expect(h.now).toMatchObject({ at: "match", fixture: { seed: 99 } });
+    expect(g.now).toMatchObject({ at: "match", fixture: { seed: 99 } });
+  });
+
+  it("does not start with another version of the game, and ignores nonsense", async () => {
+    const o = office(), host = person(o, "home");
+    await pass(100);
+    for (const [kind, data] of [["here", null], ["here", { page: 5 }], ["go", { seed: "x" }], ["bye", {}], ["what", "ever"]] as const) o.say(kind, data);
+    expect(host.now).toMatchObject({ at: "lobby", here: false });
+    o.say("here", { page: "p", version: `${PLAY_VERSION}x`, ready: true, started: false });
+    expect(host.now).toEqual({ at: "ended", why: "version" });
+  });
+
+  it("says so when there is no way to the server", async () => {
+    const states: RoomState[] = [];
+    await new Room("home", { onState: (s) => states.push(s), link: line }).enter(() => Promise.reject(new Error("no")));
+    expect(states.at(-1)).toEqual({ at: "ended", why: "server" });
+  });
+});

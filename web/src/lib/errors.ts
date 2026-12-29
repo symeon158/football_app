@@ -43,6 +43,8 @@ const GAME_ERROR_MESSAGES: Record<string, string> = {
   INVALID_LEAGUE_RULES: "Those rules aren't valid. Please check them and try again.",
   LEAGUE_RULE_NOT_SUPPORTED: "One of these rules can't be played yet.",
   LEAGUE_RULES_CHANGED: "The league's rules have just changed. Reload the page to see them, then kick off again.",
+  LIVE_ROOM_NOT_FOUND: "This invitation isn't open any more. Ask your friend for a new one.",
+  INVALID_LIVE_ROOM: "That match can't be arranged. Please try again.",
   OPPONENT_NOT_IN_LEAGUE: "That manager isn't a member of this league.",
 };
 

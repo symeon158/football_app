@@ -64,7 +64,7 @@ export class Link {
   }
 
   /** What came over the desk and is about the line. */
-  async hear(kind: string, data: unknown) {
+  async hear(kind: string, data: unknown): Promise<void> {
     if (this.closed) return;
     if (kind === "text") return void (typeof data === "string" && this.events.onText(data));
     const peer = this.peer;

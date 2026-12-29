@@ -2,20 +2,35 @@ import { createClient } from "@/lib/supabase/client";
 
 import type { OpenDesk } from "./link";
 
-/**
- * The desk of the test room: an open Supabase channel, known only to those who have its name.
- * (For real matches it has to become a private one that only the two players may enter.)
- */
-export const testDesk = (room: string): OpenDesk => (onMessage) =>
-  new Promise((resolve, reject) => {
-    const supabase = createClient(), channel = supabase.channel(`live-test:${room}`, { config: { broadcast: { self: false } } });
+/** A channel that is being left still has its name: whoever comes back into the same room waits for that. */
+let leaving: Promise<unknown> = Promise.resolve();
+/** A slow server or a bad moment: the channel keeps trying by itself. After so long (milliseconds) the user should know. */
+const PATIENCE = 45_000;
+
+/** The desk of a live room: a private channel that only its two players may enter (policies on realtime.messages). */
+export const roomDesk = (room: string): OpenDesk => async (onMessage) => {
+  const supabase = createClient();
+  await leaving;
+  await supabase.realtime.setAuth(); // a private channel asks who is there
+  return new Promise((resolve, reject) => {
+    const channel = supabase.channel(`live:${room}`, { config: { private: true, broadcast: { self: false } } });
+    const close = () => void (leaving = supabase.removeChannel(channel).catch(() => {}));
+    const enough = setTimeout(() => {
+      close();
+      reject(new Error("The live channel did not open."));
+    }, PATIENCE);
     channel
       .on("broadcast", { event: "*" }, ({ event, payload }) => onMessage(event, (payload as { data?: unknown } | undefined)?.data))
-      .subscribe((status, error) => {
-        if (status === "SUBSCRIBED") resolve({
-          send: (event, data) => void channel.send({ type: "broadcast", event, payload: { data } }),
-          close: () => void supabase.removeChannel(channel),
+      .subscribe((status) => {
+        if (status !== "SUBSCRIBED") return;
+        clearTimeout(enough);
+        resolve({
+          // (Not while the connection is gone or being left: everything that matters is said again.)
+          send: (event, data) => {
+            if (channel.state === "joined" && supabase.realtime.isConnected()) void channel.send({ type: "broadcast", event, payload: { data } });
+          },
+          close,
         });
-        else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") reject(error ?? new Error(status));
       });
   });
+};

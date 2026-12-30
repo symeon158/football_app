@@ -27,7 +27,7 @@ export async function getMatchCentre(userId: string, now: Date) {
     supabase.from("matches").select("rewarded").eq("user_id", userId).gte("created_at", startOfUtcDay(now)),
     supabase
       .from("matches")
-      .select("id, opponent_name, opponent_user_id, home_score, away_score, difficulty, reward_coins, xp_gained, completed_at")
+      .select("id, opponent_name, opponent_user_id, live_id, home_score, away_score, difficulty, reward_coins, xp_gained, completed_at")
       .eq("user_id", userId)
       .eq("status", "completed")
       .order("completed_at", { ascending: false })
@@ -85,13 +85,20 @@ export type MatchStats = {
   awayFormation: string;
 };
 
+/** The viewer's own record of a live match. */
+export async function getOwnLiveMatch(liveId: string, userId: string) {
+  const { data, error } = await (await createClient()).from("matches").select("id").eq("live_id", liveId).eq("user_id", userId).maybeSingle();
+  if (error) throw new Error(`Failed to load match: ${error.message}`);
+  return data?.id ?? null;
+}
+
 /** One of the viewer's matches with its timeline, plus a replay check. */
 export async function getMatch(matchId: string) {
   const supabase = await createClient();
   const [match, events] = await Promise.all([
     supabase
       .from("matches")
-      .select("id, user_id, opponent_user_id, status, decisions, orders, revealed_minute, team_id, team_snapshot, opponent_name, opponent_rating, tactic, difficulty, seed, engine_version, home_score, away_score, stats, reward_coins, xp_gained, rewarded, completed_at, challenger:profiles!matches_user_id_fkey(username), opponent:profiles!matches_opponent_user_id_fkey(username), league:leagues(id, name)")
+      .select("id, user_id, opponent_user_id, live_id, status, decisions, orders, revealed_minute, team_id, team_snapshot, opponent_name, opponent_rating, tactic, difficulty, seed, engine_version, home_score, away_score, stats, reward_coins, xp_gained, rewarded, completed_at, challenger:profiles!matches_user_id_fkey(username), opponent:profiles!matches_opponent_user_id_fkey(username), league:leagues(id, name)")
       .eq("id", matchId)
       .maybeSingle(),
     supabase

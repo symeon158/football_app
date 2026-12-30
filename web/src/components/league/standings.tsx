@@ -61,7 +61,7 @@ export function Standings({ league, viewerId }: { league: League; viewerId: stri
       </table>
       <p className="mt-3 text-xs text-muted-foreground">
         {total === 0 ? "The table starts when a friend joins." : `${played} of ${total} matches played.`} Everyone plays everyone twice, once at home and once away.
-        Only the first match counts each time; you can play more just for fun. A win gives 3 points, a draw 1.
+        Only the first match counts each time, also when it is played live (then it is the home match of the one who invites); you can play more just for fun. A win gives 3 points, a draw 1.
       </p>
     </>
   );

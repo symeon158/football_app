@@ -49,12 +49,16 @@ export async function playOnFast(page: Page, matchId: string) {
     localStorage.setItem(key, JSON.stringify({ ...JSON.parse(localStorage.getItem(key) ?? "{}"), tape: text }));
   }, [`fl-match-${matchId}`, tape.toString()]);
 
+  const { error } = await localDatabase().from("matches").update({ created_at: new Date(Date.now() - 3_600_000).toISOString() }).eq("id", matchId);
+  if (error) throw new Error(`could not move the kick-off: ${error.message}`);
+}
+
+/** The local database, with all rights. */
+export function localDatabase() {
   const env = Object.fromEntries(readFileSync(".env.local", "utf8").split(/\r?\n/).filter((l) => /^[A-Z_]+=/.test(l)).map((l) => [l.slice(0, l.indexOf("=")), l.slice(l.indexOf("=") + 1)]));
   const url = env.NEXT_PUBLIC_SUPABASE_URL ?? "";
   if (!/^http:\/\/(localhost|127\.0\.0\.1):/.test(url)) throw new Error("this test changes the database: only the local one");
-  const db = createClient(url, env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
-  const { error } = await db.from("matches").update({ created_at: new Date(Date.now() - 3_600_000).toISOString() }).eq("id", matchId);
-  if (error) throw new Error(`could not move the kick-off: ${error.message}`);
+  return createClient(url, env.SUPABASE_SECRET_KEY, { auth: { persistSession: false } });
 }
 
 /** Plays one match from the Match Centre and skips to the result. */

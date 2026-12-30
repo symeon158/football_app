@@ -21,7 +21,7 @@ select is((select array_agg(distinct grantee || ':' || privilege_type) from info
           array['authenticated:SELECT'], 'signed-in users may only read it, visitors nothing');
 select ok(not has_function_privilege('anon', f, 'execute') and has_function_privilege('authenticated', f, 'execute'), f || ' is for signed-in users')
   from unnest(array['public.open_live_room(integer, uuid, uuid)', 'public.live_invitation(uuid)', 'public.close_live_room(uuid)', 'public.is_live_channel(text)']) f;
-select ok(not has_function_privilege('authenticated', 'public.join_live_room(uuid, uuid, jsonb, text)', 'execute') and has_function_privilege('service_role', 'public.join_live_room(uuid, uuid, jsonb, text)', 'execute'),
+select ok(not has_function_privilege('authenticated', 'public.join_live_room(uuid, uuid, jsonb, text, jsonb)', 'execute') and has_function_privilege('service_role', 'public.join_live_room(uuid, uuid, jsonb, text, jsonb)', 'execute'),
           'only the server brings a guest in, with the teams');
 
 -- ------------------------------------------------------------- open by link

@@ -4,7 +4,8 @@
  *
  *   here  "I am here" (which page, which version, ready or not). The guest says it again and again,
  *         the host answers: so nobody talks to an empty room, and a lost message does no harm.
- *   go    from the host, once both are ready, with the match's dice. Then the line is opened.
+ *   go    from the host, once both are ready, with the match's number and dice, which the server has
+ *         given it (`kickoff`). Then the line is opened.
  *   bye   the match or the waiting room is being left, on purpose.
  *   chat  a line of text. It is shown and forgotten: nothing is stored.
  *
@@ -23,7 +24,7 @@ import { Link, type Desk, type OpenDesk, type Way } from "./link";
 import { delayFor, Lockstep } from "./lockstep";
 
 /** How the match behaves, and how the two devices talk. */
-export const LIVE_VERSION = `${PLAY_VERSION}/2`;
+export const LIVE_VERSION = `${PLAY_VERSION}/3`;
 const hereSchema = z.object({
   page: z.string().min(1).max(60), version: z.string().max(40), ready: z.boolean(), started: z.boolean(),
   back: z.boolean().default(false), mood: z.enum(["playing", "paused", "away"]).default("playing"),
@@ -32,7 +33,9 @@ const againSchema = z.object({ to: z.string().max(60), from: z.string().min(1).m
 /** The longest line of the chat. */
 export const CHAT_MAX = 200;
 const chatSchema = z.object({ text: z.string().trim().min(1).max(CHAT_MAX) });
-const goSchema = z.object({ seed: z.number().int().nonnegative() });
+/** A match that has begun: its number on the server (null: it is not known there) and its dice. */
+const goSchema = z.object({ match: z.uuid().nullable(), seed: z.number().int().nonnegative() });
+type Go = z.infer<typeof goSchema>;
 
 /** What somebody is doing during a match. */
 export type Mood = "playing" | "paused" | "away";
@@ -41,7 +44,7 @@ export type RoomState =
   /** `here`: the other player has the page open. */
   | { at: "lobby"; ready: boolean; here: boolean; theyReady: boolean }
   | { at: "connecting" }
-  | { at: "match"; fixture: Fixture; sync: Lockstep; way: Way; them: Mood }
+  | { at: "match"; id: string | null; fixture: Fixture; sync: Lockstep; way: Way; them: Mood }
   | { at: "ended"; why: Ending };
 
 const PINGS = 8;
@@ -63,8 +66,9 @@ type Options = {
   /** Full time: there is nothing to come back to any more. */
   onOver?: () => void;
   onChat?: (text: string) => void;
-  /** Dice for a match after the first. */
-  dice?: () => number;
+  /** The host asks the server for the match. A text: it can't begin, and why. */
+  kickoff?: () => Promise<{ match: string; seed: number } | string>;
+  onProblem?: (why: string) => void;
   /** For tests: this way and no other. */
   only?: Way;
   link?: (caller: boolean, events: ConstructorParameters<typeof Link>[1], only?: Way) => Pick<Link, "way" | "open" | "hear" | "send" | "close">;
@@ -91,7 +95,8 @@ export class Room {
   private spoken: number[] = [];
   private pinging = false;
   /** What the host has told (or the guest has heard) to start with. */
-  private go: { seed: number } | null = null;
+  private go: Go | null = null;
+  private asking = false;
   private trips: number[] = [];
   private readonly timers: ReturnType<typeof setInterval>[] = [];
   private closed = false;
@@ -121,7 +126,7 @@ export class Room {
   /** The teams are known. */
   arrange(fixture: Fixture) {
     this.fixture = fixture;
-    this.start();
+    void this.start();
   }
   /** My user is ready (or not yet, after all). */
   setReady(ready: boolean) {
@@ -129,7 +134,7 @@ export class Room {
     this.ready = ready;
     this.lobby();
     this.say();
-    this.start();
+    void this.start();
   }
 
   private say() {
@@ -168,7 +173,7 @@ export class Room {
       } else this.lose("left");
     } else if (kind === "go") {
       const go = goSchema.safeParse(data);
-      if (this.side === "away" && this.ready && !this.go && go.success) this.begin(go.data.seed);
+      if (this.side === "away" && this.ready && !this.go && go.success) this.begin(go.data);
     } else if (kind === "again") {
       const piece = againSchema.safeParse(data);
       if (piece.success && piece.data.to === this.page && this.options.back) this.comeBack(piece.data);
@@ -178,7 +183,7 @@ export class Room {
   /** The other one is on a new page and wants to go on: here is everything that was pressed, and then a new line. */
   private tell() {
     if (this.state.at !== "match" || !this.other || !this.go || !this.desk) return;
-    const now = performance.now(), { sync } = this.state, { home, away } = sync.history(), all = `${this.go.seed}|${home}|${away}`, of = Math.ceil(all.length / PIECE);
+    const now = performance.now(), { sync } = this.state, { home, away } = sync.history(), all = `${this.go.match ?? ""}|${this.go.seed}|${home}|${away}`, of = Math.ceil(all.length / PIECE);
     this.told = now;
     this.link.close();
     this.link = this.newLink();
@@ -192,14 +197,15 @@ export class Room {
     if (part !== this.pieces.length) return; // (something is missing: they will tell it again)
     this.pieces.push(text);
     if (this.pieces.length < of || !this.fixture || !this.desk) return;
-    const [seed, home, away, more] = this.pieces.join("").split("|"), tapes = [home, away].map((t) => Tape.from(t ?? "")), most = longest(this.fixture) + 1000;
-    if (more !== undefined || !/^\d{1,10}$/.test(seed) || tapes.some((t) => !t || t.ticks > most)) return this.end("reloaded");
+    const [match, seed, home, away, more] = this.pieces.join("").split("|"), tapes = [home, away].map((t) => Tape.from(t ?? "")), most = longest(this.fixture) + 1000;
+    const go = goSchema.safeParse({ match: match || null, seed: /^\d{1,10}$/.test(seed) ? Number(seed) : null });
+    if (more !== undefined || !go.success || tapes.some((t) => !t || t.ticks > most)) return this.end("reloaded");
     const [h, a] = tapes.map((t) => {
       const code = t!.player();
       return Array.from({ length: t!.ticks }, (_, i) => code(i));
     });
     this.past = { home: h, away: a };
-    this.go = { seed: Number(seed) };
+    this.go = go.data;
     this.ready = true;
     this.other = { page: from, ready: true, started: true, at: performance.now() }; // (they may not have said "here" yet)
     this.trips = [];
@@ -257,19 +263,28 @@ export class Room {
       // (They did not hear that it has started.)
       if (this.go && !this.past && !here.started && here.ready) this.desk?.send("go", this.go);
     } else if (!known) this.say();
-    this.start();
+    void this.start();
   }
 
   /** The host starts it, as soon as both are ready. */
-  private start() {
-    if (this.side !== "home" || this.go || !this.fixture || !this.ready || !this.other?.ready || this.other.started || this.state.at !== "lobby") return;
-    const seed = this.options.dice?.() ?? this.fixture.seed;
-    this.desk?.send("go", { seed });
-    this.begin(seed);
+  private async start() {
+    const now = () => this.side === "home" && !this.go && !this.asking && this.ready && this.other?.ready && !this.other.started && this.state.at === "lobby" && !this.closed && this.fixture;
+    if (!now()) return;
+    this.asking = true;
+    const go = await (this.options.kickoff?.() ?? Promise.resolve({ match: null, seed: this.fixture!.seed })).catch(() => "The match could not be started. Please try again.");
+    this.asking = false;
+    if (this.closed) return;
+    if (typeof go === "string") {
+      this.setReady(false);
+      return this.options.onProblem?.(go);
+    }
+    if (!now()) return; // (somebody has changed their mind meanwhile)
+    this.desk?.send("go", go);
+    this.begin(go);
   }
-  private begin(seed: number) {
+  private begin(go: Go) {
     if (!this.desk || !this.fixture) return;
-    this.go = { seed };
+    this.go = go;
     this.move({ at: "connecting" });
     this.line();
   }
@@ -297,7 +312,7 @@ export class Room {
       if (this.trips.length < PINGS) return;
       const usual = this.trips.sort((a, b) => a - b)[PINGS - 2]; // (rather one of the slow ones)
       const sync = this.past ? Lockstep.resume(this.side, delayFor(usual), this.past.home, this.past.away) : new Lockstep(this.side, delayFor(usual));
-      return this.move({ at: "match", fixture: { ...this.fixture, seed: this.go.seed }, sync, way: this.link.way, them: "playing" });
+      return this.move({ at: "match", id: this.go.match, fixture: { ...this.fixture, seed: this.go.seed }, sync, way: this.link.way, them: "playing" });
     }
     if (this.state.at === "match") this.state.sync.receive(text, now);
   }

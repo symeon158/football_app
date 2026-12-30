@@ -197,16 +197,54 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
-                },"live_rooms": {
+                },"live_matches": {
                   Row: {
-                    "closed_at": string | null,"created_at": string,"fixture": Json | null,"guest_id": string | null,"host_id": string,"id": string,"invited_id": string | null,"joined_at": string | null,"league_id": string | null,"minutes": number,"version": string | null
+                    "about": NonNullable<Json>,"fixture": NonNullable<Json>,"guest_id": string,"guest_saw": Json | null,"guest_tape": string | null,"host_id": string,"host_saw": Json | null,"host_tape": string | null,"id": string,"league_id": string | null,"outcome": string | null,"room_id": string | null,"started_at": string,"version": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"guest_id"?: string | null,"host_id": string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes": number,"version"?: string | null
+                    "about": NonNullable<Json>,"fixture": NonNullable<Json>,"guest_id": string,"guest_saw"?: Json | null,"guest_tape"?: string | null,"host_id": string,"host_saw"?: Json | null,"host_tape"?: string | null,"id"?: string,"league_id"?: string | null,"outcome"?: string | null,"room_id"?: string | null,"started_at"?: string,"version": string
                   }
                   Update: {
-                    "closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"guest_id"?: string | null,"host_id"?: string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes"?: number,"version"?: string | null
+                    "about"?: NonNullable<Json>,"fixture"?: NonNullable<Json>,"guest_id"?: string,"guest_saw"?: Json | null,"guest_tape"?: string | null,"host_id"?: string,"host_saw"?: Json | null,"host_tape"?: string | null,"id"?: string,"league_id"?: string | null,"outcome"?: string | null,"room_id"?: string | null,"started_at"?: string,"version"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "live_matches_guest_id_fkey"
+      columns: ["guest_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "live_matches_host_id_fkey"
+      columns: ["host_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "live_matches_league_id_fkey"
+      columns: ["league_id"]
+isOneToOne: false
+      referencedRelation: "leagues"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "live_matches_room_id_fkey"
+      columns: ["room_id"]
+isOneToOne: false
+      referencedRelation: "live_rooms"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"live_rooms": {
+                  Row: {
+                    "about": NonNullable<Json>,"closed_at": string | null,"created_at": string,"fixture": Json | null,"guest_id": string | null,"host_id": string,"id": string,"invited_id": string | null,"joined_at": string | null,"league_id": string | null,"minutes": number,"version": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "about"?: NonNullable<Json>,"closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"guest_id"?: string | null,"host_id": string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes": number,"version"?: string | null
+                  }
+                  Update: {
+                    "about"?: NonNullable<Json>,"closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"guest_id"?: string | null,"host_id"?: string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes"?: number,"version"?: string | null
                   }
                   Relationships: [
                     {
@@ -281,14 +319,14 @@ isOneToOne: false
                   ]
                 },"matches": {
                   Row: {
-                    "away_score": number,"completed_at": string | null,"created_at": string,"decisions": NonNullable<Json>,"difficulty": string,"engine_version": string,"home_score": number,"id": string,"idempotency_key": string | null,"league_id": string | null,"opponent_name": string,"opponent_rating": number,"opponent_team_id": string | null,"opponent_user_id": string | null,"orders": NonNullable<Json>,"revealed_minute": number,"reward_coins": number,"rewarded": boolean,"seed": number,"stats": NonNullable<Json>,"status": Database["public"]['Enums']["match_status"],"tactic": Database["public"]['Enums']["match_tactic"],"team_id": string | null,"team_snapshot": NonNullable<Json>,"user_id": string,"xp_gained": number
+                    "away_score": number,"completed_at": string | null,"created_at": string,"decisions": NonNullable<Json>,"difficulty": string,"engine_version": string,"home_score": number,"id": string,"idempotency_key": string | null,"league_id": string | null,"live_id": string | null,"opponent_name": string,"opponent_rating": number,"opponent_team_id": string | null,"opponent_user_id": string | null,"orders": NonNullable<Json>,"revealed_minute": number,"reward_coins": number,"rewarded": boolean,"seed": number,"stats": NonNullable<Json>,"status": Database["public"]['Enums']["match_status"],"tactic": Database["public"]['Enums']["match_tactic"],"team_id": string | null,"team_snapshot": NonNullable<Json>,"user_id": string,"xp_gained": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "away_score"?: number,"completed_at"?: string | null,"created_at"?: string,"decisions"?: NonNullable<Json>,"difficulty"?: string,"engine_version": string,"home_score"?: number,"id"?: string,"idempotency_key"?: string | null,"league_id"?: string | null,"opponent_name": string,"opponent_rating": number,"opponent_team_id"?: string | null,"opponent_user_id"?: string | null,"orders"?: NonNullable<Json>,"revealed_minute"?: number,"reward_coins"?: number,"rewarded"?: boolean,"seed": number,"stats"?: NonNullable<Json>,"status"?: Database["public"]['Enums']["match_status"],"tactic": Database["public"]['Enums']["match_tactic"],"team_id"?: string | null,"team_snapshot"?: NonNullable<Json>,"user_id": string,"xp_gained"?: number
+                    "away_score"?: number,"completed_at"?: string | null,"created_at"?: string,"decisions"?: NonNullable<Json>,"difficulty"?: string,"engine_version": string,"home_score"?: number,"id"?: string,"idempotency_key"?: string | null,"league_id"?: string | null,"live_id"?: string | null,"opponent_name": string,"opponent_rating": number,"opponent_team_id"?: string | null,"opponent_user_id"?: string | null,"orders"?: NonNullable<Json>,"revealed_minute"?: number,"reward_coins"?: number,"rewarded"?: boolean,"seed": number,"stats"?: NonNullable<Json>,"status"?: Database["public"]['Enums']["match_status"],"tactic": Database["public"]['Enums']["match_tactic"],"team_id"?: string | null,"team_snapshot"?: NonNullable<Json>,"user_id": string,"xp_gained"?: number
                   }
                   Update: {
-                    "away_score"?: number,"completed_at"?: string | null,"created_at"?: string,"decisions"?: NonNullable<Json>,"difficulty"?: string,"engine_version"?: string,"home_score"?: number,"id"?: string,"idempotency_key"?: string | null,"league_id"?: string | null,"opponent_name"?: string,"opponent_rating"?: number,"opponent_team_id"?: string | null,"opponent_user_id"?: string | null,"orders"?: NonNullable<Json>,"revealed_minute"?: number,"reward_coins"?: number,"rewarded"?: boolean,"seed"?: number,"stats"?: NonNullable<Json>,"status"?: Database["public"]['Enums']["match_status"],"tactic"?: Database["public"]['Enums']["match_tactic"],"team_id"?: string | null,"team_snapshot"?: NonNullable<Json>,"user_id"?: string,"xp_gained"?: number
+                    "away_score"?: number,"completed_at"?: string | null,"created_at"?: string,"decisions"?: NonNullable<Json>,"difficulty"?: string,"engine_version"?: string,"home_score"?: number,"id"?: string,"idempotency_key"?: string | null,"league_id"?: string | null,"live_id"?: string | null,"opponent_name"?: string,"opponent_rating"?: number,"opponent_team_id"?: string | null,"opponent_user_id"?: string | null,"orders"?: NonNullable<Json>,"revealed_minute"?: number,"reward_coins"?: number,"rewarded"?: boolean,"seed"?: number,"stats"?: NonNullable<Json>,"status"?: Database["public"]['Enums']["match_status"],"tactic"?: Database["public"]['Enums']["match_tactic"],"team_id"?: string | null,"team_snapshot"?: NonNullable<Json>,"user_id"?: string,"xp_gained"?: number
                   }
                   Relationships: [
                     {
@@ -666,6 +704,9 @@ isOneToOne: false
 "delete_team":
 { Args: { "p_team_id": string }; Returns: undefined
                            },
+"finish_live_match":
+{ Args: { "p_guest": Json,"p_host": Json,"p_match": string }; Returns: undefined
+                           },
 "finish_match":
 { Args: { "p_match": string,"p_payload": Json,"p_user_id": string }; Returns: string
                            },
@@ -716,7 +757,7 @@ isOneToOne: false
 { Args: { "p_league": string }; Returns: string
                            },
 "join_live_room":
-{ Args: { "p_fixture": Json,"p_room": string,"p_user_id": string,"p_version": string }; Returns: undefined
+{ Args: { "p_about"?: Json,"p_fixture": Json,"p_room": string,"p_user_id": string,"p_version": string }; Returns: undefined
                            },
 "league_limits":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -767,6 +808,9 @@ isOneToOne: false
 "record_match_order":
 { Args: { "p_match": string,"p_minute": number,"p_order": Json,"p_user_id": string }; Returns: undefined
                            },
+"report_live_match":
+{ Args: { "p_match": string,"p_saw": Json,"p_tape": string,"p_user_id": string }; Returns: boolean
+                           },
 "reveal_match_minute":
 { Args: { "p_match": string,"p_minute": number,"p_user_id": string }; Returns: number
                            },
@@ -782,11 +826,17 @@ isOneToOne: false
 "set_league_rules":
 { Args: { "p_league": string,"p_rules": Json }; Returns: undefined
                            },
+"start_live_match":
+{ Args: { "p_room": string,"p_seed": number,"p_user_id": string,"p_version": string }; Returns: string
+                           },
 "start_match":
 { Args: { "p_idempotency_key": string,"p_payload": Json,"p_team_id": string,"p_user_id": string }; Returns: string
                            },
 "upgrade_stadium":
 { Args: { "p_category": Database["public"]['Enums']["stadium_upgrade_category"],"p_expected_level": number,"p_idempotency_key": string }; Returns: number
+                           },
+"void_live_match":
+{ Args: { "p_match": string }; Returns: undefined
                            }
           }
           Enums: {

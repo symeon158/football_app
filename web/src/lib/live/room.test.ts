@@ -38,9 +38,9 @@ const line = (_: boolean, events: LinkEvents) => {
   };
 };
 
-function person(o: ReturnType<typeof office>, side: "home" | "away", known = true, dice?: () => number, back = false) {
-  const p = { chat: [] as string[], states: [] as RoomState[], guest: 0, room: null as unknown as Room, get now() { return p.states.at(-1)!; } };
-  p.room = new Room(side, { onState: (s) => p.states.push(s), onGuest: () => p.guest++, link: line, dice, back, onChat: (t) => p.chat.push(t) });
+function person(o: ReturnType<typeof office>, side: "home" | "away", known = true, kickoff?: () => Promise<{ match: string; seed: number } | string>, back = false) {
+  const p = { chat: [] as string[], problems: [] as string[], states: [] as RoomState[], guest: 0, room: null as unknown as Room, get now() { return p.states.at(-1)!; } };
+  p.room = new Room(side, { onState: (s) => p.states.push(s), onGuest: () => p.guest++, link: line, kickoff, onProblem: (why) => p.problems.push(why), back, onChat: (t) => p.chat.push(t) });
   if (known) p.room.arrange(fixture);
   void p.room.enter(o.open);
   return p;
@@ -254,20 +254,53 @@ describe("the waiting room", () => {
     expect(host.room.chat("Bye")).toBe(true);
   });
 
-  it("plays again with other dice", async () => {
+  const MATCH = "11111111-2222-4333-8444-555555555555";
+  it("plays again with the number and the dice that the server gives", async () => {
     const { o, host, guest } = await both();
     await pass(2000);
     host.room.finish();
     guest.room.finish();
     host.room.close();
     guest.room.close();
-    const h = person(o, "home", true, () => 99), g = person(o, "away", true, () => 98);
+    const h = person(o, "home", true, async () => ({ match: MATCH, seed: 99 })), g = person(o, "away", true, async () => "only the host asks");
     await pass(100);
     h.room.setReady(true);
     g.room.setReady(true);
     await pass(2000);
-    expect(h.now).toMatchObject({ at: "match", fixture: { seed: 99 } });
-    expect(g.now).toMatchObject({ at: "match", fixture: { seed: 99 } });
+    expect(h.now).toMatchObject({ at: "match", id: MATCH, fixture: { seed: 99 } });
+    expect(g.now).toMatchObject({ at: "match", id: MATCH, fixture: { seed: 99 } });
+    // Whoever loads the page again still knows which match it is.
+    await play([h, g], 2000);
+    reload(g);
+    const back = person(o, "away", true, undefined, true);
+    await play([h, back], 4000);
+    expect(back.now).toMatchObject({ at: "match", id: MATCH, fixture: { seed: 99 } });
+  });
+
+  it("says why the server does not start the match, and can try again", async () => {
+    let asked = 0;
+    const o = office(), h = person(o, "home", true, async () => (asked++ ? { match: MATCH, seed: 5 } : "Not now.")), g = person(o, "away");
+    await pass(100);
+    g.room.setReady(true);
+    h.room.setReady(true);
+    await pass(5000);
+    expect(h.problems).toEqual(["Not now."]);
+    expect(h.now).toMatchObject({ at: "lobby", ready: false, theyReady: true });
+    h.room.setReady(true);
+    await pass(2000);
+    expect([h.now.at, g.now.at, asked]).toEqual(["match", "match", 2]);
+  });
+
+  it("does not start when somebody changes their mind while the server is asked", async () => {
+    const o = office(), slow = () => new Promise<{ match: string; seed: number }>((r) => setTimeout(() => r({ match: MATCH, seed: 5 }), 1000));
+    const h = person(o, "home", true, slow), g = person(o, "away");
+    await pass(100);
+    g.room.setReady(true);
+    h.room.setReady(true);
+    await pass(500);
+    g.room.setReady(false);
+    await pass(5000);
+    expect([h.now.at, g.now.at]).toEqual(["lobby", "lobby"]);
   });
 
   it("does not start with another version of the game, and ignores nonsense", async () => {

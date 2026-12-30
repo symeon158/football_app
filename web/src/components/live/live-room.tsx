@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, useTransition } from "react";
 
-import { closeLive } from "@/app/(game)/matches/live/actions";
+import { closeLive, startLive } from "@/app/(game)/matches/live/actions";
 import { Button } from "@/components/ui/button";
 import type { LiveRoomData } from "@/lib/data/live";
 import { roomDesk } from "@/lib/live/desk";
@@ -31,7 +31,6 @@ const mark = {
 };
 /** So many lines of the chat are kept on the screen. */
 const LINES = 50;
-const dice = () => crypto.getRandomValues(new Uint32Array(1))[0];
 
 /** The waiting room of a live match, and then the match. Whoever comes back from a match starts here again. */
 export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
@@ -41,11 +40,11 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
   const { id, side, fixture } = data, other = (side === "home" ? data.guest : data.host) ?? data.invited ?? "your friend";
   const [lines, setLines] = useState<Line[]>([]), [hidden, setHidden] = useState(false), count = useRef(0);
   const add = (mine: boolean, text: string) => setLines((l) => [...l.slice(1 - LINES), { id: ++count.current, mine, text }]);
+  const [problem, setProblem] = useState<string | null>(null);
   const heard = useEffectEvent((text: string) => add(false, text));
   const arrange = useEffectEvent((room: Room) => fixture && room.arrange(fixture));
 
   useEffect(() => {
-    // (The first match has the dice of the server.)
     const room: Room = new Room(side, {
       onState: (state) => {
         if (state.at === "match") mark.set(id, true);
@@ -53,7 +52,12 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
         setNow({ room, state });
       },
       onGuest: () => router.refresh(), onOver: () => mark.set(id, false), onChat: heard,
-      back: attempt === 0 && mark.is(id), dice: attempt ? dice : undefined, only,
+      back: attempt === 0 && mark.is(id), only,
+      kickoff: async () => {
+        const r = await startLive(id);
+        return r.ok ? { match: r.match, seed: r.seed } : r.message;
+      },
+      onProblem: setProblem,
     });
     arrange(room);
     void room.enter(roomDesk(id));
@@ -100,9 +104,10 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
         <Invite id={id} invited={data.invited} />
       ) : (
         <>
-          <Button size="lg" className="w-full gap-2" variant={lobby?.ready ? "outline" : "default"} disabled={!lobby || !fixture} onClick={() => now?.room.setReady(!lobby?.ready)}>
+          <Button size="lg" className="w-full gap-2" variant={lobby?.ready ? "outline" : "default"} disabled={!lobby || !fixture} onClick={() => { setProblem(null); now?.room.setReady(!lobby?.ready); }}>
             {connecting ? <><Loader2 className="size-4 motion-safe:animate-spin" /> Connecting…</> : lobby?.ready ? "Wait, I need a moment" : "I'm ready"}
           </Button>
+          {problem && <p role="alert" className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{problem}</p>}
           <p role="status" className="text-center text-sm text-muted-foreground">
             {connecting ? "Both are ready. The match is about to start." : !lobby?.here ? `Waiting for ${other} to open this page.` : lobby.ready ? `Waiting until ${other} is ready too.` : lobby.theyReady ? `${other} is ready!` : "The match starts when both of you are ready."}
           </p>
@@ -110,13 +115,14 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
       )}
       {fixture && <ChatPanel talk={talk} />}
       <p className="border-t pt-4 text-xs text-muted-foreground">
-        {data.minutes} minutes{data.league ? ` · ${data.league.name}` : ""} · You play towards the {side === "home" ? "right" : "left"}. Live matches are just for fun for now: no coins, no records and no league points.
-        For a fast match your two devices connect directly, which lets each see the other&apos;s internet (IP) address, so play with people you know.
+        {data.minutes} minutes{data.league ? ` · ${data.league.name}` : ""} · You play towards the {side === "home" ? "right" : "left"}. {COUNTS}{data.league ? ` In the league it is ${side === "home" ? "your" : `${other}'s`} home match, if that has not been played yet.` : ""}
+        {" "}For a fast match your two devices connect directly, which lets each see the other&apos;s internet (IP) address, so play with people you know.
       </p>
     </div>
   );
 }
 
+const COUNTS = "At full time our server checks the result, and both of you get coins and XP. If somebody leaves before the end, the match doesn't count.";
 const BOX = "mx-auto w-full max-w-2xl rounded-2xl border bg-card/70 p-5 backdrop-blur sm:p-6";
 
 function Player({ name, team, you, here, ready }: { name: string; team?: string; you?: boolean; here: boolean; ready: boolean }) {

@@ -27,5 +27,9 @@ export async function getLiveInvitation(id: string) {
   const supabase = await createClient();
   const { data, error } = await supabase.rpc("live_invitation", { p_room: id }).maybeSingle();
   if (error) throw new Error(`Failed to load invitation: ${error.message}`);
-  return data && { host: data.host_username, minutes: data.minutes, league: data.league_name as string | null };
+  if (!data) return null;
+  // (Only somebody invited by name may read the room itself, and only then is it in a league.)
+  const room = data.league_name ? await supabase.from("live_rooms").select("league_id").eq("id", id).maybeSingle() : null;
+  if (room?.error) throw new Error(`Failed to load invitation: ${room.error.message}`);
+  return { host: data.host_username, minutes: data.minutes, league: data.league_name as string | null, leagueId: room?.data?.league_id ?? null };
 }

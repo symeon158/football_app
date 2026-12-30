@@ -1,6 +1,6 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
-import { signUp } from "./helpers";
+import { coinBalance, localDatabase, signUp } from "./helpers";
 
 type Measured = { apart: boolean; turn: number; run: number; print: number };
 
@@ -139,6 +139,61 @@ test("live: they talk, one pauses, one loads the page again, the line breaks, an
   await expect(host.getByRole("button", { name: "I'm ready" })).toBeVisible();
   expect(errors).toEqual([]);
   await Promise.all([host.context().close(), guest.context().close()]);
+});
+
+test("live: a league match to full time is checked, pays both, and is in the table", async ({ browser }) => {
+  test.setTimeout(420_000);
+  const errors: string[] = [], host = await manager(browser, errors), guest = await manager(browser, errors);
+  await host.page.goto("/leagues");
+  await host.page.fill("#league-name", "Live points");
+  await host.page.getByRole("button", { name: "Create league" }).click();
+  await host.page.waitForURL(/\/leagues\/[0-9a-f-]{36}$/);
+  const league = host.page.url();
+  await guest.page.goto("/leagues");
+  await guest.page.fill("#league-code", league.split("/").at(-1)!);
+  await guest.page.getByRole("button", { name: "Join", exact: true }).click();
+  await guest.page.waitForURL(league);
+  await host.page.reload();
+  await host.page.getByRole("button", { name: `Play ${guest.username} live` }).click();
+  await host.page.waitForURL(/\/matches\/live\/[0-9a-f-]{36}$/);
+  await guest.page.goto(host.page.url());
+  await guest.page.getByRole("button", { name: "Accept and play" }).click();
+  await expect(host.page.getByRole("listitem").filter({ hasText: guest.username })).toContainText("Here", { timeout: 30_000 });
+
+  // (A very short one: nobody wants to wait for a whole match here.)
+  const db = localDatabase(), id = host.page.url().split("/").at(-1)!;
+  const { data: room } = await db.from("live_rooms").select("fixture").eq("id", id).single();
+  expect((await db.from("live_rooms").update({ fixture: { ...room!.fixture, minutes: 0.3 } }).eq("id", id)).error).toBeNull();
+  await Promise.all([host.page.reload(), guest.page.reload()]);
+  await expect(host.page.getByRole("listitem").filter({ hasText: guest.username })).toContainText("Here", { timeout: 30_000 });
+  const before = await Promise.all([coinBalance(host.page), coinBalance(guest.page)]);
+  await kickOff(host.page, guest.page, guest.username);
+  await host.page.keyboard.down("ArrowRight");
+
+  const paid: number[] = [];
+  for (const { page } of [host, guest]) {
+    const panel = page.getByRole("dialog", { name: "Full time" });
+    await expect(panel).toContainText("This result counts in Live points.", { timeout: 180_000 });
+    await expect(panel).toContainText(/\+\d+ XP/);
+  }
+  await expect.poll(async () => (await coinBalance(host.page)) > before[0] && (await coinBalance(guest.page)) > before[1]).toBe(true);
+  const { data: rows } = await db.from("matches").select("user_id, home_score, away_score, reward_coins, league_id, live_id").not("live_id", "is", null).order("created_at", { ascending: false }).limit(2);
+  expect(rows).toHaveLength(2);
+  expect(rows![0].live_id).toBe(rows![1].live_id);
+  expect([rows![0].home_score, rows![0].away_score]).toEqual([rows![1].away_score, rows![1].home_score]);
+  paid.push(...rows!.map((r) => r.reward_coins));
+  expect(Math.min(...paid)).toBeGreaterThan(0);
+
+  // Each finds it in their own records; the league has it once.
+  for (const { page, username } of [{ page: host.page, username: guest.username }, { page: guest.page, username: host.username }]) {
+    await page.getByRole("link", { name: "Match report" }).click();
+    await expect(page.getByText(`Live match against ${username}`)).toBeVisible();
+    await expect(page.getByText("Played live · result checked")).toBeVisible();
+  }
+  await guest.page.goto(league);
+  await expect(guest.page.getByText("1 of 2 matches played.")).toBeVisible();
+  expect(errors).toEqual([]);
+  await Promise.all([host, guest].map((m) => m.page.context().close()));
 });
 
 test("live: an invitation in a league is for one member only, and can be taken back", async ({ browser }) => {

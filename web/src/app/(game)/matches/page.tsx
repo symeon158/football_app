@@ -140,7 +140,7 @@ async function MatchesContent() {
                       <span className="min-w-0 flex-1 truncate">
                         <span className="font-bold tabular-nums">{m.home_score}–{m.away_score}</span>{" "}
                         <span className="text-muted-foreground">vs {m.opponent_name}</span>
-                        {m.opponent_user_id && <span className="ml-1.5 rounded bg-primary/15 px-1 py-px text-[10px] font-semibold uppercase text-primary">Challenge</span>}
+                        {m.opponent_user_id && <span className="ml-1.5 rounded bg-primary/15 px-1 py-px text-[10px] font-semibold uppercase text-primary">{m.live_id ? "Live" : "Challenge"}</span>}
                       </span>
                       {m.reward_coins > 0 && <Coins amount={m.reward_coins} className="text-xs text-gold" />}
                     </Link>

@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 
 import type { Side, Slot } from "../match3d/director";
 import { TICK } from "../play/ball";
-import { A, B, IDLE, pack, SPRINT, X } from "../play/controls";
+import { A, B, IDLE, pack, SPRINT, Tape, X } from "../play/controls";
 import { PACE } from "../play/game";
-import { gameOf, type Fixture } from "../play/record";
+import { gameOf, replay, type Fixture } from "../play/record";
 import type { PlayTeam } from "../play/team";
-import { delayFor, Lockstep } from "./lockstep";
+import { delayFor, fingerprint, Lockstep } from "./lockstep";
 
 const SLOTS: Slot[] = [[50, 6], [15, 28], [37, 24], [63, 24], [85, 28], [30, 50], [50, 46], [70, 50], [18, 76], [50, 84], [82, 76]].map(([x, y]) => ({ x, y }));
 const team = (name: string, r = 74): PlayTeam => ({ name, slots: SLOTS, cards: SLOTS.map((_, i) => ({ name: `${name} ${i + 1}`, overall: r, pace: r, shooting: r, passing: r, dribbling: r, defending: r, physicality: r })) });
@@ -91,6 +91,24 @@ describe("two devices in one match", { timeout: 60_000 }, () => {
     expect(r.a.sync.state(0).apart || r.b.sync.state(0).apart).toBe(false);
     expect(r.delay).toBeLessThan(most);
     expect(r.waited).toBeLessThan(0.05);
+  });
+
+  it("the server comes to what both saw from the two tapes, and to something else when one of them is changed", () => {
+    const { a, b } = connect({ ms: 25, jitter: 10 }), saw = [a, b].map((d) => {
+      d.game.blend(0.4); // (the picture stands between two steps: that must not get into the report)
+      return d.sync.print;
+    });
+    expect(saw[0]).toBe(saw[1]);
+    const stored = JSON.parse(JSON.stringify(fixture)) as Fixture; // as the database gives it back
+    const home = Tape.from(a.sync.tape())!, away = Tape.from(b.sync.tape())!;
+    expect(home.ticks).toBe(away.ticks);
+    const again = replay(stored, home, true, away);
+    expect(again.state).toBe("over");
+    expect(fingerprint(again)).toBe(saw[0]);
+    expect(again.score).toEqual(a.game.score);
+    const better = new Tape(), pressed = home.player();
+    for (let t = 0; t < home.ticks; t++) better.record(t, t > 1000 && t < 1030 ? pack(1, 0, SPRINT) : pressed(t));
+    expect(fingerprint(replay(stored, better, true, away))).not.toBe(saw[0]);
   });
 
   it("works with a slow device, and with clocks that differ", () => {

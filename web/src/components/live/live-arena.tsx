@@ -17,9 +17,11 @@ import { fingerprint, type LiveState } from "@/lib/live/lockstep";
 import type { Room, RoomState } from "@/lib/live/room";
 import { TICK } from "@/lib/play/ball";
 import { Game, PACE } from "@/lib/play/game";
+import { PLAY_VERSION } from "@/lib/play/record";
 import { cn } from "@/lib/utils";
 
 import { ChatButton, ChatOverlay, type Talk } from "./chat";
+import { LiveResult, useOutcome } from "./live-result";
 
 /** What the test wants to know about the line, and which way my footballer runs (metres per second, + = to the right). */
 export type Measured = LiveState & { turn: number; print: number; stalls: number; stalled: number; seconds: number; pictures: number; run: number };
@@ -29,7 +31,7 @@ const PAUSES = 3, PAUSE = 60;
 
 /** One side of a live match on the screen. Both devices play the same match; this one shows it for its own user. */
 export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; room: Room; match: Extract<RoomState, { at: "match" }>; onAgain: () => void }) {
-  const { sync, fixture } = match;
+  const { sync, fixture, id } = match;
   // (A page that comes back into a match plays what has been until then forward.)
   const [game] = useState(() => {
     const g = new Game({ home: fixture.home, away: fixture.away, seed: fixture.seed, level: fixture.level, half: fixture.minutes * 30 * PACE, two: true, viewer: room.side });
@@ -153,7 +155,9 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
   }, []);
   useEffect(() => devices.listen(setDevice), [devices]);
 
-  const live = status.at === "live", over = scene.state === "over", labels = labelsFor(scene), hint = hintFor(scene), me = game.agents[scene.me];
+  const over = scene.state === "over";
+  const outcome = useOutcome(over && id ? () => ({ match: id, version: PLAY_VERSION, tape: sync.tape(), print: sync.print, score: { ...game.score } }) : null);
+  const live = status.at === "live", labels = labelsFor(scene), hint = hintFor(scene), me = game.agents[scene.me];
   const face = scene.face >= 0 ? game.agents[scene.face] : null, mine = scene[room.side], theirs = room.side === "home" ? scene.away : scene.home;
   const waiting = over || paused ? 0 : (measured?.waiting ?? 0), { other } = talk;
   const why = measured?.apart ? "The two devices no longer show the same match, so it can't go on."
@@ -237,10 +241,11 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
                 <Scorers goals={game.goals.filter((x) => x.side === "away")} right />
               </div>
             )}
+            {id && <LiveResult outcome={outcome} other={other} />}
             <Numbers home={game.stats.home} away={game.stats.away} />
             <div className={ACTIONS}>
               <Button className="flex-1 gap-2" onClick={onAgain}><RotateCcw className="size-4" /> Play again</Button>
-              <Link href="/matches" className={cn(buttonVariants({ variant: "outline" }), "flex-1")}>Match Centre</Link>
+              <Link href={outcome?.state === "settled" ? `/matches/${outcome.id}` : "/matches"} className={cn(buttonVariants({ variant: "outline" }), "flex-1")}>{outcome?.state === "settled" ? "Match report" : "Match Centre"}</Link>
             </div>
           </div>
         </div>

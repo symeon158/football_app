@@ -46,6 +46,8 @@ export type LiveState = {
 export class Lockstep {
   /** The next step to be played. */
   turn = 0;
+  /** The match at full time, as this device saw it. (Taken right after the last step: what is on the screen stands between two steps.) */
+  print = 0;
   private delay: number;
   private readonly mine: number[] = [];
   private readonly theirs: number[] = [];
@@ -95,13 +97,12 @@ export class Lockstep {
   past(turn: number): [number, number] {
     return this.side === "home" ? [this.mine[turn], this.theirs[turn]] : [this.theirs[turn], this.mine[turn]];
   }
+  /** What my user has pressed in the steps played so far, for the server. */
+  tape(): string {
+    return write(this.mine.slice(0, this.turn));
+  }
   /** Everything both have pressed, for a device that has to begin anew. */
   history(): { home: string; away: string } {
-    const write = (codes: number[]) => {
-      const tape = new Tape();
-      codes.forEach((code, i) => tape.record(i, code));
-      return tape.toString();
-    };
     const mine = write(this.mine), theirs = write(this.theirs);
     return this.side === "home" ? { home: mine, away: theirs } : { home: theirs, away: mine };
   }
@@ -150,6 +151,7 @@ export class Lockstep {
 
   /** After every step: now and then the match is compared with the other side's. */
   compare(game: Game) {
+    if (game.state === "over") this.print = fingerprint(game);
     if (this.turn % COMPARE) return;
     const print = fingerprint(game);
     this.latest = this.turn;
@@ -220,6 +222,12 @@ export class Lockstep {
       this.settled = now;
     }
   }
+}
+
+function write(codes: number[]) {
+  const tape = new Tape();
+  codes.forEach((code, i) => tape.record(i, code));
+  return tape.toString();
 }
 
 /** The inputs of a packet, or null if there is anything in it that no stick and no button can do. */

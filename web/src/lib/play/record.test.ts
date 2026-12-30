@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Slot } from "../match3d/director";
 import { A, B, IDLE, pack, SPRINT, Tape, unpack, X } from "./controls";
 import type { Game } from "./game";
-import { gameOf, isFixture, longest, PLAY_VERSION, replay, reportOf, type Fixture } from "./record";
+import { gameOf, isFixture, mirrored, longest, PLAY_VERSION, replay, reportOf, type Fixture } from "./record";
 import type { PlayTeam } from "./team";
 
 const SLOTS: Slot[] = [[50, 6], [15, 28], [37, 24], [63, 24], [85, 28], [30, 50], [50, 46], [70, 50], [18, 76], [50, 84], [82, 76]].map(([x, y]) => ({ x, y }));
@@ -106,5 +106,18 @@ describe("a match that counts", { timeout: 20_000 }, () => {
     for (let i = 0; i < all.length; i++) h = Math.imul(h ^ all.charCodeAt(i), 0x01000193) >>> 0;
     // Changed the match on purpose? Then write the new version into record.ts: tapes of the old one mean nothing any more.
     expect(PLAY_VERSION).toBe(`play-${h.toString(16).padStart(8, "0")}`);
+  });
+});
+
+describe("a live match in the records of the visitors", () => {
+  it("is the same match with their team at home", () => {
+    const f = fixture(), { g } = aMatch(), r = reportOf(g, f), m = mirrored(r, f);
+    expect(m.score).toEqual({ home: r.score.away, away: r.score.home });
+    expect(m.stats).toEqual({ home: r.stats.away, away: r.stats.home });
+    expect(m.events.map((e) => e.minute)).toEqual(r.events.map((e) => e.minute));
+    for (const side of ["home", "away"] as const) expect(m.events.filter((e) => e.type === "goal" && e.side === side)).toHaveLength(m.score[side]);
+    expect(m.events[0].detail).toBe(`${f.away.name} vs ${f.home.name}`);
+    expect(m.events.at(-1)!.detail).toBe(`${m.score.home}–${m.score.away}`);
+    expect(mirrored(m, { ...f, home: f.away, away: f.home })).toEqual(r);
   });
 });

@@ -1,7 +1,7 @@
 import { ArrowLeft, Hourglass, ShieldCheck, ShieldAlert } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
 import { EmptyState } from "@/components/dashboard/panel";
@@ -10,7 +10,7 @@ import { MatchViewer } from "@/components/match/match-viewer";
 import { PlayMatch } from "@/components/play/play-match";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { getMatch } from "@/lib/data/matches";
+import { getMatch, getOwnLiveMatch } from "@/lib/data/matches";
 import { getViewer } from "@/lib/data/viewer";
 import { levelForXp } from "@/lib/game/progression";
 import { cn } from "@/lib/utils";
@@ -38,6 +38,9 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
   if (!uuidSchema.safeParse(id).success) notFound();
   const match = await getMatch(id); // RLS: own matches, or challenges against the viewer's club
   if (!match) notFound();
+  // A live match is in the records of both, each with their own team at home: here is the viewer's.
+  const own = match.live_id && match.user_id !== viewer.userId ? await getOwnLiveMatch(match.live_id, viewer.userId) : null;
+  if (own) redirect(`/matches/${own}`);
   const defending = match.user_id !== viewer.userId; // the viewer's club was challenged
   const query = await searchParams;
 
@@ -92,7 +95,7 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
 
       <section aria-label="Match details" className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border bg-card/70 px-4 py-3 text-xs text-muted-foreground">
         <span className="capitalize">
-          {defending ? `Challenge from ${challenger}` : opponentUsername ? `Challenge vs ${opponentUsername}` : match.difficulty} · {match.tactic}
+          {match.live_id ? `Live match against ${defending ? challenger : (opponentUsername ?? "a friend")}` : defending ? `Challenge from ${challenger}` : opponentUsername ? `Challenge vs ${opponentUsername}` : match.difficulty} · {match.tactic}
         </span>
         {match.rules && (
           <span>
@@ -109,7 +112,7 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         <span>Home advantage +{match.stats.homeBonusPct}%</span>
         {match.verification === "played" ? (
           <span className="flex items-center gap-1 text-primary" title="Our server played the match again from the buttons that were pressed: the same result">
-            <ShieldCheck className="size-3.5" /> {defending ? "Played by hand" : "You played it yourself"} · result checked
+            <ShieldCheck className="size-3.5" /> {match.live_id ? "Played live" : defending ? "Played by hand" : "You played it yourself"} · result checked
           </span>
         ) : match.verification === "verified" ? (
           <span className="flex items-center gap-1 text-primary" title={`Re-simulated from seed ${match.seed} with engine ${match.engine_version}: identical result`}>

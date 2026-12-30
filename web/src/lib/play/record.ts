@@ -4,7 +4,7 @@
  * the result. The match uses arithmetic that is the same everywhere (`maths.ts`), so both see the
  * same match, down to the last bounce.
  */
-import type { MatchEvent } from "../engine/types";
+import type { MatchEvent, MatchResult } from "../engine/types";
 import type { Side } from "../match3d/director";
 import { TICK } from "./ball";
 import { Tape } from "./controls";
@@ -86,6 +86,43 @@ export function reportOf(g: Game, f: Fixture): Report {
     goals: goals.filter((x) => x.by === b.i && !x.own).length, assists: goals.filter((x) => x.mate === b.i).length,
   }));
   return { score, events, stats: { home: stats("home"), away: stats("away") }, ratings, manOfTheMatch: ratings.reduce((a, b) => (b.rating > a.rating ? b : a)) };
+}
+
+/** The same match as the visitors tell it: in their own records they are the ones at home. */
+export function mirrored(r: Report, f: Fixture): Report {
+  const turn = <T extends { side: Side | null }>(x: T): T => ({ ...x, side: x.side && other(x.side) });
+  return {
+    score: { home: r.score.away, away: r.score.home },
+    events: r.events.map((e) => turn({ ...e, detail: e.type === "kickoff" ? `${f.away.name} vs ${f.home.name}` : (e.detail?.replace(/^(\d+)–(\d+)/, "$2–$1") ?? null) })),
+    stats: { home: r.stats.away, away: r.stats.home },
+    ratings: r.ratings.map(turn),
+    manOfTheMatch: turn(r.manOfTheMatch),
+  };
+}
+
+/** A result as the database takes it (finish_match, finish_live_match). */
+export function resultPayload(result: Pick<MatchResult, "score" | "events" | "stats" | "ratings" | "manOfTheMatch"> | Report, baseStats: Record<string, unknown>) {
+  return {
+    home_score: result.score.home,
+    away_score: result.score.away,
+    stats: {
+      ...baseStats,
+      home: result.stats.home,
+      away: result.stats.away,
+      ratings: result.ratings,
+      manOfTheMatch: result.manOfTheMatch,
+    },
+    events: result.events.map((e) => ({
+      minute: e.minute,
+      type: e.type,
+      side: e.side,
+      player_name: e.playerName,
+      assist_player_name: e.assistName,
+      ownership_id: e.playerId,
+      assist_ownership_id: e.assistId,
+      detail: e.detail,
+    })),
+  };
 }
 
 /** A mark from 4 to 10 for what he did: goals and assists most of all, then saves, balls won and passes that arrived. */

@@ -13,14 +13,14 @@ import { DIFFICULTY_OFFSET, generateOpponent } from "@/lib/engine/opponent";
 import { randomSeed } from "@/lib/engine/rng";
 import { playMatch } from "@/lib/engine/simulate";
 import { buildTeamSheet } from "@/lib/engine/team-sheet";
-import { ENGINE_VERSION, type MatchInput, type MatchOrder, type MatchResult } from "@/lib/engine/types";
+import { ENGINE_VERSION, type MatchInput, type MatchOrder } from "@/lib/engine/types";
 import { toUserMessage } from "@/lib/errors";
 import { withRules } from "@/lib/game/league";
 import { levelForXp } from "@/lib/game/progression";
 import { homeBonus } from "@/lib/game/stadium";
 import { Tape } from "@/lib/play/controls";
 import { playTeam } from "@/lib/play/from-sheet";
-import { isFixture, longest, PLAY_VERSION, replay, reportOf, secondsOf, type Fixture, type Report } from "@/lib/play/record";
+import { isFixture, longest, PLAY_VERSION, replay, reportOf, resultPayload, secondsOf, type Fixture } from "@/lib/play/record";
 import { LENGTHS } from "@/lib/play/team";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient, getUserId } from "@/lib/supabase/server";
@@ -386,28 +386,4 @@ async function advance(userId: string, matchId: string, match: LiveRow, target: 
   }
   refresh(); // the top bar's coins/XP (masked on screen until the result is revealed)
   return { ok: true, done: true, segment: null };
-}
-
-function resultPayload(result: Pick<MatchResult, "score" | "events" | "stats" | "ratings" | "manOfTheMatch"> | Report, baseStats: Record<string, unknown>) {
-  return {
-    home_score: result.score.home,
-    away_score: result.score.away,
-    stats: {
-      ...baseStats,
-      home: result.stats.home,
-      away: result.stats.away,
-      ratings: result.ratings,
-      manOfTheMatch: result.manOfTheMatch,
-    },
-    events: result.events.map((e) => ({
-      minute: e.minute,
-      type: e.type,
-      side: e.side,
-      player_name: e.playerName,
-      assist_player_name: e.assistName,
-      ownership_id: e.playerId,
-      assist_ownership_id: e.assistId,
-      detail: e.detail,
-    })),
-  };
 }

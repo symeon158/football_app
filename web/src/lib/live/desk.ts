@@ -27,7 +27,9 @@ export const roomDesk = (room: string): OpenDesk => async (onMessage) => {
         resolve({
           // (Not while the connection is gone or being left: everything that matters is said again.)
           send: (event, data) => {
-            if (channel.state === "joined" && supabase.realtime.isConnected()) void channel.send({ type: "broadcast", event, payload: { data } });
+            if (channel.state !== "joined" || !supabase.realtime.isConnected()) return false;
+            void channel.send({ type: "broadcast", event, payload: { data } });
+            return true;
           },
           close,
         });

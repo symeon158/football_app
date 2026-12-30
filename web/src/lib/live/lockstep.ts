@@ -14,7 +14,7 @@
  */
 import type { Side } from "../match3d/director";
 import { TICK } from "../play/ball";
-import { IDLE, unpack } from "../play/controls";
+import { IDLE, Tape, unpack } from "../play/controls";
 import { PACE, type Game } from "../play/game";
 
 /** Steps per real second, and what one of them takes (milliseconds). */
@@ -79,6 +79,39 @@ export class Lockstep {
     this.delay = delay;
     // Nobody can have pressed anything for the first steps.
     for (let i = 0; i < delay; i++) this.mine.push(IDLE);
+  }
+
+  /** Goes on with a match of which everything pressed so far is known (this device had lost it). */
+  static resume(side: Side, delay: number, home: number[], away: number[]) {
+    const s = new Lockstep(side, 0), [mine, theirs] = side === "home" ? [home, away] : [away, home];
+    s.delay = delay;
+    for (const code of mine) s.mine.push(code);
+    for (const code of theirs) s.theirs.push(code);
+    s.turn = Math.min(mine.length, theirs.length);
+    s.confirmed = mine.length;
+    return s;
+  }
+  /** What both pressed (home, away) in a step that has been played. */
+  past(turn: number): [number, number] {
+    return this.side === "home" ? [this.mine[turn], this.theirs[turn]] : [this.theirs[turn], this.mine[turn]];
+  }
+  /** Everything both have pressed, for a device that has to begin anew. */
+  history(): { home: string; away: string } {
+    const write = (codes: number[]) => {
+      const tape = new Tape();
+      codes.forEach((code, i) => tape.record(i, code));
+      return tape.toString();
+    };
+    const mine = write(this.mine), theirs = write(this.theirs);
+    return this.side === "home" ? { home: mine, away: theirs } : { home: theirs, away: mine };
+  }
+  /** The other side is on a new page, with a new clock. */
+  renew(now: number) {
+    this.lastPacket = -1;
+    this.heard = null;
+    this.ahead = 0;
+    this.foreign.clear();
+    this.woke = now;
   }
 
   /** How fast to play right now (1 = normal). */

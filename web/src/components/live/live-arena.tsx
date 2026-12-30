@@ -1,6 +1,6 @@
 "use client";
 
-import { LogOut, Maximize, Minimize, RotateCcw } from "lucide-react";
+import { LogOut, Maximize, Minimize, Pause, Play, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
@@ -19,13 +19,26 @@ import { TICK } from "@/lib/play/ball";
 import { Game, PACE } from "@/lib/play/game";
 import { cn } from "@/lib/utils";
 
+import { ChatButton, ChatOverlay, type Talk } from "./chat";
+
 /** What the test wants to know about the line, and which way my footballer runs (metres per second, + = to the right). */
 export type Measured = LiveState & { turn: number; print: number; stalls: number; stalled: number; seconds: number; pictures: number; run: number };
 
+/** Everybody may stop the match so often, and for so long each time (seconds): the other one is waiting. */
+const PAUSES = 3, PAUSE = 60;
+
 /** One side of a live match on the screen. Both devices play the same match; this one shows it for its own user. */
-export default function LiveArena({ room, match, onAgain }: { room: Room; match: Extract<RoomState, { at: "match" }>; onAgain: () => void }) {
+export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; room: Room; match: Extract<RoomState, { at: "match" }>; onAgain: () => void }) {
   const { sync, fixture } = match;
-  const [game] = useState(() => new Game({ home: fixture.home, away: fixture.away, seed: fixture.seed, level: fixture.level, half: fixture.minutes * 30 * PACE, two: true, viewer: room.side }));
+  // (A page that comes back into a match plays what has been until then forward.)
+  const [game] = useState(() => {
+    const g = new Game({ home: fixture.home, away: fixture.away, seed: fixture.seed, level: fixture.level, half: fixture.minutes * 30 * PACE, two: true, viewer: room.side });
+    if (sync.turn > 0) g.start();
+    for (let i = 0; i < sync.turn; i++) g.step(...sync.past(i));
+    g.takeCues();
+    return g;
+  });
+  const [paused, setPaused] = useState(false), [pauses, setPauses] = useState(PAUSES), [chat, setChat] = useState(false);
   const [devices] = useState(() => new Devices(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys"));
   const [device, setDevice] = useState<Device>(devices.device);
   /** On phones and tablets nothing but the match is on the screen: no menus under the thumbs. */
@@ -36,7 +49,7 @@ export default function LiveArena({ room, match, onAgain }: { room: Room; match:
   const [wipe, setWipe] = useState(0);
   const [measured, setMeasured] = useState<Measured | null>(null);
   const sound = useSound();
-  const seen = useRef({ scene, left: 0, rest: 0, cuts: game.cuts, news: 0, shown: 0, stalls: 0, stalled: 0, waits: false, began: 0, pictures: 0 });
+  const seen = useRef({ scene, left: 0, rest: 0, cuts: game.cuts, news: game.news.id, shown: 0, stalls: 0, stalled: 0, waits: false, began: 0, pictures: 0 });
   const stamina = useRef<HTMLElement>(null), power = useRef<HTMLDivElement>(null), map = useRef<HTMLCanvasElement>(null);
   const teams: Teams = { homeTeam: fixture.home.name, awayTeam: fixture.away.name, homeColor: SERIES_COLORS[0], awayColor: SERIES_COLORS[1] };
 
@@ -47,11 +60,12 @@ export default function LiveArena({ room, match, onAgain }: { room: Room; match:
     if (view) {
       if (game.state === "line-up") {
         game.start();
-        was.began = now;
       }
+      was.began ||= now;
       was.pictures++;
       was.rest += Math.min(delta, 0.25) * PACE * sync.pace;
       let steps = 0, waits = false;
+      if (paused) was.rest = 0;
       while (was.rest >= TICK && game.state !== "over") {
         const both = sync.next(() => devices.read(), now);
         if (!both) {
@@ -100,17 +114,56 @@ export default function LiveArena({ room, match, onAgain }: { room: Room; match:
     }
   });
 
+  const pause = () => {
+    if (paused || pauses === 0 || scene.state === "over") return;
+    setPauses(pauses - 1);
+    setPaused(true);
+  };
+  const goOn = () => setPaused(false);
+
   useEffect(() => {
-    devices.serve(scene.state !== "over", { pause: () => {}, confirm: () => {} });
+    devices.serve(scene.state !== "over" && !paused, { pause: () => (paused ? goOn() : pause()), confirm: () => paused && goOn() });
   });
+  // Another tab or app, a phone call: the picture stops anyway, so the other one should know why.
+  useEffect(() => {
+    if (scene.state === "over") return;
+    const tell = () => {
+      if (document.hidden) setPaused(true);
+      room.setMood(document.hidden ? "away" : paused ? "paused" : "playing");
+    };
+    tell();
+    document.addEventListener("visibilitychange", tell);
+    return () => document.removeEventListener("visibilitychange", tell);
+  }, [room, paused, scene.state]);
+  // Nobody has to wait for ever.
+  useEffect(() => {
+    if (!paused) return;
+    const timer = setTimeout(() => setPaused(false), PAUSE * 1000);
+    return () => clearTimeout(timer);
+  }, [paused]);
+  // Enter opens the chat, as in other games.
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== "Enter" || e.repeat || (e.target instanceof HTMLElement && e.target.closest("button, a, input"))) return;
+      e.preventDefault();
+      setChat(true);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
   useEffect(() => devices.listen(setDevice), [devices]);
 
   const live = status.at === "live", over = scene.state === "over", labels = labelsFor(scene), hint = hintFor(scene), me = game.agents[scene.me];
   const face = scene.face >= 0 ? game.agents[scene.face] : null, mine = scene[room.side], theirs = room.side === "home" ? scene.away : scene.home;
-  const slow = !over && measured !== null && measured.waiting > 600, other = room.side === "home" ? fixture.away.name : fixture.home.name;
+  const waiting = over || paused ? 0 : (measured?.waiting ?? 0), { other } = talk;
+  const why = measured?.apart ? "The two devices no longer show the same match, so it can't go on."
+    : over || paused ? null
+      : match.them === "paused" ? `${other} has paused the match.`
+        : match.them === "away" ? `${other} is away for a moment.`
+          : waiting > 4000 ? `No connection to ${other}. Trying again…` : waiting > 600 ? `Waiting for ${other}…` : null;
   return (
     <section
-      ref={stage} aria-label="Match" data-state={scene.state} data-side={room.side} data-way={match.way} data-measured={JSON.stringify(measured)} data-score={`${scene.home}-${scene.away}`}
+      ref={stage} aria-label="Match" data-state={paused ? "paused" : scene.state} data-side={room.side} data-way={match.way} data-measured={JSON.stringify(measured)} data-score={`${scene.home}-${scene.away}`}
       className={cn("@container overflow-hidden bg-slate-950", alone ? "fixed inset-0 z-50 flex flex-col" : "relative rounded-2xl border [&:fullscreen]:rounded-none [&:fullscreen]:border-0")}
     >
       <div
@@ -134,14 +187,27 @@ export default function LiveArena({ room, match, onAgain }: { room: Room; match:
           </>
         )}
         <Banner news={over ? null : news} />
-        {(slow || measured?.apart) && (
+        {why && (
           <div role="status" className="absolute inset-x-0 top-1/2 z-10 mx-auto w-fit max-w-[90%] -translate-y-1/2 space-y-3 rounded-xl bg-slate-950/90 px-5 py-3 text-center text-sm font-bold text-white">
-            <p>{measured.apart ? "The two devices no longer show the same match, so it can't go on." : `Waiting for ${other}…`}</p>
-            {(measured.apart || measured.waiting > 8000) && <Button size="sm" variant="outline" onClick={onAgain}>Back to the waiting room</Button>}
+            <p>{why}</p>
+            {(measured?.apart || waiting > 10_000) && <Button size="sm" variant="outline" onClick={onAgain}>Leave the match</Button>}
           </div>
         )}
+        {paused && !over && (
+          <div role="dialog" aria-label="Paused" className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-3">
+            <div className="max-w-xs space-y-3 rounded-2xl border border-white/15 bg-slate-950/95 p-4 text-center text-sm text-white">
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">Paused</p>
+              <p>{other} is waiting. The match goes on by itself after a minute at the latest.</p>
+              <Button autoFocus className="w-full gap-2" onClick={goOn}><Play className="size-4" /> Go on</Button>
+            </div>
+          </div>
+        )}
+        <ChatOverlay talk={talk} open={chat} onOpen={setChat} keys={device !== "touch"} />
 
-        <div className="absolute right-2 top-2 z-10 flex gap-2">
+        {/* (Above the panels: a pause and full time are when people talk.) */}
+        <div className="absolute right-2 top-2 z-30 flex gap-2">
+          <ChatButton open={chat} onOpen={setChat} />
+          {!over && !paused && pauses > 0 && <button type="button" onClick={pause} aria-label={`Pause (${pauses} left)`} className="rounded-full bg-black/60 p-2 text-white hover:bg-black/75"><Pause className="size-4" /></button>}
           {full.can && (
             <button type="button" onClick={full.toggle} aria-label={full.full ? "Exit full screen" : "Full screen"} className="rounded-full bg-black/60 p-2 text-white hover:bg-black/75">
               {full.full ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
@@ -181,7 +247,7 @@ export default function LiveArena({ room, match, onAgain }: { room: Room; match:
       )}
       {!alone && (
         <p className={cn("px-3 py-2 text-xs tabular-nums text-white/70", !measured && "invisible")}>
-          You play towards the {room.side === "home" ? "right" : "left"} · {match.way === "direct" ? "direct line" : "over the server"} · button delay {Math.round(measured?.delay ?? 0)} ms
+          You play towards the {room.side === "home" ? "right" : "left"} · {match.way === "direct" ? "direct line" : "over the server"} · button delay {Math.round(measured?.delay ?? 0)} ms · P: pause · Enter: chat
         </p>
       )}
       <p className="sr-only" aria-live="polite">{`${fixture.home.name} ${scene.home}, ${fixture.away.name} ${scene.away}`}</p>

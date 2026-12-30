@@ -65,6 +65,7 @@ export class Devices {
     this.onDevice = onDevice;
     const down = (e: KeyboardEvent) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.target instanceof HTMLInputElement && e.target.type === "text") return; // (somebody is writing)
       if (e.code === "KeyP" || e.key === "Escape") {
         if (!e.repeat) this.wishes.pause();
         return;

@@ -3,7 +3,7 @@
 import { Check, Copy, Loader2, Share2 } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
-import { useEffect, useEffectEvent, useState, useSyncExternalStore, useTransition } from "react";
+import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, useTransition } from "react";
 
 import { closeLive } from "@/app/(game)/matches/live/actions";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,8 @@ import type { Way } from "@/lib/live/link";
 import { Room, type Ending, type RoomState } from "@/lib/live/room";
 import { cn } from "@/lib/utils";
 
+import { ChatPanel, type Line, type Talk } from "./chat";
+
 const LiveArena = dynamic(() => import("./live-arena"), { ssr: false });
 
 const WHY: Record<Ending, (other: string) => string> = {
@@ -21,6 +23,14 @@ const WHY: Record<Ending, (other: string) => string> = {
   version: () => "The game has just been updated. Reload this page, both of you.",
   server: () => "No connection to the server. Check your internet and try again.",
 };
+/** Whether this tab was in the middle of this match. It outlives loading the page again, but not the tab. */
+const mark = {
+  key: (id: string) => `live:${id}`,
+  is: (id: string) => { try { return sessionStorage.getItem(mark.key(id)) !== null; } catch { return false; } },
+  set: (id: string, playing: boolean) => { try { if (playing) sessionStorage.setItem(mark.key(id), "1"); else sessionStorage.removeItem(mark.key(id)); } catch { /* then a reload ends the match */ } },
+};
+/** So many lines of the chat are kept on the screen. */
+const LINES = 50;
 const dice = () => crypto.getRandomValues(new Uint32Array(1))[0];
 
 /** The waiting room of a live match, and then the match. Whoever comes back from a match starts here again. */
@@ -29,18 +39,30 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
   const [attempt, setAttempt] = useState(0);
   const [now, setNow] = useState<{ room: Room; state: RoomState } | null>(null);
   const { id, side, fixture } = data, other = (side === "home" ? data.guest : data.host) ?? data.invited ?? "your friend";
+  const [lines, setLines] = useState<Line[]>([]), [hidden, setHidden] = useState(false), count = useRef(0);
+  const add = (mine: boolean, text: string) => setLines((l) => [...l.slice(1 - LINES), { id: ++count.current, mine, text }]);
+  const heard = useEffectEvent((text: string) => add(false, text));
   const arrange = useEffectEvent((room: Room) => fixture && room.arrange(fixture));
 
   useEffect(() => {
     // (The first match has the dice of the server.)
-    const room: Room = new Room(side, { onState: (state) => setNow({ room, state }), onGuest: () => router.refresh(), dice: attempt ? dice : undefined, only });
+    const room: Room = new Room(side, {
+      onState: (state) => {
+        if (state.at === "match") mark.set(id, true);
+        else if (state.at === "ended") mark.set(id, false);
+        setNow({ room, state });
+      },
+      onGuest: () => router.refresh(), onOver: () => mark.set(id, false), onChat: heard,
+      back: attempt === 0 && mark.is(id), dice: attempt ? dice : undefined, only,
+    });
     arrange(room);
     void room.enter(roomDesk(id));
-    const bye = () => room.bye();
+    const bye = () => room.hide();
     window.addEventListener("pagehide", bye);
     return () => {
       window.removeEventListener("pagehide", bye);
       room.close();
+      mark.set(id, false); // (left on purpose: loading the page again does not come by here)
       setNow(null);
     };
   }, [id, side, attempt, only, router]);
@@ -51,12 +73,19 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
 
   const again = () => setAttempt((n) => n + 1);
   const state = now?.state;
-  if (now && state?.at === "match") return <LiveArena room={now.room} match={state} onAgain={again} />;
+  const say = (text: string) => {
+    const sent = now?.room.chat(text) ?? false;
+    if (sent) add(true, text.trim());
+    return sent;
+  };
+  const talk: Talk = { lines, say, other, hidden, hide: setHidden };
+  if (now && state?.at === "match") return <LiveArena room={now.room} match={state} talk={talk} onAgain={again} />;
   if (state?.at === "ended") {
     return (
       <div role="alert" className={cn(BOX, "space-y-4 text-center")}>
         <p className="font-semibold">{WHY[state.why](other)}</p>
         <Button onClick={() => (state.why === "version" ? window.location.reload() : again())}>{state.why === "version" ? "Reload the page" : "Back to the waiting room"}</Button>
+        {state.why === "left" && <div className="text-left"><ChatPanel talk={talk} /></div>}
       </div>
     );
   }
@@ -79,6 +108,7 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
           </p>
         </>
       )}
+      {fixture && <ChatPanel talk={talk} />}
       <p className="border-t pt-4 text-xs text-muted-foreground">
         {data.minutes} minutes{data.league ? ` · ${data.league.name}` : ""} · You play towards the {side === "home" ? "right" : "left"}. Live matches are just for fun for now: no coins, no records and no league points.
         For a fast match your two devices connect directly, which lets each see the other&apos;s internet (IP) address, so play with people you know.

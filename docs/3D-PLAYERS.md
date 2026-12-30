@@ -34,12 +34,12 @@ rebuild of the movements needs it. The game never loads that folder.
 |---|---|
 | `lib/match3d/director.ts` | Decides who runs where and when the ball is struck (never the result: that is the server's) |
 | `lib/match3d/playback.ts` | Feeds the match events to the director: line-up, kick-off, scenes, pace, no spoilers |
-| `lib/match3d/footballer.ts` | Turns "runs, kicks, dives" into a full-body pose: blended steps, planted feet, foot meets ball, eyes on the play, what the face shows |
-| `lib/match3d/motion.ts` | Skeleton, blending of movements, leg placement; one movement hands its momentum over to the next (`HandOver`, `Follow`) |
+| `lib/match3d/footballer.ts` | Turns "runs, kicks, dives" into a full-body pose: blended steps, planted feet, foot meets ball, eyes on the play, what the face shows; also sweat, grass stains and how far cloth and hair lag behind (`wear`) |
+| `lib/match3d/motion.ts` | Skeleton, blending of movements, leg placement; one movement hands its momentum over to the next (`HandOver`, `Follow`); a foot rolls up onto its toes when the leg gets too short (`rollUp`) |
 | `lib/match3d/meshopt.ts` | Unpacks `squad.bin` in plain JavaScript (the site's security rules allow no WebAssembly) |
 | `components/match/arena/squad.ts` | Loads this folder |
 | `components/match/arena/people.ts` | The players on the pitch: who has which face, and which of the three shapes is enough for their size in the picture |
-| `components/match/arena/looks.ts` | What they are made of: skin, eyes, mouth, hair, fluttering cloth |
+| `components/match/arena/looks.ts` | What they are made of: skin, eyes, mouth, hair, fluttering cloth, slim and strong builds, sweat and stains |
 | `components/match/arena/kits.ts` | Paints the kits: colours, crest, sponsor, seams, woven pattern, names and numbers |
 | `components/match/arena/grass.ts` | The pitch: mown bands, wear, lines, single blades near the camera, the rings under the players |
 | `components/match/arena/shade.ts` | Everybody's shadows on the grass, one for each floodlight |

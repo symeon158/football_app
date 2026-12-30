@@ -192,3 +192,21 @@ info.autoReset = false; // several passes make one picture
 if (Math.random() < 0.01) console.log("level", this.level, info.render.calls, "calls", info.render.triangles, "triangles", info.memory);
 info.reset();
 ```
+
+# Second round: movement and builds (30 December 2026)
+
+Same method: old and new side by side, taking turns (8 rounds of 45 pictures) in the same seeded match,
+Intel UHD, 1280 × 720, level 2. The knee and foot numbers come from 1,500 steps of that match, 22 players.
+[builds.jpg](screenshots/builds.jpg) shows different builds, with sweat and grass stains turned up as after a long match.
+
+| | Before | After |
+|---|---|---|
+| Knees that change their speed by more than 800°/s within a sixtieth of a second, per 1,000 | 28.4 | 5.3 |
+| Knees that twitch (more than 150°/s) while somebody stands or shuffles, per 1,000 | 85.5 | 54.6 |
+| Planted feet slip, 95 % stay below | 0.25 m/s | 0.27 m/s |
+| Working out everybody's pose | 1.0 ms | 1.3 ms |
+| Whole picture | 21.3 ms | 22.9 ms |
+
+- Slipping is counted from the moment a foot stands firm. New: that is 0.06 s after it touches the grass
+  (before, it was grabbed at once, and the knee jumped).
+- The match is the same: after 2,220 steps the ball lies at the same place in both, to the last digit.

@@ -74,7 +74,11 @@ export class Mixer {
     this.total = 0;
   }
 
-  /** Adds a clip at time `t` (seconds; loops wrap, others hold their ends) with weight `w`. */
+  /**
+   * Adds a clip at time `t` (seconds; loops wrap, others hold their ends) with weight `w`. Between
+   * two recorded frames it follows a curve through its neighbours: with straight lines every joint
+   * would change its speed with a tiny jerk, thirty times a second.
+   */
   add(clip: Clip, t: number, w: number, mirror = false) {
     if (w <= 1e-4) return;
     const n = clip.frames;
@@ -90,15 +94,18 @@ export class Mixer {
       b = Math.min(n - 1, a + 1);
     }
     f -= Math.floor(f);
+    const before = a > 0 ? a - 1 : clip.loop ? n - 1 : 0, after = b < n - 1 ? b + 1 : clip.loop ? 0 : n - 1;
+    const f2 = f * f, f3 = f2 * f;
+    const c0 = (-f3 + 2 * f2 - f) / 2, c1 = (3 * f3 - 5 * f2 + 2) / 2, c2 = (-3 * f3 + 4 * f2 + f) / 2, c3 = (f3 - f2) / 2;
     const { q, p } = this.out;
-    const r = clip.rot;
-    const wa = ((1 - f) * w) / 32767, wb = (f * w) / 32767;
+    const r = clip.rot, u = w / 32767;
+    const w0 = c0 * u, wa = c1 * u, wb = c2 * u, w3 = c3 * u;
     for (let k = 0; k < BONE_COUNT; k++) {
       const s = mirror ? OPPOSITE[k] : k;
-      const i = (a * BONE_COUNT + s) * 4, j = (b * BONE_COUNT + s) * 4;
-      const x = r[i] * wa + r[j] * wb;
-      let y = r[i + 1] * wa + r[j + 1] * wb, z = r[i + 2] * wa + r[j + 2] * wb;
-      const v = r[i + 3] * wa + r[j + 3] * wb;
+      const h = (before * BONE_COUNT + s) * 4, i = (a * BONE_COUNT + s) * 4, j = (b * BONE_COUNT + s) * 4, l = (after * BONE_COUNT + s) * 4;
+      const x = r[h] * w0 + r[i] * wa + r[j] * wb + r[l] * w3;
+      let y = r[h + 1] * w0 + r[i + 1] * wa + r[j + 1] * wb + r[l + 1] * w3, z = r[h + 2] * w0 + r[i + 2] * wa + r[j + 2] * wb + r[l + 2] * w3;
+      const v = r[h + 3] * w0 + r[i + 3] * wa + r[j + 3] * wb + r[l + 3] * w3;
       if (mirror) {
         y = -y;
         z = -z;
@@ -110,10 +117,10 @@ export class Mixer {
       q[o + 2] += z * sign;
       q[o + 3] += v * sign;
     }
-    const px = clip.pos[a * 3] * (1 - f) + clip.pos[b * 3] * f;
-    p[0] += (mirror ? -px : px) * w;
-    p[1] += (clip.pos[a * 3 + 1] * (1 - f) + clip.pos[b * 3 + 1] * f) * w;
-    p[2] += (clip.pos[a * 3 + 2] * (1 - f) + clip.pos[b * 3 + 2] * f) * w;
+    for (let k = 0; k < 3; k++) {
+      const at = clip.pos[before * 3 + k] * c0 + clip.pos[a * 3 + k] * c1 + clip.pos[b * 3 + k] * c2 + clip.pos[after * 3 + k] * c3;
+      p[k] += (k === 0 && mirror ? -at : at) * w;
+    }
     this.total += w;
   }
 
@@ -292,6 +299,17 @@ function limit(v: Float32Array, o: number, most: number) {
 
 /* ------------------------------------------------------------- skeleton */
 
+/**
+ * How much longer a leg gets when it should get longer by `more` and has `room` until it is nearly
+ * straight. The last bit comes slower and slower: close to straight, a centimetre at the foot is
+ * many degrees at the knee, and the leg would snap.
+ */
+function stretched(more: number, room: number) {
+  if (room < 1e-4) return 0;
+  const k = more / room;
+  return more / Math.cbrt(1 + k * k * k);
+}
+
 /** The skeleton's joints, and the pose worked out to positions ("forward kinematics"). */
 export class Skeleton {
   /** Joint offsets from their parents. */
@@ -366,6 +384,48 @@ export class Skeleton {
     this.bend(pose, side === "L" ? B.thighL : B.thighR, target);
   }
 
+  /**
+   * The body has moved on and the leg is getting too short for a foot that still stands: he rolls up
+   * onto the ball of the foot, which stays where it is. Changes `ankle` to where it is then, and
+   * returns how far he is up (radians): at least `least`, and `most` if the leg needs it.
+   */
+  rollUp(pose: Pose, side: "L" | "R", ankle: Vec3, least: number, most: number) {
+    const hip = side === "L" ? B.thighL : B.thighR, foot = hip + 2, h = this.position(hip), a = this.position(foot), t = this.position(foot + 1);
+    const o = this.offset, k = (hip + 1) * 3, m = foot * 3;
+    const reach = 0.97 * (Math.hypot(o[k], o[k + 1], o[k + 2]) + Math.hypot(o[m], o[m + 1], o[m + 2]));
+    // From the ball of the foot to the ankle; the axis runs through the ball, across the foot.
+    let y = a[1] - t[1], back = Math.hypot(a[0] - t[0], a[2] - t[2]);
+    if (back < 0.03) return 0;
+    const fx = (t[0] - a[0]) / back, fz = (t[2] - a[2]) / back;
+    const bx = ankle[0] + fx * back, by = ankle[1] - y, bz = ankle[2] + fz * back; // the ball, once the foot is in place
+    let angle = least;
+    if (least > 0) {
+      const c = Math.cos(least), s = Math.sin(least), was = back;
+      back = was * c - y * s;
+      y = y * c + was * s;
+    }
+    for (let i = 0; most > least && i < 3; i++) {
+      const ux = h[0] - (bx - fx * back), uy = h[1] - (by + y), uz = h[2] - (bz - fz * back), far = Math.hypot(ux, uy, uz);
+      if (far <= reach && i === 0) break;
+      // Turning on: the ankle goes up by `back` and forward by `y` for every radian.
+      const gain = (back * uy + y * (fx * ux + fz * uz)) / far;
+      if (gain < 0.02) break;
+      const more = Math.max(least - angle, Math.min(most - angle, (far - reach) / gain)), c = Math.cos(more), s = Math.sin(more), was = back;
+      angle += more;
+      back = was * c - y * s;
+      y = y * c + was * s;
+    }
+    if (angle < 1e-3) return 0;
+    this.turn(pose, foot, axisAngle(fz, 0, -fx, angle));
+    this.solve(pose, foot);
+    this.turn(pose, foot + 1, axisAngle(fz, 0, -fx, -angle)); // the toes stay flat on the grass
+    this.solve(pose, foot);
+    ankle[0] = bx - fx * back;
+    ankle[1] = by + y;
+    ankle[2] = bz - fz * back;
+    return angle;
+  }
+
   /** The same for a hand: the arm bends (or stretches) until the wrist is there. */
   grasp(pose: Pose, side: "L" | "R", target: Vec3) {
     this.bend(pose, side === "L" ? B.armL : B.armR, target);
@@ -377,7 +437,8 @@ export class Skeleton {
     const keep: Quat = [this.wq[foot * 4], this.wq[foot * 4 + 1], this.wq[foot * 4 + 2], this.wq[foot * 4 + 3]];
     const a = Math.hypot(K[0] - A[0], K[1] - A[1], K[2] - A[2]), b = Math.hypot(F[0] - K[0], F[1] - K[1], F[2] - K[2]);
     const want = Math.hypot(target[0] - A[0], target[1] - A[1], target[2] - A[2]);
-    const d = Math.max(Math.abs(a - b) + 0.02, Math.min((a + b) * 0.998, want));
+    const has = Math.hypot(F[0] - A[0], F[1] - A[1], F[2] - A[2]);
+    const d = Math.max(Math.abs(a - b) + 0.02, want > has ? has + stretched(want - has, (a + b) * 0.985 - has) : want);
     // Knee: open or close it until the hip–ankle distance is right.
     const u = unit([A[0] - K[0], A[1] - K[1], A[2] - K[2]]), v = unit([F[0] - K[0], F[1] - K[1], F[2] - K[2]]);
     let axis: Vec3 = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];

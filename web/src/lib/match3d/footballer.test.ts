@@ -95,6 +95,20 @@ describe("footballers' movement", () => {
     expect(snaps / samples).toBeLessThan(0.00005);
   }, 60_000);
 
+  it("a match leaves its marks: sweat from running, and shirts that swing but stay on the body", () => {
+    const { d, men, step } = match();
+    let swing = 0;
+    for (let i = 0; i < 60 * 10; i++) {
+      step(Math.floor(i / 400) % 2 ? "away" : "home");
+      for (const m of men) swing = Math.max(swing, Math.hypot(...m.wear.sway));
+    }
+    const sweat = d.agents.map((a, i) => (a.isKeeper ? 0 : men[i].wear.sweat));
+    expect(Math.max(...sweat)).toBeGreaterThan(0.005);
+    expect(Math.max(...sweat)).toBeLessThan(0.2); // ten seconds are not a match
+    expect(swing).toBeGreaterThan(0.01);
+    expect(swing).toBeLessThanOrEqual(0.0601);
+  });
+
   it("the teams stand at ease in the line-up from the first moment, arms at their sides, not all alike", () => {
     const { d, men } = match();
     d.lineUp();

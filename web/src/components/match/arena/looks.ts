@@ -25,7 +25,7 @@ const SKIN_LIGHT = THREE.ShaderChunk.lights_physical_pars_fragment
 
 const colour = (hex: string) => new THREE.Color(hex);
 
-export type BodyLook = { kit: Kit; kitMap: THREE.Texture; prints: THREE.Texture | null; cell: number; skin: THREE.Color; boots: string };
+export type BodyLook = { kit: Kit; kitMap: THREE.Texture; prints: THREE.Texture | null; cell: number; skin: THREE.Color; boots: string; /** Slim (negative) or strong: metres of muscle. */ build?: number };
 
 /** What changes about a body during the match. */
 export type BodyControls = {
@@ -33,7 +33,24 @@ export type BodyControls = {
   skin: (c: THREE.Color) => void;
   /** Seconds of flutter so far, and how strong it is (metres). */
   flow: THREE.Vector2;
+  /** How far loose cloth hangs behind the body (metres). */
+  sway: THREE.Vector3;
+  /** Sweat, and grass stains (0–1). */
+  worn: THREE.Vector2;
 };
+
+/** Soft noise in space (0–1), for everything that must not look even. */
+const NOISE = `
+  float grain(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+  float curls(vec3 p) {
+    vec3 i = floor(p), f = fract(p);
+    f = f * f * (3. - 2. * f);
+    vec2 o = vec2(0., 1.);
+    vec4 a = vec4(grain(i), grain(i + o.yxx), grain(i + o.xyx), grain(i + o.yyx)), b = vec4(grain(i + o.xxy), grain(i + o.yxy), grain(i + o.xyy), grain(i + 1.));
+    a = mix(a, b, f.z);
+    a.xy = mix(a.xz, a.yw, f.x);
+    return mix(a.x, a.y, f.y);
+  }`;
 
 /** The body: skin in the player's own tone, the kit, name and number, boots, gloves. */
 export function bodyMaterial(squad: Squad, look: BodyLook): THREE.MeshStandardMaterial {
@@ -54,8 +71,11 @@ export function bodyMaterial(squad: Squad, look: BodyLook): THREE.MeshStandardMa
     uGloves: { value: colour(kit.gloves ?? "#000000") },
     uLong: { value: new THREE.Vector2(kit.sleeves ? 1 : 0, kit.gloves ? 1 : 0) },
     uFlow: { value: new THREE.Vector2() },
+    uSway: { value: new THREE.Vector3() },
+    uWorn: { value: new THREE.Vector2() },
+    uBuild: { value: look.build ?? 0 },
   };
-  const controls: BodyControls = { skin: (c) => void uniforms.uSkin.value.setRGB(c.r / s.r, c.g / s.g, c.b / s.b), flow: uniforms.uFlow.value };
+  const controls: BodyControls = { skin: (c) => void uniforms.uSkin.value.setRGB(c.r / s.r, c.g / s.g, c.b / s.b), flow: uniforms.uFlow.value, sway: uniforms.uSway.value, worn: uniforms.uWorn.value };
   controls.skin(look.skin);
   m.userData = controls;
   m.onBeforeCompile = (sh) => {
@@ -64,6 +84,9 @@ export function bodyMaterial(squad: Squad, look: BodyLook): THREE.MeshStandardMa
       .replace("#include <common>", `#include <common>
         attribute float zone;
         uniform vec2 uFlow;
+        uniform vec3 uSway;
+        uniform float uBuild;
+        varying vec3 vAt;
         varying float vZone, vRipple;
         varying vec2 vArm;
         float isBone(float a, float b) { vec4 d = step(abs(skinIndex - a), vec4(.5)) + step(abs(skinIndex - b), vec4(.5)); return dot(d, skinWeight); }`)
@@ -71,18 +94,29 @@ export function bodyMaterial(squad: Squad, look: BodyLook): THREE.MeshStandardMa
         vZone = zone;
         vArm.y = isBone(${B.handL}., ${B.handR}.);
         vArm.x = vArm.y + isBone(${B.foreL}., ${B.foreR}.) + isBone(${B.armL}., ${B.armR}.);
+        vAt = position;
+        // Nobody is built like the next man: shoulders, chest, arms and legs (not neck, hands and feet).
+        float trunk = isBone(${B.pelvis}., ${B.spine}.) + isBone(${B.spine1}., ${B.chest}.) + isBone(${B.clavL}., ${B.clavR}.);
+        float muscle = trunk * smoothstep(1.47, 1.36, position.y) + isBone(${B.armL}., ${B.armR}.) + .55 * isBone(${B.foreL}., ${B.foreR}.) + isBone(${B.thighL}., ${B.thighR}.) + .6 * isBone(${B.calfL}., ${B.calfR}.);
+        transformed += normal * uBuild * muscle;
         // Loose cloth flutters: the lower half of the shirt, the sleeves and the legs of the shorts.
         vRipple = 0.;
         if (zone > .5 && zone < 2.5) {
           float loose = zone < 1.5 ? max(smoothstep(1.34, 1.02, position.y), .7 * smoothstep(.2, .3, abs(position.x))) : smoothstep(.86, .56, position.y);
           float a = position.y * 27. + position.x * 13. - uFlow.x * 12., b = position.y * 15. - position.z * 24. + uFlow.x * 17.;
           transformed += normal * (sin(a) * .6 + sin(b) * .4) * loose * uFlow.y;
+          // It lags behind the body, but never through it.
+          vec3 lag = uSway * loose * (zone < 1.5 ? .5 : .6);
+          transformed += lag - normal * min(0., dot(lag, normal));
           vRipple = (cos(a) * 16. + cos(b) * 6.) * loose * uFlow.y;
         }`);
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", `#include <common>
+        varying vec3 vAt;
         varying float vZone, vRipple;
         varying vec2 vArm;
+        uniform vec2 uWorn;
+        ${NOISE}
         uniform sampler2D uKit, uPrint;
         uniform vec4 uPrintCell;
         uniform float uPrintOn;
@@ -101,7 +135,7 @@ export function bodyMaterial(squad: Squad, look: BodyLook): THREE.MeshStandardMa
           diffuseColor.rgb = mix(diffuseColor.rgb, uGloves * mix(1., shade, .55), glove);
           gCloth = max(sleeve, glove);
           gSkin = 1. - gCloth;
-          gRough = mix(.54, .85, gCloth);
+          gRough = mix(.54 - .17 * uWorn.x, .85, gCloth);
         } else if (vZone < 3.5) {
           vec3 cloth = texture2D(uKit, vMapUv).rgb;
           if (uPrintOn > .5) {
@@ -130,6 +164,18 @@ export function bodyMaterial(squad: Squad, look: BodyLook): THREE.MeshStandardMa
         } else {
           diffuseColor.rgb *= uBoots;
           gRough = .36;
+        }
+        // Sweat darkens the shirt on the chest, along the spine and under the arms.
+        if (vZone > .5 && vZone < 1.5 && uWorn.x > .05) {
+          float wet = smoothstep(.15, .02, abs(vAt.x)) * smoothstep(1.0, 1.32, vAt.y) + smoothstep(.1, .0, distance(vec2(abs(vAt.x), vAt.y), vec2(.19, 1.3)));
+          diffuseColor.rgb *= 1. - .3 * uWorn.x * smoothstep(.35, .75, wet * (.55 + .6 * curls(vAt * 26.)));
+        }
+        // Grass and earth from sliding: hip, knees and shins, one side more than the other.
+        if (uWorn.y > .02 && vAt.y < 1.2 && vAt.y > .1) {
+          float low = smoothstep(1.15, .85, vAt.y) * (vAt.x > 0. ? 1. : .55);
+          float smear = curls(vec3(vAt.x * 11., vAt.y * 6., vAt.z * 11.)) * .7 + curls(vAt * 90.) * .3;
+          float stain = low * smoothstep(.8 - .3 * uWorn.y, .9 - .25 * uWorn.y, smear);
+          diffuseColor.rgb = diffuseColor.rgb * mix(vec3(1.), vec3(.42, .5, .16), stain) + vec3(.012, .013, .003) * stain;
         }`)
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = gRough;")
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
@@ -142,7 +188,7 @@ export function bodyMaterial(squad: Squad, look: BodyLook): THREE.MeshStandardMa
         ${SKIN_SHADE}
         reflectedLight.indirectDiffuse += diffuseColor.rgb * gCloth * .22 * pow(1. - saturate(dot(geometryNormal, geometryViewDir)), 3.);`);
   };
-  m.customProgramCacheKey = () => "footballer-body-4";
+  m.customProgramCacheKey = () => "footballer-body-5";
   return m;
 }
 
@@ -175,16 +221,7 @@ const headUp = (vertex: string) => vertex.replace("#include <common>", "#include
 /** Even black hair is not black: light gets in between the curls and out again. `curly` gives dark hair (`dark` 0–1) its grain, from `at` (metres on the head); `blur`: how coarse the picture is there. */
 const CURLS = `
   float gCurl = .5;
-  float grain(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-  float curls(vec3 p) {
-    vec3 i = floor(p), f = fract(p);
-    f = f * f * (3. - 2. * f);
-    vec2 o = vec2(0., 1.);
-    vec4 a = vec4(grain(i), grain(i + o.yxx), grain(i + o.xyx), grain(i + o.yyx)), b = vec4(grain(i + o.xxy), grain(i + o.yxy), grain(i + o.xyy), grain(i + 1.));
-    a = mix(a, b, f.z);
-    a.xy = mix(a.xz, a.yw, f.x);
-    return mix(a.x, a.y, f.y);
-  }
+  ${NOISE}
   vec3 curly(vec3 colour, float dark, vec3 at, float blur) {
     if (dark < .01) return colour;
     gCurl = mix(.5, curls(at * 230.) * .6 + curls(at * 100.) * .4, dark * clamp(1.6 - blur * .35, 0., 1.));
@@ -194,8 +231,11 @@ const CURLS = `
 /** Hair cards: cut out, seen from both sides, lit as one soft volume, darker towards the inside. At the roots, where a card is cut off straight, it gets dark and ragged. */
 export function hairMaterial(map: THREE.Texture): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ map, color: "#d8d4d0", alphaTest: 0.5, alphaToCoverage: true, side: THREE.DoubleSide, roughness: 1, envMapIntensity: 0.3 });
+  const sway = { value: new THREE.Vector3() };
+  m.userData = { sway: sway.value };
   m.onBeforeCompile = (sh) => {
-    sh.vertexShader = headUp(sh.vertexShader).replace("#include <common>", "#include <common>\nattribute float brow; // here: 1 where a card is cut off\nvarying float vCut;\nvarying vec3 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt = position;\nvCut = brow;");
+    sh.uniforms.uSway = sway;
+    sh.vertexShader = headUp(sh.vertexShader).replace("#include <common>", "#include <common>\nattribute float brow; // here: 1 where a card is cut off\nuniform vec3 uSway;\nvarying float vCut;\nvarying vec3 vAt;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvAt = position;\nvCut = brow;\n// Long hair swings: the further from the scalp, the more.\ntransformed += uSway * 1.1 * smoothstep(.11, .24, distance(position, vec3(0., 1.68, .02)));");
     sh.fragmentShader = sh.fragmentShader
       .replace("#include <common>", `#include <common>
         varying float vCut;
@@ -218,7 +258,7 @@ export function hairMaterial(map: THREE.Texture): THREE.MeshStandardMaterial {
       .replace("#include <lights_fragment_begin>", THROUGH(".6"))
       .replace("#include <lights_fragment_end>", STRANDS("(1. - .7 * vCut)"));
   };
-  m.customProgramCacheKey = () => "footballer-hair-10";
+  m.customProgramCacheKey = () => "footballer-hair-11";
   return m;
 }
 
@@ -230,7 +270,7 @@ const EYE = "vec2(.262, .932)", LIPS = "vec2(.5, .402)", NOSE = "vec2(.5, .3)", 
 const EYE_TURN = 0.034;
 
 /** What changes about a face during the match: where the eyes look (on the texture) and how far the lids are closed; the mouth, a smile, the eyebrows. */
-export type FaceControls = { eyes: THREE.Vector3; mood: THREE.Vector3 };
+export type FaceControls = { eyes: THREE.Vector3; mood: THREE.Vector3; /** x: sweat (0–1). */ worn: THREE.Vector2 };
 export function setFace(to: FaceControls, f: Face) {
   to.eyes.set(Math.sin(f.yaw) * EYE_TURN, Math.sin(f.pitch) * EYE_TURN, f.lid);
   to.mood.set(f.mouth, f.smile, f.brow);
@@ -254,13 +294,13 @@ const MUSCLES = `#include <begin_vertex>
 /** Skin has a soft shine, most of it on the nose, forehead and lips; eyes are wet; the dark hair painted on the same picture shines along its strands. */
 function faceMaterial(h: Head) {
   const m = new THREE.MeshStandardMaterial({ map: h.map, normalMap: h.normal, normalScale: new THREE.Vector2(1.3, -1.3), roughness: 0.6 });
-  const uniforms = { uEyes: { value: new THREE.Vector3() }, uMood: { value: new THREE.Vector3() } }, controls: FaceControls = { eyes: uniforms.uEyes.value, mood: uniforms.uMood.value };
+  const uniforms = { uEyes: { value: new THREE.Vector3() }, uMood: { value: new THREE.Vector3() }, uWorn: { value: new THREE.Vector2() } }, controls: FaceControls = { eyes: uniforms.uEyes.value, mood: uniforms.uMood.value, worn: uniforms.uWorn.value };
   m.userData = controls;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = headUp(sh.vertexShader).replace("#include <common>", "#include <common>\nattribute float zone, brow;\nuniform vec3 uMood;\nvarying float vDeep;\nvarying vec3 vAt, vRound;").replace("#include <begin_vertex>", MUSCLES);
     sh.fragmentShader = sh.fragmentShader
-      .replace("#include <common>", "#include <common>\nvarying vec3 vHeadUp;\nvarying float vDeep;\nvarying vec3 vAt, vRound;\nuniform vec3 uEyes;\nfloat gSkin = 0., gFace = 1., gEye = 0., gMouth = 0.;" + CURLS)
+      .replace("#include <common>", "#include <common>\nvarying vec3 vHeadUp;\nvarying float vDeep;\nvarying vec3 vAt, vRound;\nuniform vec3 uEyes;\nuniform vec2 uWorn;\nfloat gSkin = 0., gFace = 1., gEye = 0., gMouth = 0.;" + CURLS)
       .replace("#include <lights_physical_pars_fragment>", SKIN_LIGHT)
       .replace("#include <map_fragment>", `
         vec2 eye = vMapUv - ${EYE}; // on the eyeball: to his left, and downwards
@@ -287,7 +327,7 @@ function faceMaterial(h: Head) {
         }
         gSkin = gFace * (1. - gMouth) * (1. - ball) + lid;`)
       .replace("#include <roughnessmap_fragment>", `vec2 lips = (vMapUv - ${LIPS}) / vec2(.05, .014), nose = (vMapUv - ${NOSE}) / vec2(.05, .15);
-        float skin = roughness - .1 * exp(-dot(nose, nose)) - .2 * exp(-dot(lips, lips));
+        float skin = roughness - .15 * uWorn.x - .1 * exp(-dot(nose, nose)) - .2 * exp(-dot(lips, lips));
         float roughnessFactor = mix(mix(1., skin, gFace), .09, gEye);`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
         normal = normalize(mix(normal, nonPerturbedNormal, gEye));
@@ -302,7 +342,7 @@ function faceMaterial(h: Head) {
       .replace("#include <opaque_fragment>", `outgoingLight *= mix(1., .82, gEye) * mix(1., .6, gMouth);
         #include <opaque_fragment>`);
   };
-  m.customProgramCacheKey = () => "footballer-face-12";
+  m.customProgramCacheKey = () => "footballer-face-13";
   return m;
 }
 

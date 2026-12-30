@@ -70,14 +70,20 @@ const TAU = Math.PI * 2;
 /** Height of the heel's edge when standing. */
 const HEEL_Y = 0.012;
 /** A small step on the spot (turning, shuffling), and the quick one of a foot that cannot stay where it is in a sharp turn: seconds. */
-const STEP = 0.24, QUICK = 0.13;
+const STEP = 0.24, QUICK = 0.15;
+/** How briskly a foot that lifts off swings back into its own movement. */
+const RELEASE = 17;
+/** A foot does not stop dead as it touches the grass: seconds until it stands firm. */
+const LANDING = 0.06;
+/** As far as a foot rolls up onto its toes (radians). */
+const ROLL = 0.75;
 /** The leg starts reaching for the ball this long before the touch, and is back in its stride this long after it (seconds). */
 const LEAD = 0.17, AFTER = 0.16;
 /** Where in a stride a foot comes through in front of the body (the left one; the right one half a stride later). */
 const THROUGH = 0.88;
 /** From the middle of the ball to the middle of a boot that touches it (metres). */
 const BOOT = 0.15;
-const newFoot = () => ({ on: false, toe: false, x: 0, z: 0, dx: 0, dz: 0, step: 0, span: STEP, sx: 0, sz: 0 });
+const newFoot = () => ({ on: false, toe: false, x: 0, z: 0, dx: 0, dz: 0, vx: 0, vz: 0, step: 0, grip: 0, roll: 0, span: STEP, sx: 0, sz: 0 });
 
 type Action = {
   kind: string; clip: Clip; t: number; rate: number; mirror: boolean; end: number; foot: "L" | "R" | null;
@@ -119,6 +125,8 @@ export class Footballer {
   private lastV = { x: 0, z: 0 };
   /** 1 = standing still, 0 = on the move. */
   private standing = 1;
+  /** How far he has got going (0–1): shuffling a hand's breadth is no reason to start running. */
+  private readonly going = new Follow();
   private warp = 0;
   private side = 1;
   // Resting: which calm movement, and for how long.
@@ -162,6 +170,9 @@ export class Footballer {
   private lead: Lead | null = null;
   /** Full strides per second right now. */
   private cadence = 0;
+  /** What a match does to him: sweat and grass on the kit (0–1), and how far loose cloth and hair hang behind the body (metres, his own space). */
+  readonly wear = { sweat: 0, grass: 0, sway: [0, 0, 0] };
+  private hang: { at: number[]; was: number[]; v: number[] } | null = null;
   /** Seconds left of a chest control, and how far into the movement he is (0–1). */
   private chest = 0;
   private chestW = 0;
@@ -178,7 +189,7 @@ export class Footballer {
     // Everybody starts somewhere else in each list of movements (11 fits none of the lists' lengths).
     this.uses = agent.index * 11 + (agent.side === "home" ? 0 : 3);
     const own = (k: number) => chance(agent.seed + k) - 0.5;
-    this.style = { arms: 0.04 + own(1) * 0.16, elbows: own(2) * 0.4, trunk: own(3) * 0.1, stride: 1 + own(4) * 0.08, chin: own(5) * 0.12 };
+    this.style = { arms: own(1) * 0.12, elbows: own(2) * 0.4, trunk: own(3) * 0.1, stride: 1 + own(4) * 0.08, chin: own(5) * 0.12 };
     this.breath = agent.seed;
     this.next.n = Math.floor(agent.seed * 100);
     this.next.glance = 1 + chance(agent.seed) * 5;
@@ -274,7 +285,38 @@ export class Footballer {
     this.meetBall(s);
     this.save(s);
     this.hold(s);
+    this.wearOut(dt);
     this.started = true;
+  }
+
+  /**
+   * Shirt, shorts and loose hair hang on the body and lag behind it: a weight on a spring that
+   * follows the chest. And a match leaves its marks: sweat from running, grass from sliding.
+   */
+  private wearOut(dt: number) {
+    const { wear, skeleton: { wp } } = this, o = B.chest * 3, at = this.toWorld(wp[o], wp[o + 2]);
+    const to = [at.x, wp[o + 1] * this.size, at.z];
+    if (!this.hang) this.hang = { at: [...to], was: to, v: [0, 0, 0] };
+    const h = this.hang, n = Math.max(1, Math.ceil(dt * 60)), d = dt / n;
+    if (dt > 0) {
+      for (let k = 0; k < 3; k++) {
+        const speed = (to[k] - h.was[k]) / dt;
+        for (let i = 1; i <= n; i++) {
+          const goal = h.was[k] + ((to[k] - h.was[k]) * i) / n;
+          h.v[k] += ((goal - h.at[k]) * 260 + (speed - h.v[k]) * 11) * d;
+          h.at[k] += h.v[k] * d;
+        }
+      }
+      h.was = to;
+      const run = Math.hypot(this.agent.vel.x, this.agent.vel.z) / 7;
+      wear.sweat += (1 - wear.sweat) * (1 - Math.exp((-dt * run * run) / 130));
+    }
+    const x = h.at[0] - to[0], z = h.at[2] - to[2], c = Math.cos(this.root.yaw), s = Math.sin(this.root.yaw);
+    const l = Math.max(1, Math.hypot(x, h.at[1] - to[1], z) / 0.06);
+    wear.sway[0] = (x * c - z * s) / l;
+    wear.sway[1] = (h.at[1] - to[1]) / l;
+    wear.sway[2] = (z * c + x * s) / l;
+    if (dt > 0 && wp[B.pelvis * 3 + 1] < 0.45) wear.grass = Math.min(1, wear.grass + dt * 0.55);
   }
 
   /** The movement as it is, or was `ago` seconds before, with everything that is added by hand. */
@@ -303,8 +345,10 @@ export class Footballer {
     this.overhead = s.ball.held && s.onBall && !this.agent.isKeeper ? 1 : 0;
     this.chest = this.chestW = 0;
     this.shift.x = this.shift.z = 0;
+    this.going.set(smooth(0.2, 1.1, Math.hypot(this.agent.vel.x, this.agent.vel.z)));
+    this.hang = null;
     for (const f of [...Object.values(this.tilt), this.look.w, this.look.yaw, this.look.pitch]) f.set(0);
-    for (const f of [this.feet.L, this.feet.R]) Object.assign(f, { on: false, dx: 0, dz: 0, step: 0 });
+    for (const f of [this.feet.L, this.feet.R]) Object.assign(f, { on: false, dx: 0, dz: 0, vx: 0, vz: 0, step: 0, grip: 0, roll: 0 });
   }
 
   private velocity(dt: number, cut: boolean) {
@@ -437,9 +481,7 @@ export class Footballer {
   private moving(dt: number, s: Surroundings) {
     const v = Math.hypot(this.vf, this.vl);
     const layers = this.layers;
-    // Turning on the spot still needs small steps.
-    const turning = 0;
-    const go = smooth(0.12, 1.0, v + turning);
+    const go = clamp(this.going.to(smooth(0.2, 1.1, v), 16, dt), 0, 1);
     this.standing += ((1 - go) - this.standing) * (1 - Math.exp(-dt * 12));
 
     // Which gaits, by direction and speed. Fast running always uses the forward gaits (the hips turn
@@ -547,6 +589,10 @@ export class Footballer {
     turn(out, B.armL, 0, 0, 1, wide + Math.max(0, out_ + curve));
     turn(out, B.armR, 0, 0, 1, -wide - Math.max(0, out_ - curve));
     if (go < 0.02) return;
+    // The recorded runners keep their arms far back; a sprinter drives them forward as well.
+    const drive = -0.3 * go * smooth(2.5, 6.5, this.vf);
+    turn(out, B.armL, 1, 0, 0, drive);
+    turn(out, B.armR, 1, 0, 0, drive);
     for (const b of [B.foreL, B.foreR]) turn(out, b, 1, 0, 0, (style.elbows + out_ * 0.5) * go);
     for (const b of [B.spine, B.spine1]) turn(out, b, 1, 0, 0, style.trunk * 0.5 * go);
   }
@@ -604,12 +650,12 @@ export class Footballer {
     const c = Math.cos(facing), n = Math.sin(facing);
     const af = this.ax * c - this.az * n, al = -this.ax * n - this.az * c;
     const k = (1 - this.kneel) * (this.action ? (this.action.kind === "kick" ? 0.4 : 0) : 1);
-    const hard = smooth(3, 11, Math.max(-af, Math.abs(al), af * 0.6)) * k * (this.action ? 0 : 1);
+    const hard = smooth(4, 12, Math.max(-af, Math.abs(al), af * 0.6)) * k * (this.action ? 0 : 1);
     if (!cut) {
       tilt.pitch.to(clamp(af * 0.024, -0.17, 0.2) * k, 13, dt);
       tilt.roll.to(clamp(al * 0.034, -0.27, 0.27) * k, 13, dt);
       tilt.sink.to(0.06 * hard, 12, dt);
-      tilt.arms.to(0.5 * hard, 9, dt);
+      tilt.arms.to(0.34 * hard * hard, 9, dt);
     }
     const pitch = tilt.pitch.at, roll = tilt.roll.at;
     if (Math.abs(pitch) + Math.abs(roll) < 1e-3) return;
@@ -759,7 +805,7 @@ export class Footballer {
    */
   private plantFeet(dt: number, cut: boolean) {
     if (this.kneel > 0.05 || ["tackle", "fall", "dive"].includes(this.action?.kind ?? "")) {
-      for (const f of [this.feet.L, this.feet.R]) Object.assign(f, { on: false, dx: 0, dz: 0, step: 0 });
+      for (const f of [this.feet.L, this.feet.R]) Object.assign(f, { on: false, dx: 0, dz: 0, vx: 0, vz: 0, step: 0, grip: 0, roll: 0 });
       this.liftOut();
       return;
     }
@@ -774,7 +820,7 @@ export class Footballer {
       const f = this.feet[S];
       if (this.lead?.foot === S && Math.abs(this.lead.t) < 0.1) {
         // On its way to the ball: it carries no weight now.
-        Object.assign(f, { on: false, dx: 0, dz: 0, step: 0 });
+        Object.assign(f, { on: false, dx: 0, dz: 0, vx: 0, vz: 0, step: 0, grip: 0, roll: 0 });
         continue;
       }
       const ankle = this.skeleton.position(S === "L" ? B.footL : B.footR);
@@ -785,6 +831,7 @@ export class Footballer {
       const p = toe ? ball : heel;
       const at = this.toWorld(p[0], p[2]);
       let lift = 0;
+      const wasX = f.dx, wasZ = f.dz;
       if (f.step > 0) {
         // A small step to where the body wants the foot.
         f.step = Math.max(0, f.step - dt);
@@ -792,8 +839,16 @@ export class Footballer {
         f.on = false;
         f.dx = f.sx * e;
         f.dz = f.sz * e;
-        lift = Math.sin(Math.PI * k) * (f.span === STEP ? 0.05 : 0.07);
+        lift = Math.sin(Math.PI * k) ** 2 * (f.span === STEP ? 0.05 : 0.07);
       } else if (Boolean(planted & (S === "L" ? 1 : 2)) && Math.min(hh, bh) < 0.06 && !cut) {
+        if (!f.on) f.grip = still ? 1 : 0;
+        else f.grip = Math.min(1, f.grip + dt / LANDING);
+        if (f.on && f.grip < 1 && !kicking) {
+          // Still landing: it comes to rest little by little.
+          const slide = (1 - f.grip) ** 2;
+          f.x += (at.x + f.dx - f.x) * slide;
+          f.z += (at.z + f.dz - f.z) * slide;
+        }
         if (!f.on || f.toe !== toe) {
           f.on = true;
           f.toe = toe;
@@ -836,14 +891,25 @@ export class Footballer {
         }
       } else {
         f.on = false;
-        const k = Math.exp(-dt * 11);
-        f.dx *= k;
-        f.dz *= k;
+        // It leaves the ground with the speed it has, and only then hurries after the body.
+        const e = Math.exp(-dt * RELEASE), px = f.vx + f.dx * RELEASE, pz = f.vz + f.dz * RELEASE;
+        f.dx = (f.dx + px * dt) * e;
+        f.dz = (f.dz + pz * dt) * e;
+        f.vx = (f.vx - px * RELEASE * dt) * e;
+        f.vz = (f.vz - pz * RELEASE * dt) * e;
       }
+      if (f.on && dt > 0) {
+        f.vx = clamp((f.dx - wasX) / dt, -3, 3);
+        f.vz = clamp((f.dz - wasZ) / dt, -3, 3);
+      } else if (f.step > 0) f.vx = f.vz = 0;
       const w = this.toWorld(ankle[0], ankle[2]);
       const m = this.toModel(w.x + f.dx, w.z + f.dz);
       const up = lift + Math.max(0, 0.002 - Math.min(heel[1], ball[1]));
-      if (Math.abs(f.dx) + Math.abs(f.dz) + up > 0.002) this.skeleton.reach(this.pose, S, [m.x, ankle[1] + up, m.z]);
+      const goal: [number, number, number] = [m.x, ankle[1] + up, m.z];
+      // Up on his toes when the leg gets too short; once in the air the foot comes level again.
+      f.roll *= Math.exp(-dt * 13);
+      f.roll = this.skeleton.rollUp(this.pose, S, goal, f.roll, f.on && f.toe ? Math.min(ROLL, f.roll + dt * 17) : f.roll);
+      if (f.roll > 0 || Math.abs(f.dx) + Math.abs(f.dz) + up > 0.002) this.skeleton.reach(this.pose, S, goal);
     }
   }
 
@@ -861,7 +927,7 @@ export class Footballer {
   /** The point a planted foot stands on (world), or null: for tests. */
   standingOn(S: "L" | "R") {
     const f = this.feet[S];
-    if (!f.on) return null;
+    if (!f.on || f.grip < 1) return null;
     const p = f.toe ? this.skeleton.ballOfFoot(S) : this.heel(S);
     return { ...this.toWorld(p[0], p[2]), toe: f.toe };
   }

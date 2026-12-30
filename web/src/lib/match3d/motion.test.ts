@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { axisAngle, B, Follow, HandOver, newPose, type Pose } from "./motion";
+import { axisAngle, B, BONE_COUNT, type Clip, Follow, HandOver, Mixer, newPose, type Pose, Skeleton } from "./motion";
 
 const DT = 1 / 60;
 
@@ -78,5 +78,78 @@ describe("HandOver", () => {
       expect(far.at(-1)!, k).toBeLessThan(0.01);
     }
     expect(left("shin", 8)).toBeLessThan(left("head", 8) * 0.5);
+  });
+});
+
+describe("Mixer", () => {
+  it("plays between the recorded frames without a jerk, also where a loop starts again", () => {
+    // The head nods once a second, recorded with ten frames.
+    const frames = 10, rot = new Int16Array(frames * BONE_COUNT * 4);
+    for (let f = 0; f < frames; f++)
+      for (let b = 0; b < BONE_COUNT; b++) rot.set(axisAngle(1, 0, 0, b === B.head ? 0.5 * Math.sin((f / frames) * Math.PI * 2) : 0).map((v) => Math.round(v * 32767)), (f * BONE_COUNT + b) * 4);
+    const clip: Clip = { name: "nod", frames, duration: 1, loop: true, rot, pos: new Float32Array(frames * 3), feet: new Uint8Array(frames) };
+    const m = new Mixer(), at: number[] = [];
+    for (let i = 0; i <= 120; i++) {
+      m.begin();
+      m.add(clip, i / 60, 1);
+      const { q } = m.end();
+      at.push(2 * Math.atan2(q[B.head * 4], q[B.head * 4 + 3]));
+    }
+    const speed = at.slice(1).map((v, i) => (v - at[i]) * 60), jerk = speed.slice(1).map((v, i) => Math.abs(v - speed[i]));
+    at.forEach((v, i) => expect(v).toBeCloseTo(0.5 * Math.sin((i / 60) * Math.PI * 2), 1));
+    expect(Math.max(...jerk)).toBeLessThan(0.6); // straight lines between the frames: 1.1
+  });
+});
+
+describe("Skeleton", () => {
+  /** Only the left leg matters here: hip at 0.9 m, knee, ankle, ball of the foot. */
+  const joints = Array.from({ length: BONE_COUNT }, () => [0, 0.9, 0]);
+  joints[B.calfL] = [0, 0.49, 0.01];
+  joints[B.footL] = [0, 0.09, 0];
+  joints[B.toeL] = [0, 0.02, 0.13];
+  const standing = () => {
+    const p = newPose();
+    p.p.set([0, 0.88, 0]);
+    return p;
+  };
+  const leg = (s: Skeleton) => {
+    const [h, k, f] = [B.thighL, B.calfL, B.footL].map((b) => s.position(b));
+    const u = [h[0] - k[0], h[1] - k[1], h[2] - k[2]], v = [f[0] - k[0], f[1] - k[1], f[2] - k[2]];
+    return Math.acos((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / Math.hypot(...u) / Math.hypot(...v));
+  };
+
+  it("a leg that cannot reach far enough gets straight little by little, and never snaps", () => {
+    let before = NaN, worst = 0;
+    for (let z = 0; z <= 0.6; z += 0.01) {
+      const s = new Skeleton(joints), p = standing();
+      p.p[1] = 0.8;
+      p.q.set(axisAngle(1, 0, 0, -0.5), B.thighL * 4);
+      p.q.set(axisAngle(1, 0, 0, 1), B.calfL * 4);
+      s.solve(p);
+      s.reach(p, "L", [0, 0.09, z]);
+      const now = leg(s);
+      if (!Number.isNaN(before)) worst = Math.max(worst, Math.abs(now - before));
+      before = now;
+    }
+    expect(worst).toBeLessThan(0.2);
+    expect(before).toBeLessThan(Math.PI - 0.1);
+  });
+
+  it("when the body has moved on, he rolls up onto the ball of the foot, which stays where it is", () => {
+    const s = new Skeleton(joints), p = standing();
+    s.solve(p);
+    const ankle: [number, number, number] = [0, 0.07, -0.42]; // left behind by 42 cm
+    const angle = s.rollUp(p, "L", ankle, 0, 0.75);
+    s.reach(p, "L", ankle);
+    expect(angle).toBeGreaterThan(0.2);
+    expect(angle).toBeLessThanOrEqual(0.75);
+    expect(s.position(B.footL)[1]).toBeGreaterThan(0.09); // the heel is up
+    expect(s.ballOfFoot("L")[1]).toBeCloseTo(0, 1);
+    expect(s.ballOfFoot("L")[2]).toBeCloseTo(-0.29, 1);
+    // Close enough: the foot stays flat.
+    const q = standing();
+    q.p[1] = 0.84;
+    s.solve(q);
+    expect(s.rollUp(q, "L", [0, 0.09, 0.02], 0, 0.75)).toBe(0);
   });
 });

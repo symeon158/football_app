@@ -133,7 +133,7 @@ export class People {
       const size = 1.0 + ((seed % 100) / 100 - 0.45) * 0.075 + (agent.isKeeper ? 0.045 : 0);
       const head = squad.heads[face];
       const body = new Footballer(agent, squad.clips, squad.skeleton.joints as number[][], size);
-      const material = keep(bodyMaterial(squad, { kit: kits[kitName], kitMap: maps[kitName], prints: print, cell, skin: head.skin, boots: kitName === "referee" ? "#1b1c20" : BOOTS[seed % BOOTS.length] }));
+      const material = keep(bodyMaterial(squad, { kit: kits[kitName], kitMap: maps[kitName], prints: print, cell, skin: head.skin, build: ((Math.floor(seed / 100) % 100) / 100) * 0.021 - 0.008 + (agent.isKeeper ? 0.002 : 0), boots: kitName === "referee" ? "#1b1c20" : BOOTS[seed % BOOTS.length] }));
       const looks = headMaterials(head).map(keep), { root, skeleton } = figure(squad, head, body.skeleton, material, looks);
       root.scale.setScalar(size);
       for (const m of root.children) m.castShadow = m.receiveShadow = o.shadows;
@@ -175,6 +175,7 @@ export class People {
     head.geometry = p.head.shapes[p.detail];
     head.material = looks.length > 1 ? looks : looks[0];
     p.look.skin(p.head.skin);
+    p.body.wear.sweat = p.body.wear.grass = 0;
   }
 
   /** Simpler models for people who are small in the picture. `px`: pixels per metre, one metre away from the camera. */
@@ -233,6 +234,12 @@ export class People {
       p.root.position.set(p.body.root.x, 0, p.body.root.z);
       p.root.rotation.y = p.body.root.yaw;
       setFace(p.face, p.body.face);
+      const { sway, sweat, grass } = p.body.wear;
+      p.look.sway.fromArray(sway);
+      p.look.worn.set(sweat, grass);
+      p.face.worn.x = sweat;
+      const looks = (p.root.children[1] as THREE.SkinnedMesh).material;
+      if (Array.isArray(looks)) (looks[1].userData.sway as THREE.Vector3).fromArray(sway);
       if (this.blobs.visible) this.shadowsUnder(p, i);
     });
     if (shown && this.blobs.visible) this.blobs.instanceMatrix.needsUpdate = true;

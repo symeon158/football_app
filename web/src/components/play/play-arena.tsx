@@ -254,7 +254,7 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
           <>
             {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} touch={device === "touch"} />}
             {hint && <p className="pointer-events-none absolute inset-x-0 top-[14%] mx-auto w-fit max-w-[90%] rounded-md bg-slate-950/75 px-3 py-1 text-center text-xs font-bold text-white sm:text-sm">{hint}</p>}
-            {device !== "touch" && scene.steering && <ButtonHints labels={labels} />}
+            {device !== "touch" && scene.steering && <ButtonHints labels={labels} device={device} />}
             {(scene.state === "goal" || scene.state === "replay") && <p className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/60 px-2 py-0.5 text-xs font-bold text-white">A: skip</p>}
           </>
         )}

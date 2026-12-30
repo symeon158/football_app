@@ -269,6 +269,40 @@ describe("the user's player", () => {
     expect(obeys((i) => ways[Math.floor(i / 60) % 4] | (SPRINT << 10))).toBeGreaterThan(0.66);
   });
 
+  it("has five skill moves: the stick chooses which one X does, and the ball stays with him", () => {
+    const run = (before: number, then: number, seconds = 1.6) => {
+      const g = make({ half: 200 }), me = alone(g, -10, 0);
+      for (const p of g.bodies) if (p !== me && !p.a.isKeeper) p.a.pos.x = -50;
+      play(g, 1, before);
+      const from = me.a.vel.x, at = me.a.pos.x;
+      g.step(then);
+      const move = me.a.move;
+      let far = 0, top = 0, turned = 99;
+      for (let i = 0; i < seconds * 60; i++) {
+        g.step(then & ~(X << 10));
+        far = Math.max(far, Math.hypot(g.ball.pos.x - me.a.pos.x, g.ball.pos.z - me.a.pos.z));
+        top = Math.max(top, Math.hypot(me.a.vel.x, me.a.vel.z));
+        if (me.a.vel.x < -2) turned = Math.min(turned, i);
+      }
+      return { move, far, top, turned, mine: g.ball.owner === me.i, z: me.a.pos.z, from, on: me.a.pos.x - at };
+    };
+    const right = pack(1, 0, 0), fast = pack(1, 0, SPRINT);
+    expect(run(right, pack(1, 0, X))).toMatchObject({ move: "spin", mine: true });
+    expect(run(right, pack(0, 0, X))).toMatchObject({ move: "step", mine: true });
+    const cut = run(right, pack(0, 1, X));
+    expect(cut).toMatchObject({ move: "cut", mine: true });
+    expect(cut.z).toBeGreaterThan(4);
+    // Pulled back he is round sooner than without the move.
+    const drag = run(fast, pack(-1, 0, X)), plain = run(fast, pack(-1, 0, 0));
+    expect(drag).toMatchObject({ move: "drag", mine: true });
+    expect(drag.turned).toBeLessThan(plain.turned);
+    // Played past: further from the foot than usual, and faster.
+    const knock = run(fast, pack(1, 0, SPRINT | X)), usual = run(fast, fast);
+    expect(knock).toMatchObject({ move: "knock", mine: true });
+    expect(knock.far).toBeGreaterThan(usual.far + 0.3);
+    expect(knock.top).toBeGreaterThan(usual.top + 0.3);
+  });
+
   it("leaves a pass alone when the stick leads him away from it, and meets it when it does not", () => {
     const pass = (code: number) => {
       const g = make(), from = alone(g, -20, 0, 6), to = g.bodies[9];

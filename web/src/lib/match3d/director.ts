@@ -46,8 +46,9 @@ export type Agent = {
   poke?: number;
   /** Seconds left of a sliding tackle. */
   tackle: number;
-  /** Seconds left of a skill move (a spin past the defender). */
+  /** Seconds left of a skill move, and which one (left out: a spin past the defender). */
   skill: number;
+  move?: SkillMove;
   /** Seconds left on the ground after being tackled (falling, then getting up). */
   fall: number;
   /** Seconds left of a goalkeeper catch. */
@@ -57,6 +58,13 @@ export type Agent = {
   /** Personal rhythm so 22 players never move in lock-step. */
   seed: number;
 };
+
+/**
+ * spin: turns round once with the ball. cut: a sharp turn to the side. drag: pulls the ball back and
+ * turns round. knock: plays it far ahead and sprints after it. step: the foot goes over the ball, a feint.
+ */
+export const SKILL_MOVES = ["spin", "cut", "drag", "knock", "step"] as const;
+export type SkillMove = (typeof SKILL_MOVES)[number];
 
 /** The ball. `y` is the height of its centre (BALL_REST when lying on the grass). */
 export type Ball = {

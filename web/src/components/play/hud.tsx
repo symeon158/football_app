@@ -1,5 +1,6 @@
 "use client";
 
+import { ChevronsRight } from "lucide-react";
 import { useRef, type PointerEvent, type Ref, type RefObject } from "react";
 
 import type { Side } from "@/lib/match3d/director";
@@ -61,9 +62,13 @@ const LOOK = {
 const KEY = { A, B, X } as const;
 
 /** Keyboard or game controller: a reminder of what each button does now. */
-export function ButtonHints({ labels }: { labels: Labels }) {
+export function ButtonHints({ labels, device }: { labels: Labels; device: Device }) {
   return (
-    <div className="pointer-events-none absolute bottom-3 right-3 flex gap-3" aria-hidden>
+    <div className="pointer-events-none absolute bottom-3 right-3 flex flex-wrap justify-end gap-x-3 gap-y-1" aria-hidden>
+      <span className="flex items-center gap-1.5 text-xs font-bold text-white drop-shadow">
+        <b className="flex h-6 items-center rounded-full bg-gold px-2 text-[11px] font-black text-slate-950">{device === "pad" ? "RT" : "Shift"}</b>
+        <span className="rounded bg-slate-950/60 px-1.5 py-0.5">Sprint</span>
+      </span>
       {(["X", "B", "A"] as const).map((k) => (
         <span key={k} className={cn("flex items-center gap-1.5 text-xs font-bold text-white drop-shadow transition-opacity", !labels[k] && "opacity-0")}>
           <b className={cn("flex size-6 items-center justify-center rounded-full text-sm font-black", LOOK[k])}>{k}</b>
@@ -81,6 +86,9 @@ const REACH = 46;
 export function TouchPad({ devices, labels }: { devices: Devices; labels: Labels }) {
   const base = useRef<HTMLDivElement>(null), knob = useRef<HTMLDivElement>(null);
   const from = useRef<{ id: number; x: number; y: number } | null>(null);
+  const run = useRef<HTMLButtonElement>(null);
+  /** The button is lit whenever he sprints, whichever way that was asked for. */
+  const light = () => run.current?.setAttribute("aria-pressed", String(devices.sprinting));
 
   const start = (e: PointerEvent<HTMLDivElement>) => {
     if (from.current) return;
@@ -100,6 +108,7 @@ export function TouchPad({ devices, labels }: { devices: Devices; labels: Labels
     devices.stick(x / REACH, y / REACH, sprint);
     if (knob.current) knob.current.style.transform = `translate(${x * k}px, ${y * k}px)`;
     if (base.current) base.current.dataset.sprint = String(sprint);
+    light();
   };
   const end = (e: PointerEvent<HTMLDivElement>) => {
     if (from.current?.id !== e.pointerId) return;
@@ -107,6 +116,11 @@ export function TouchPad({ devices, labels }: { devices: Devices; labels: Labels
     devices.stick(0, 0, false);
     if (base.current) base.current.style.opacity = "0.35";
     if (knob.current) knob.current.style.transform = "";
+    light();
+  };
+  const sprint = (down: boolean, at: number) => {
+    devices.touchSprint(down, at);
+    light();
   };
 
   return (
@@ -118,7 +132,22 @@ export function TouchPad({ devices, labels }: { devices: Devices; labels: Labels
       </div>
       <div className="absolute right-4 top-1/2 grid -translate-y-1/2 grid-cols-2 gap-x-3 gap-y-1 landscape:pointer-events-auto landscape:bottom-4 landscape:right-5 landscape:top-auto landscape:translate-y-0">
         {(["X", "", "B", "A"] as const).map((k, i) =>
-          k === "" ? <span key={i} /> : (
+          k === "" ? (
+            <button
+              key={i} ref={run} type="button" aria-label="Sprint: hold, or tap to keep sprinting" aria-pressed={false}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                e.currentTarget.setPointerCapture(e.pointerId);
+                sprint(true, e.timeStamp);
+              }}
+              onPointerUp={(e) => sprint(false, e.timeStamp)}
+              onPointerCancel={(e) => sprint(false, e.timeStamp + 1e6)}
+              className="group/run flex flex-col items-center gap-0.5 active:scale-95"
+            >
+              <span className="flex size-[4.25rem] items-center justify-center rounded-full bg-slate-800 text-gold shadow-lg ring-4 ring-gold/60 group-aria-pressed/run:bg-gold group-aria-pressed/run:text-slate-950 landscape:size-14"><ChevronsRight className="size-8" strokeWidth={3} /></span>
+              <span className="h-4 rounded bg-slate-950/70 px-1.5 text-[11px] font-bold leading-4 text-white">Sprint</span>
+            </button>
+          ) : (
             <button
               key={k}
               type="button"
@@ -207,9 +236,11 @@ export function drawGauges(g: Game, gauges: Gauges, colours: Record<Side, string
 const HELP: Record<Device, [string, string][]> = {
   keys: [["Arrow keys", "move"], ["Shift", "sprint"], ["A", "shoot · hold for power"], ["B or S", "pass · hold for a long ball"], ["X or D", "skill move"], ["P", "pause"]],
   pad: [["Left stick", "move"], ["RT", "sprint"], ["A", "shoot · hold for power"], ["B", "pass · hold for a long ball"], ["X", "skill move"], ["Start", "pause"]],
-  touch: [["Left thumb", "move · pull further to sprint"], ["A", "shoot · hold for power"], ["B", "pass · hold for a long ball"], ["X", "skill move"]],
+  touch: [["Left thumb", "move"], ["Sprint", "hold, or tap to keep sprinting"], ["A", "shoot · hold for power"], ["B", "pass · hold for a long ball"], ["X", "skill move"]],
 };
 const DEFENCE: [string, string][] = [["A", "slide tackle"], ["B", "hold: stay close and win the ball"], ["X", "switch player"]];
+
+const SKILLS: [string, string][] = [["Straight on", "spin"], ["To the side", "sharp cut"], ["Back", "drag the ball back and turn"], ["Sprint, straight on", "knock it past and chase"], ["No direction", "step-over"]];
 
 export function Help({ device }: { device: Device }) {
   const list = (title: string, rows: [string, string][]) => (
@@ -229,6 +260,7 @@ export function Help({ device }: { device: Device }) {
     <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2">
       {list("With the ball", HELP[device])}
       {list("Without the ball", DEFENCE)}
+      <div className="sm:col-span-2">{list(`Skill moves: ${device === "keys" ? "X or D" : "X"} and a direction`, SKILLS)}</div>
     </div>
   );
 }

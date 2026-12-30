@@ -170,6 +170,8 @@ export class Footballer {
   private lead: Lead | null = null;
   /** Full strides per second right now. */
   private cadence = 0;
+  /** A step-over on its way: how long it takes (seconds), and the foot that goes first. */
+  private overs: { for: number; first: "L" | "R" } | null = null;
   /** What a match does to him: sweat and grass on the kit (0–1), and how far loose cloth and hair hang behind the body (metres, his own space). */
   readonly wear = { sweat: 0, grass: 0, sway: [0, 0, 0] };
   private hang: { at: number[]; was: number[]; v: number[] } | null = null;
@@ -282,6 +284,7 @@ export class Footballer {
     this.express(dt, s);
     this.reachFor(dt, s);
     this.plantFeet(dt, cut);
+    this.stepOver(s);
     this.meetBall(s);
     this.save(s);
     this.hold(s);
@@ -334,7 +337,7 @@ export class Footballer {
 
   /** After a cut: no smoothing from wherever the player was before. */
   private reset(s: Surroundings) {
-    this.action = this.lead = null;
+    this.action = this.lead = this.overs = null;
     this.settle.stop();
     this.gap = 0;
     this.pendingHandOver = false;
@@ -421,6 +424,9 @@ export class Footballer {
       const b = this.local(s.ball.pos);
       const useLeft = a.kickKind === "header" ? false : a.foot ? a.foot > 0 : b.x > 0.08 || (Math.abs(b.x) <= 0.08 && this.leftFooted);
       this.begin("kick", name, { contactIn: a.contactIn, rate: k.rate, after: k.after, mirror: a.kickKind === "header" ? this.uses % 2 === 0 : right === useLeft, fade: Math.min(0.16, Math.max(0.06, a.contactIn * 0.6)) });
+    } else if (a.skill > L.skill + 1e-4 && (a.move ?? "spin") !== "spin") {
+      // The other moves are his own steps, only sharper: the turn, the lean and the touches do it.
+      this.overs = a.move === "step" ? { for: a.skill, first: this.uses++ % 2 === 0 ? "L" : "R" } : null;
     } else if (a.skill > L.skill + 1e-4) {
       const c = this.clip("spin");
       this.begin("skill", "spin", { rate: c.duration / Math.max(0.5, a.skill), mirror: this.uses++ % 2 === 0 });
@@ -1045,6 +1051,27 @@ export class Footballer {
       sk.reach(this.pose, left ? "R" : "L", other);
     }
     sk.reach(this.pose, left ? "L" : "R", [x, y, z]);
+  }
+
+  /** A step-over: one foot goes round the ball from the inside out, then the other one, and the shoulders sway along. */
+  private stepOver(s: Surroundings) {
+    const o = this.overs;
+    if (!o) return;
+    const t = o.for - this.agent.skill;
+    if (t < 0 || t >= o.for || this.action || !s.onBall) {
+      this.overs = null;
+      return;
+    }
+    const half = o.for / 2, second = t >= half, k = (t % half) / half, foot = second === (o.first === "L") ? "R" : "L", side = foot === "L" ? 1 : -1;
+    const sway = Math.sin((t / o.for) * TAU) * (o.first === "L" ? 1 : -1) * 0.2;
+    for (const b of [B.spine, B.spine1]) this.skeleton.turn(this.pose, b, axisAngle(0, 0, 1, -sway * 0.5));
+    this.skeleton.solve(this.pose);
+    if (this.lead && this.lead.t < 0.04) return; // that foot has to play the ball
+    this.lead = null;
+    const w = Math.sin(Math.PI * k) ** 1.5, ankle = this.skeleton.position(foot === "L" ? B.footL : B.footR), b = this.toModel(s.ball.pos.x, s.ball.pos.z);
+    // Half a circle around the front of the ball.
+    const turn = Math.PI * k, x = b.x - side * Math.cos(turn) * 0.24, z = Math.min(b.z, 0.6) + Math.sin(turn) * 0.16 - 0.1;
+    this.stretch(foot === "L", ankle[0] + (x - ankle[0]) * w, ankle[1] + Math.max(0, 0.3 - ankle[1]) * w, ankle[2] + (z - ankle[2]) * w);
   }
 
   /** Where the middle of the two hands is at a moment of a clip (his own space). */

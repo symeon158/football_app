@@ -8,6 +8,7 @@
  *         given it (`kickoff`). Then the line is opened.
  *   bye   the match or the waiting room is being left, on purpose.
  *   chat  a line of text. It is shown and forgotten: nothing is stored.
+ *   voice what the voice line needs to find its way (see voice.ts); the sound itself never comes by here.
  *
  * A page that was loaded again in the middle of a match says "here" with `back`. The other device
  * still has everything both have pressed and answers with it (`again`); the match is played forward
@@ -24,7 +25,7 @@ import { Link, type Desk, type OpenDesk, type Way } from "./link";
 import { delayFor, Lockstep } from "./lockstep";
 
 /** How the match behaves, and how the two devices talk. */
-export const LIVE_VERSION = `${PLAY_VERSION}/3`;
+export const LIVE_VERSION = `${PLAY_VERSION}/4`;
 const hereSchema = z.object({
   page: z.string().min(1).max(60), version: z.string().max(40), ready: z.boolean(), started: z.boolean(),
   back: z.boolean().default(false), mood: z.enum(["playing", "paused", "away"]).default("playing"),
@@ -66,6 +67,8 @@ type Options = {
   /** Full time: there is nothing to come back to any more. */
   onOver?: () => void;
   onChat?: (text: string) => void;
+  /** Messages that set up the voice line (voice.ts). */
+  onVoice?: (data: unknown) => void;
   /** The host asks the server for the match. A text: it can't begin, and why. */
   kickoff?: () => Promise<{ match: string; seed: number } | string>;
   onProblem?: (why: string) => void;
@@ -161,6 +164,7 @@ export class Room {
       this.lines.push(now);
       return this.options.onChat?.(line.data.text);
     }
+    if (kind === "voice") return this.options.onVoice?.(data);
     if (this.state.at === "ended") return;
     if (kind === "here") {
       const here = hereSchema.safeParse(data);
@@ -233,6 +237,11 @@ export class Room {
     if (!line.success || this.closed || this.spoken.length >= FLOOD - 1 || !this.desk?.send("chat", line.data)) return false;
     this.spoken.push(now);
     return true;
+  }
+
+  /** For the voice line. */
+  voice(data: unknown) {
+    if (!this.closed) this.desk?.send("voice", data);
   }
 
   /** They have left the match, or are on a new page. If it is as good as over, it still ends as it should. */

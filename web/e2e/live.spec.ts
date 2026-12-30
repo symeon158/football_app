@@ -1,17 +1,9 @@
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
-import { coinBalance, localDatabase, signUp } from "./helpers";
+import { coinBalance, kickOff, liveMatch as match, localDatabase, manager, meet } from "./helpers";
 
 type Measured = { apart: boolean; turn: number; run: number; print: number };
 
-/** A manager on a device of their own. (Small: what counts here is the match, not the picture.) */
-async function manager(browser: Browser, errors: string[]) {
-  const page = await (await browser.newContext({ viewport: { width: 640, height: 480 } })).newPage();
-  page.on("pageerror", (e) => errors.push(e.message));
-  return { page, ...(await signUp(page)) };
-}
-
-const match = (page: Page) => page.getByRole("region", { name: "Match" });
 const measured = async (page: Page) => JSON.parse((await match(page).getAttribute("data-measured")) ?? "null") as Measured | null;
 const turn = async (page: Page) => (await measured(page))?.turn ?? 0;
 /** Both have played on together for a while, and it is still the same match. (Every 60 steps they compare all of it, down to the last bit.) */
@@ -19,31 +11,6 @@ async function playOn(pages: Page[], steps = 180) {
   const from = Math.max(...(await Promise.all(pages.map(turn))));
   await expect.poll(async () => Math.min(...(await Promise.all(pages.map(turn)))), { timeout: 90_000 }).toBeGreaterThan(from + steps);
   for (const page of pages) expect((await measured(page))!.apart).toBe(false);
-}
-
-/** Two managers who have met in a waiting room. */
-async function meet(browser: Browser, errors: string[]) {
-  const { page: host, username: hostName } = await manager(browser, errors), { page: guest, username } = await manager(browser, errors);
-
-  await host.goto("/matches/live");
-  await host.getByText("3 min", { exact: true }).click();
-  await host.getByRole("button", { name: "Invite a friend" }).click();
-  await host.waitForURL(/\/matches\/live\/[0-9a-f-]{36}$/);
-  await expect(host.getByText("Keep this page open.")).toBeVisible();
-
-  await guest.goto(host.url());
-  await guest.getByRole("button", { name: "Accept and play" }).click();
-  // The host's page notices by itself.
-  await expect(host.getByRole("listitem").filter({ hasText: username })).toContainText("Here", { timeout: 30_000 });
-  return { host, guest, hostName, username };
-}
-async function kickOff(host: Page, guest: Page, username: string) {
-  await guest.getByRole("button", { name: "I'm ready" }).click();
-  await expect(host.getByText(`${username} is ready!`)).toBeVisible();
-  await host.getByRole("button", { name: "I'm ready" }).click();
-  await expect(match(host)).toHaveAttribute("data-side", "home", { timeout: 60_000 });
-  await expect(match(guest)).toHaveAttribute("data-side", "away", { timeout: 60_000 });
-  await expect(match(host)).toHaveAttribute("data-state", "play", { timeout: 150_000 });
 }
 
 test("live: invite a friend by link, both get ready, play the same match, and one leaves", async ({ browser }) => {

@@ -12,6 +12,8 @@ const LETTERS: Record<string, number> = { a: A, b: B, x: X, s: B, d: X };
 /** Standard game controller: A, B and X as printed on it, the right shoulder and trigger to sprint. */
 const PAD: readonly (readonly [number, number])[] = [[0, A], [1, B], [2, X], [5, SPRINT], [7, SPRINT]];
 const PAD_START = 9, DEAD = 0.22;
+/** Shorter than this is a tap (milliseconds). */
+const TAP = 250;
 
 /** What a key means. By its letter, or by its place on the keyboard when that is not a Latin letter (a Greek layout, for example). */
 export function keyFor(e: { key: string; code: string }): number {
@@ -37,6 +39,8 @@ export class Devices {
   private tapped = 0;
   private touchKeys = 0;
   private touchStick = { x: 0, z: 0 };
+  /** The sprint button on the screen: under the thumb, and since when; or tapped, then he sprints until the stick is let go (or it is tapped again). */
+  private sprint = { down: false, since: 0, stays: false };
   private padKeys = 0;
   private padStick = { x: 0, z: 0 };
   private padWas = 0;
@@ -102,6 +106,7 @@ export class Devices {
     this.arrows.clear();
     this.tapped = this.touchKeys = 0;
     this.touchStick = { x: 0, z: 0 };
+    this.sprint = { down: false, since: 0, stays: false };
   };
 
   /* touch */
@@ -109,6 +114,7 @@ export class Devices {
   stick(x: number, z: number, sprint: boolean) {
     this.use("touch");
     this.touchStick = { x, z };
+    if (!x && !z) this.sprint.stays = false;
     this.touchKeys = sprint ? this.touchKeys | SPRINT : this.touchKeys & ~SPRINT;
   }
   touch(key: number, down: boolean) {
@@ -117,6 +123,21 @@ export class Devices {
       this.touchKeys |= key;
       this.tapped |= key;
     } else this.touchKeys &= ~key;
+  }
+
+  /** The sprint button: hold it, or tap it once to keep both thumbs free. Returns whether he goes on sprinting. */
+  touchSprint(down: boolean, now: number): boolean {
+    this.use("touch");
+    const s = this.sprint;
+    if (down) Object.assign(s, { down: true, since: now });
+    else if (s.down) {
+      s.stays = now - s.since < TAP && !s.stays;
+      s.down = false;
+    }
+    return s.down || s.stays;
+  }
+  get sprinting() {
+    return this.sprint.down || this.sprint.stays || (this.touchKeys & SPRINT) !== 0;
   }
 
   /** Once a picture: game controllers have to be asked. */
@@ -147,7 +168,7 @@ export class Devices {
 
   /** The input for the next step of the match. */
   read(): number {
-    let x = 0, z = 0, keys = this.tapped | this.touchKeys | this.padKeys;
+    let x = 0, z = 0, keys = this.tapped | this.touchKeys | this.padKeys | (this.sprint.down || this.sprint.stays ? SPRINT : 0);
     this.tapped = 0;
     for (const k of this.held.values()) keys |= k;
     for (const k of this.arrows) {

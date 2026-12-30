@@ -17,7 +17,7 @@ import { other, type Body, type Level, type PlayTeam } from "./team";
  * with. The number is a fingerprint of how the match behaves; `record.test.ts` works it out and says
  * so when it has to be changed here.
  */
-export const PLAY_VERSION = "play-bbd1c4f2";
+export const PLAY_VERSION = "play-338670a6";
 
 /** A match that has been arranged. Together with a tape (two in a live match, `two`) it is all there is to know about it. */
 export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam };

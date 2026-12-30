@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { expect, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 import { createClient } from "@supabase/supabase-js";
 
 import { A, IDLE, pack, Tape } from "../src/lib/play/controls";
@@ -128,4 +128,39 @@ export async function skipToResult(page: Page) {
 /** Switches matches to the lighter classic (2D) view for this browser (faster for multi-match tests). */
 export async function classicView(page: Page) {
   await page.evaluate(() => localStorage.setItem("fl-match-view", "2d"));
+}
+
+/** A manager on a device of their own. (Small: what counts here is the match, not the picture.) */
+export async function manager(browser: Browser, errors: string[]) {
+  const page = await (await browser.newContext({ viewport: { width: 640, height: 480 } })).newPage();
+  page.on("pageerror", (e) => errors.push(e.message));
+  return { page, ...(await signUp(page)) };
+}
+
+/** Two managers who have met in a waiting room. */
+export async function meet(browser: Browser, errors: string[]) {
+  const { page: host, username: hostName } = await manager(browser, errors), { page: guest, username } = await manager(browser, errors);
+
+  await host.goto("/matches/live");
+  await host.getByText("3 min", { exact: true }).click();
+  await host.getByRole("button", { name: "Invite a friend" }).click();
+  await host.waitForURL(/\/matches\/live\/[0-9a-f-]{36}$/);
+  await expect(host.getByText("Keep this page open.")).toBeVisible();
+
+  await guest.goto(host.url());
+  await guest.getByRole("button", { name: "Accept and play" }).click();
+  // The host's page notices by itself.
+  await expect(host.getByRole("listitem").filter({ hasText: username })).toContainText("Here", { timeout: 30_000 });
+  return { host, guest, hostName, username };
+}
+
+export const liveMatch = (page: Page) => page.getByRole("region", { name: "Match" });
+
+export async function kickOff(host: Page, guest: Page, username: string) {
+  await guest.getByRole("button", { name: "I'm ready" }).click();
+  await expect(host.getByText(`${username} is ready!`)).toBeVisible();
+  await host.getByRole("button", { name: "I'm ready" }).click();
+  await expect(liveMatch(host)).toHaveAttribute("data-side", "home", { timeout: 60_000 });
+  await expect(liveMatch(guest)).toHaveAttribute("data-side", "away", { timeout: 60_000 });
+  await expect(liveMatch(host)).toHaveAttribute("data-state", "play", { timeout: 150_000 });
 }

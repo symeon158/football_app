@@ -12,8 +12,8 @@
  * World as in the director: x along the pitch (home attacks +x), z across (+z towards the viewer).
  */
 import {
-  BALL_REST, basePosition, FALL_TIME, KICK_TIME, LINE_UP_Z, PITCH, restingBall, TACKLE_TIME,
-  type Agent, type Ball, type CameraMode, type KickKind, type Side, type SoundCue, type Vec,
+  BALL_REST, basePosition, FALL_TIME, KICK_TIME, LINE_UP_Z, PITCH, restingBall, SKILL_MOVES, TACKLE_TIME,
+  type Agent, type Ball, type CameraMode, type KickKind, type Side, type SkillMove, type SoundCue, type Vec,
 } from "../match3d/director";
 import type { Pointer, Stage, Touch } from "../match3d/stage";
 import { arrival, flight, predict, roll, rolling, soon, TICK, type Point } from "./ball";
@@ -35,6 +35,10 @@ const QUICK = 0.067;
 const STANCE = { ahead: 0.5, side: 0.16 };
 /** One step when running at `v` m/s takes this long (seconds): he touches the ball in the rhythm of his legs. */
 const stepTime = (v: number) => 0.51 - 0.0475 * v + 0.002 * v * v;
+/** How long each skill move takes (seconds), and how much more grip he has meanwhile to stop and to turn. */
+const MOVES: Record<SkillMove, { time: number; grip: number }> = {
+  spin: { time: 0.62, grip: 1 }, cut: { time: 0.42, grip: 1.7 }, drag: { time: 0.5, grip: 1.7 }, knock: { time: 0.6, grip: 1.25 }, step: { time: 0.6, grip: 1 },
+};
 /** The slide itself (seconds of TACKLE_TIME); the rest is getting up. */
 const SLIDE = 0.65;
 /** Holding the button this long gives a full-power shot / the longest pass; shorter than TAP is a pass along the ground. */
@@ -91,7 +95,7 @@ const PUSH = { defensive: -4, balanced: 0, attacking: 4 } as const;
 
 const newStats = (): Stats => ({ shots: 0, onTarget: 0, passes: 0, found: 0, won: 0, saves: 0, corners: 0, fouls: 0, ball: 0 });
 /** Numbers kept per player and tick for the replay of a goal. */
-const KEPT = 16, TAIL = 11, FRAMES = 60 * 6;
+const KEPT = 17, TAIL = 11, FRAMES = 60 * 6;
 
 export class Game implements Stage {
   readonly agents: Agent[];
@@ -183,7 +187,7 @@ export class Game implements Stage {
     const team = (side: Side, t: PlayTeam) => t.cards.slice(0, 11).map((c, i): Body => ({
       i: (side === "home" ? 0 : 11) + i, side, dir: side === "home" ? 1 : -1, skill: skillOf(c),
       a: agent(side, i, c.name, basePosition(t.slots[i], side)), line: clamp((t.slots[i].y - 20) / 62, 0, 1),
-      energy: 1, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 }, spot: { x: 0, z: 0 }, pace: 0, watch: false, job: null, from: -1, touchAt: 0, trap: null, quick: false, duelAt: 0, skillAt: 0, slowTill: 0,
+      energy: 1, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 }, spot: { x: 0, z: 0 }, pace: 0, watch: false, job: null, from: -1, touchAt: 0, trap: null, quick: false, duelAt: 0, skillAt: 0, knock: 0, slowTill: 0,
       thinkAt: 0, heading: { x: side === "home" ? 1 : -1, z: 0 }, waited: 0, goTill: 0, slide: null, save: null, did: noDeeds(),
     }));
     this.bodies = [...team("home", o.home), ...team("away", o.away)];
@@ -583,7 +587,7 @@ export class Game implements Stage {
           else h.queued = { key: c.key, t: c.t, till: this.now + 1.5 }; // as soon as the ball arrives
         }
       }
-      if (pressed & X && mine && !b.held) this.trick(me);
+      if (pressed & X && mine && !b.held) this.trick(me, this.moveFor(h, me));
     } else if (this.possession === h.foe) {
       if (h.keys & B) this.lunge(me);
       if (pressed & A) this.slideIn(me, dir);
@@ -843,11 +847,38 @@ export class Game implements Stage {
     else this.kickAway(k, unit(far.x - k.a.pos.x, far.z - k.a.pos.z), long ? 42 : 18, long, long ? "punt" : undefined);
   }
 
-  /** A spin past an opponent: for a moment he is hard to stop. */
-  trick(b: Body) {
+  /** The stick chooses the move: to the side a cut, back a drag-back, ahead a spin (sprinting: past him and after it), let go a step-over. */
+  private moveFor(h: Hands, me: Body): SkillMove {
+    const dir = h.pointing(), { vel, facing } = me.a, v = len(vel.x, vel.z), way = v > 1 ? { x: vel.x / v, z: vel.z / v } : ahead(facing);
+    if (!dir) return "step";
+    const along = dir.x * way.x + dir.z * way.z;
+    if (along < -0.45) return "drag";
+    if (along < 0.8) return "cut";
+    return h.keys & SPRINT && v > 3 ? "knock" : "spin";
+  }
+
+  /** A skill move past an opponent: for a moment the man on the ball is hard to stop. */
+  trick(b: Body, move: SkillMove) {
     if (this.now < b.skillAt || this.swing || b.a.fall > 0) return;
-    b.a.skill = 0.62;
+    b.a.skill = MOVES[move].time;
+    b.a.move = move;
     b.skillAt = this.now + 1.7 - 0.5 * b.skill.touch;
+    // The ball goes another way: his foot is at it as soon as it can be.
+    if (move !== "spin" && move !== "step" && !b.trap && b.touchAt > this.now + QUICK) {
+      b.touchAt = this.now + QUICK;
+      b.quick = true;
+    }
+    if (move === "knock") {
+      b.knock = 1.1 - 0.3 * b.skill.touch;
+      b.energy = Math.max(0, b.energy - 0.05);
+    } else if (move === "step") {
+      // The nearest opponent falls for it, or he does not.
+      const foe = this.nearest(this.outfield(other(b.side)), b.a.pos);
+      if (foe && dist(foe.a.pos, b.a.pos) < 2.8 && this.dice.next() < 0.45 + 0.5 * (b.skill.touch - foe.skill.tackle)) {
+        foe.slowTill = Math.max(foe.slowTill, this.now + 0.55);
+        foe.duelAt = Math.max(foe.duelAt, this.now + 0.75);
+      }
+    }
   }
 
   /* ----------------------------------------------------- touches and duels */
@@ -869,7 +900,7 @@ export class Game implements Stage {
   private nextTouch(p: Body): { vel: Vec; t: number; dir: Vec } {
     const v = len(p.wish.x, p.wish.z), dir = v > 0.5 ? unit(p.wish.x, p.wish.z) : ahead(p.a.facing), ball = this.ball.pos;
     const t = v < 1 ? 0.3 : stepTime(v) * (v > p.skill.run + 0.6 ? 2 : 1);
-    const front = (v < 0.5 ? 0.38 : 0.45 + 0.03 * v - 0.06 * p.skill.touch) + (p.trap?.rough ?? 0);
+    const front = (v < 0.5 ? 0.38 : 0.45 + 0.03 * v - 0.06 * p.skill.touch) + (p.trap?.rough ?? 0) + p.knock;
     const at = this.runsTo(p, t), x = at.x + dir.x * front - ball.x, z = at.z + dir.z * front - ball.z, d = len(x, z), mean = d / t;
     const speed = d < 0.04 ? 0 : mean + 0.5 * (1.8 + 0.3 * mean) * t; // the grass slows it down
     return { vel: d < 1e-4 ? { x: 0, z: 0 } : { x: (x / d) * speed, z: (z / d) * speed }, t, dir };
@@ -933,8 +964,8 @@ export class Game implements Stage {
   }
 
   private gripOf(b: Body) {
-    const beaten = this.now < b.slowTill ? 0.45 : 1;
-    return (this.byHand(b) ? b.skill.grip + 8 : b.skill.grip) * beaten;
+    const beaten = this.now < b.slowTill ? 0.45 : 1, move = b.a.skill > 0 && b.a.move ? MOVES[b.a.move].grip : 1;
+    return (this.byHand(b) ? b.skill.grip + 8 : b.skill.grip) * beaten * move;
   }
 
   /** Who plays the ball in this step. */
@@ -974,7 +1005,9 @@ export class Game implements Stage {
     }
     if (this.swing?.by === o.i || a.fall > 0) return;
     // Another way than planned: he touches it again as soon as he gets a foot to it.
-    if (!o.trap && this.now < o.touchAt - QUICK && this.astray(o, o.touchAt - this.now) > 0.36) {
+    // (Unless he has knocked it on and is running after it.)
+    const after = a.skill > 0 && a.move === "knock" && o.knock === 0 && o.wish.x * o.heading.x + o.wish.z * o.heading.z > 0.9 * len(o.wish.x, o.wish.z);
+    if (!o.trap && !after && this.now < o.touchAt - QUICK && this.astray(o, o.touchAt - this.now) > 0.36) {
       o.touchAt = this.now + QUICK;
       o.quick = true;
     }
@@ -984,6 +1017,7 @@ export class Game implements Stage {
     b.vy = b.y > 0.3 ? -1 : 0;
     o.touchAt = this.now + t;
     o.heading = dir;
+    o.knock = 0;
     o.trap = null;
     o.quick = false;
     this.last = o.i;
@@ -1203,6 +1237,7 @@ export class Game implements Stage {
     if (prev.side !== p.side) this.assist = -1;
     else if (foundMate) this.assist = this.passer;
     p.from = foundMate ? this.passer : -1;
+    p.knock = 0;
     this.passer = -1;
     Object.assign(b, { owner: p.i, held: false, shot: false });
     this.shot = null;
@@ -1417,7 +1452,7 @@ export class Game implements Stage {
         a.vel.z *= 1 - TICK * drag;
       } else {
         // Before a kick he shortens his stride; after it he swings through.
-        const k = (a.kick > KICK_TIME ? 1 : a.kick > 0.12 ? 0.5 : 1) * (this.now < p.slowTill ? 0.55 : 1) * (a.skill > 0 ? 1.12 : 1);
+        const k = (a.kick > KICK_TIME ? 1 : a.kick > 0.12 ? 0.5 : 1) * (this.now < p.slowTill ? 0.55 : 1) * (a.skill > 0 && a.move !== "step" ? 1.12 : 1);
         let ax = p.want.x * k - a.vel.x, az = p.want.z * k - a.vel.z;
         const d = len(ax, az), most = this.gripOf(p) * TICK;
         if (d > most) {
@@ -1774,7 +1809,7 @@ export class Game implements Stage {
     const f = this.film;
     let o = (this.filmed++ % FRAMES) * (22 * KEPT + TAIL);
     for (const { a } of this.bodies) {
-      f.set([a.pos.x, a.pos.z, a.vel.x, a.vel.z, a.facing, a.kick, KINDS.indexOf(a.kickKind), a.contactIn, a.tackle, a.skill, a.fall, a.catching, a.dive, a.reachY, a.foot!, a.poke!], o);
+      f.set([a.pos.x, a.pos.z, a.vel.x, a.vel.z, a.facing, a.kick, KINDS.indexOf(a.kickKind), a.contactIn, a.tackle, a.skill, a.fall, a.catching, a.dive, a.reachY, a.foot!, a.poke!, SKILL_MOVES.indexOf(a.move ?? "spin")], o);
       o += KEPT;
     }
     const b = this.ball, t = this.touch;
@@ -1795,6 +1830,7 @@ export class Game implements Stage {
       a.kickKind = KINDS[f[o + 6]];
       a.foot = f[o + 14] > 0 ? 1 : -1;
       a.poke = f[o + 15];
+      a.move = SKILL_MOVES[f[o + 16]];
       o += KEPT;
       n += KEPT;
     }

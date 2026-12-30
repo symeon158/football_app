@@ -27,6 +27,34 @@ describe("game controller", () => {
   });
 });
 
+describe("the sprint button on the screen", () => {
+  const start = () => {
+    const d = new Devices("touch"), sprints = () => (unpack(d.read()).keys & SPRINT) !== 0;
+    d.stick(1, 0, false);
+    return { d, sprints };
+  };
+  it("sprints while it is held", () => {
+    const { d, sprints } = start();
+    d.touchSprint(true, 0);
+    expect(sprints()).toBe(true);
+    expect(d.touchSprint(false, 900)).toBe(false);
+    expect(sprints()).toBe(false);
+  });
+  it("tapped, it stays on until it is tapped again or the stick is let go", () => {
+    const { d, sprints } = start();
+    const tap = (at: number) => { d.touchSprint(true, at); return d.touchSprint(false, at + 80); };
+    expect(tap(0)).toBe(true);
+    d.stick(0, 1, false); // he turns: still sprinting
+    expect(sprints()).toBe(true);
+    expect(tap(1000)).toBe(false);
+    expect(sprints()).toBe(false);
+    tap(2000);
+    d.stick(0, 0, false);
+    d.stick(1, 0, false);
+    expect(sprints()).toBe(false);
+  });
+});
+
 describe("keyboard", () => {
   it("knows the buttons by their letters, also with Shift held", () => {
     expect(keyFor({ key: "a", code: "KeyA" })).toBe(A);

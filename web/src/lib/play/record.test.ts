@@ -18,7 +18,7 @@ function fidget(seed: number) {
   let a = seed * 7919, code = IDLE;
   const dice = () => (a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
   return (tick: number) => {
-    if (tick % 14 === 0) code = pack(dice() * 2 - 0.4, dice() * 2 - 1, [0, 0, SPRINT, A, B, B, X][Math.floor(dice() * 7)]);
+    if (tick % 14 === 0) code = pack(dice() * 2 - 0.4, dice() * 2 - 1, [0, 0, SPRINT, A, B, B, X, X | SPRINT][Math.floor(dice() * 8)]);
     return code;
   };
 }

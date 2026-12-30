@@ -20,7 +20,7 @@ import { Game, PACE } from "@/lib/play/game";
 import { PLAY_VERSION } from "@/lib/play/record";
 import { cn } from "@/lib/utils";
 
-import { ChatButton, ChatOverlay, type Talk } from "./chat";
+import { ChatButton, ChatOverlay, VoiceButton, type Talk } from "./chat";
 import { LiveResult, useOutcome } from "./live-result";
 
 /** What the test wants to know about the line, and which way my footballer runs (metres per second, + = to the right). */
@@ -187,7 +187,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
           <>
             {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} touch={device === "touch"} />}
             {hint && <p className="pointer-events-none absolute inset-x-0 top-[14%] mx-auto w-fit max-w-[90%] rounded-md bg-slate-950/75 px-3 py-1 text-center text-xs font-bold text-white sm:text-sm">{hint}</p>}
-            {device !== "touch" && scene.steering && <ButtonHints labels={labels} />}
+            {device !== "touch" && scene.steering && <ButtonHints labels={labels} device={device} />}
           </>
         )}
         <Banner news={over ? null : news} />
@@ -210,6 +210,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
 
         {/* (Above the panels: a pause and full time are when people talk.) */}
         <div className="absolute right-2 top-2 z-30 flex gap-2">
+          <VoiceButton talk={talk} />
           <ChatButton open={chat} onOpen={setChat} />
           {!over && !paused && pauses > 0 && <button type="button" onClick={pause} aria-label={`Pause (${pauses} left)`} className="rounded-full bg-black/60 p-2 text-white hover:bg-black/75"><Pause className="size-4" /></button>}
           {full.can && (

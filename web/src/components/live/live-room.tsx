@@ -11,6 +11,7 @@ import type { LiveRoomData } from "@/lib/data/live";
 import { roomDesk } from "@/lib/live/desk";
 import type { Way } from "@/lib/live/link";
 import { Room, type Ending, type RoomState } from "@/lib/live/room";
+import { Voice, type VoiceView } from "@/lib/live/voice";
 import { cn } from "@/lib/utils";
 
 import { ChatPanel, type Line, type Talk } from "./chat";
@@ -29,6 +30,7 @@ const mark = {
   is: (id: string) => { try { return sessionStorage.getItem(mark.key(id)) !== null; } catch { return false; } },
   set: (id: string, playing: boolean) => { try { if (playing) sessionStorage.setItem(mark.key(id), "1"); else sessionStorage.removeItem(mark.key(id)); } catch { /* then a reload ends the match */ } },
 };
+const SILENT: VoiceView = { state: "off", muted: false, theyWant: false, theyMuted: false, problem: null };
 /** So many lines of the chat are kept on the screen. */
 const LINES = 50;
 
@@ -42,6 +44,21 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
   const add = (mine: boolean, text: string) => setLines((l) => [...l.slice(1 - LINES), { id: ++count.current, mine, text }]);
   const [problem, setProblem] = useState<string | null>(null);
   const heard = useEffectEvent((text: string) => add(false, text));
+  // The voice line belongs to the page, not to one match: it goes on after "Play again".
+  const inRoom = useRef<Room | null>(null), [voice, setVoice] = useState<{ view: VoiceView; line: Voice | null }>({ view: SILENT, line: null });
+  const line = useRef<Voice | null>(null);
+  useEffect(() => {
+    const v: Voice = new Voice(side === "home", { onChange: (view) => setVoice({ view, line: v }), send: (m) => inRoom.current?.voice(m) });
+    line.current = v;
+    setVoice({ view: v.view, line: v });
+    const bye = () => v.leave();
+    window.addEventListener("pagehide", bye);
+    return () => {
+      window.removeEventListener("pagehide", bye);
+      v.leave(); // (before the room below is closed, so that the other one hears it)
+      line.current = null;
+    };
+  }, [id, side]);
   const arrange = useEffectEvent((room: Room) => fixture && room.arrange(fixture));
 
   useEffect(() => {
@@ -51,7 +68,7 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
         else if (state.at === "ended") mark.set(id, false);
         setNow({ room, state });
       },
-      onGuest: () => router.refresh(), onOver: () => mark.set(id, false), onChat: heard,
+      onGuest: () => router.refresh(), onOver: () => mark.set(id, false), onChat: heard, onVoice: (data) => void line.current?.hear(data),
       back: attempt === 0 && mark.is(id), only,
       kickoff: async () => {
         const r = await startLive(id);
@@ -59,6 +76,7 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
       },
       onProblem: setProblem,
     });
+    inRoom.current = room;
     arrange(room);
     void room.enter(roomDesk(id));
     const bye = () => room.hide();
@@ -82,7 +100,7 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
     if (sent) add(true, text.trim());
     return sent;
   };
-  const talk: Talk = { lines, say, other, hidden, hide: setHidden };
+  const talk: Talk = { lines, say, other, hidden, hide: setHidden, voice };
   if (now && state?.at === "match") return <LiveArena room={now.room} match={state} talk={talk} onAgain={again} />;
   if (state?.at === "ended") {
     return (
@@ -116,7 +134,7 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
       {fixture && <ChatPanel talk={talk} />}
       <p className="border-t pt-4 text-xs text-muted-foreground">
         {data.minutes} minutes{data.league ? ` · ${data.league.name}` : ""} · You play towards the {side === "home" ? "right" : "left"}. {COUNTS}{data.league ? ` In the league it is ${side === "home" ? "your" : `${other}'s`} home match, if that has not been played yet.` : ""}
-        {" "}For a fast match your two devices connect directly, which lets each see the other&apos;s internet (IP) address, so play with people you know.
+        {" "}For a fast match, and to talk, your two devices connect directly, which lets each see the other&apos;s internet (IP) address, so play with people you know.
       </p>
     </div>
   );

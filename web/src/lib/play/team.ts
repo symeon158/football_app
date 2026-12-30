@@ -95,6 +95,8 @@ export type Body = {
   /** He may go in for the ball / do a skill move again from these moments on. */
   duelAt: number;
   skillAt: number;
+  /** The next touch plays the ball this much further ahead (metres): he wants to run after it. */
+  knock: number;
   /** Beaten or off balance until then: slow. */
   slowTill: number;
   /** The computer on the ball: next decision, and the way he is running. */

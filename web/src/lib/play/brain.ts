@@ -374,7 +374,7 @@ function decide(g: Game, p: Body): boolean {
   }
   // A man right in front of him: round him with a skill move, if he has one.
   const foe = g.nearest(foes, here);
-  if (foe && dist(foe.a.pos, here) < 2.3 && (foe.a.pos.x - here.x) * way.x + (foe.a.pos.z - here.z) * way.z > 0.4 && dice.next() < 0.08 + 0.3 * p.skill.touch) g.trick(p);
+  if (foe && dist(foe.a.pos, here) < 2.3 && (foe.a.pos.x - here.x) * way.x + (foe.a.pos.z - here.z) * way.z > 0.4 && dice.next() < 0.08 + 0.3 * p.skill.touch) g.trick(p, dice.next() < 0.45 ? "spin" : dice.next() < 0.6 ? "step" : "knock");
   p.heading = way;
   return false;
 }

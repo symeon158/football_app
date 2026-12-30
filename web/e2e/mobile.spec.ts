@@ -39,7 +39,7 @@ test("mobile: tap-to-place in the team builder", async ({ page }) => {
 test("mobile: a match played by hand fills the screen, with a stick and buttons", async ({ page }) => {
   test.setTimeout(240_000);
   await signUp(page, "mob");
-  await page.goto("/matches/play?minutes=0.3");
+  await page.goto("/matches/play?minutes=2");
   const match = page.getByRole("region", { name: "Match", exact: true }), start = match.getByRole("button", { name: "Kick off" });
   await expect(start).toBeEnabled({ timeout: 90_000 });
   const view = page.viewportSize()!;
@@ -57,6 +57,23 @@ test("mobile: a match played by hand fills the screen, with a stick and buttons"
     await match.getByRole("button", { name: "B: Pass" }).tap();
     await expect(match).toHaveAttribute("data-state", "play", { timeout: 3_000 });
   }).toPass({ timeout: 60_000 });
+  // The sprint button is as big as a thumb and apart from the others, whichever way the phone is held.
+  const sprint = match.getByRole("button", { name: /^Sprint/ });
+  for (const [width, height] of [[568, 320], [320, 568], [view.width, view.height]]) {
+    await page.setViewportSize({ width, height });
+    await expect(sprint).toBeInViewport({ ratio: 1 });
+    const a = (await sprint.boundingBox())!;
+    expect(Math.min(a.width, a.height)).toBeGreaterThanOrEqual(44);
+    for (const name of ["A: ", "B: ", "X: "]) {
+      const b = (await match.getByRole("button", { name: new RegExp(`^${name}`) }).boundingBox())!;
+      const apart = a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1;
+      expect(apart, `Sprint and ${name}on ${width} × ${height}`).toBe(true);
+    }
+  }
+  await sprint.tap(); // a tap keeps it on
+  await expect(sprint).toHaveAttribute("aria-pressed", "true");
+  await sprint.tap();
+  await expect(sprint).toHaveAttribute("aria-pressed", "false");
   await match.getByRole("button", { name: "Pause" }).tap();
   await expect(match.getByRole("link", { name: "Leave the match" })).toBeVisible();
   expect(await noHorizontalOverflow(page), "the match overflows horizontally").toBeLessThanOrEqual(0);

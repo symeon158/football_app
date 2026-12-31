@@ -255,7 +255,8 @@ export function fingerprint(g: Game): number {
     numbers[i++] = facing;
   }
   for (const v of [g.ball.pos.x, g.ball.pos.z, g.ball.y, g.ball.owner ?? -1, g.tick, g.score.home, g.score.away, g.played]) numbers[i++] = v;
+  // (Only what was written now: behind it may stand what is left of a match with more players.)
   let h = 0x811c9dc5;
-  for (const v of bytes) h = Math.imul(h ^ v, 0x01000193) >>> 0;
+  for (let k = 0; k < i * 2; k++) h = Math.imul(h ^ bytes[k], 0x01000193) >>> 0;
   return h || 1;
 }

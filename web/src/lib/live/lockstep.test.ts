@@ -5,6 +5,7 @@ import { TICK } from "../play/ball";
 import { A, B, IDLE, pack, SPRINT, Tape, X } from "../play/controls";
 import { PACE } from "../play/game";
 import { gameOf, replay, type Fixture } from "../play/record";
+import { smaller } from "../play/small";
 import type { PlayTeam } from "../play/team";
 import { delayFor, fingerprint, Lockstep } from "./lockstep";
 
@@ -109,6 +110,21 @@ describe("two devices in one match", { timeout: 60_000 }, () => {
     const better = new Tape(), pressed = home.player();
     for (let t = 0; t < home.ticks; t++) better.record(t, t > 1000 && t < 1030 ? pack(1, 0, SPRINT) : pressed(t));
     expect(fingerprint(replay(stored, better, true, away))).not.toBe(saw[0]);
+  });
+
+  it("what a match looks like does not depend on the matches looked at before it, however many played in them", () => {
+    // (One server checks matches of all sizes, one after the other.)
+    const eleven = gameOf(fixture), small = gameOf(smaller(fixture, "3v3"));
+    for (const g of [eleven, small]) {
+      g.start();
+      for (let i = 0; i < 200; i++) g.step(IDLE, IDLE);
+    }
+    const first = fingerprint(small);
+    fingerprint(eleven);
+    expect(fingerprint(small)).toBe(first);
+    eleven.step(pack(1, 0, SPRINT), IDLE);
+    fingerprint(eleven);
+    expect(fingerprint(small)).toBe(first);
   });
 
   it("works with a slow device, and with clocks that differ", () => {

@@ -72,10 +72,10 @@ select throws_ok($$select public.update_career_player('Anna', 100, 'LW', 'right'
 set local role service_role;
 select throws_ok($$select public.start_career_match(pg_temp.who(2), gen_random_uuid(), 'career-test-1', '{}')$$, 'P0002', 'CAREER_NOT_FOUND', 'no career match without a player');
 insert into t select pg_temp.play(2, 1, pg_temp.did(8.5, 1, 1, true));
-select results_eq('select rating, goals::int, assists::int, motm, xp from public.career_matches', $$values (8.5, 1, 1, true, 62)$$, 'what he did, and the XP for it: 3.5 × 12 + 20');
+select results_eq('select rating, goals::int, assists::int, motm, xp from public.career_matches where user_id = pg_temp.who(1)', $$values (8.5, 1, 1, true, 62)$$, 'what he did, and the XP for it: 3.5 × 12 + 20');
 select ok((select status = 'completed' and reward_coins > 0 and xp_gained > 0 from public.matches where id = (select m from t)), 'it was an ordinary match, too');
 select lives_ok($$select public.finish_career_match(pg_temp.who(1), (select m from t), pg_temp.result(9, 0), pg_temp.did(10, 9))$$, 'settled twice …');
-select is((select xp from public.career_matches), 62, '… it counts once');
+select is((select xp from public.career_matches where user_id = pg_temp.who(1)), 62, '… it counts once');
 select is(pg_temp.xp_of(pg_temp.play(0, 0, pg_temp.did(4), 'hard')), 15, 'a poor game brings a little: (0 + 10) × 1.5');
 select is(pg_temp.xp_of(pg_temp.play(0, 3, pg_temp.did(6.5), 'easy')), 17, 'less against an easy opponent: (18 + 5) × 0.75');
 select throws_ok($$select pg_temp.play(1, 0, pg_temp.did(11))$$, '22023', 'INVALID_MATCH', 'nobody is better than ten');

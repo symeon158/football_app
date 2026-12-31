@@ -1,4 +1,4 @@
-import { Pencil, Star, Trophy } from "lucide-react";
+import { Pencil, Star, Trophy, Users } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -65,6 +65,10 @@ async function CareerContent() {
           ) : (
             <Kickoff side={side} paidLeft={paidLeft} />
           )}
+          <Link href="/career/friends" className="mt-4 flex items-center gap-3 rounded-xl border border-gold/40 bg-gold/10 px-4 py-3 text-sm transition hover:border-gold">
+            <Users className="size-5 shrink-0 text-gold" />
+            <span><span className="block font-semibold">Play with friends</span><span className="text-xs text-muted-foreground">Up to four of you in one team, each as their own player</span></span>
+          </Link>
         </Panel>
         <Panel title="Training">
           <Training key={STAT_KEYS.map((k) => career[k]).join()} abilities={abilities} position={career.position} points={career.points ?? 0} xp={career.xp} />

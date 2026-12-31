@@ -237,6 +237,7 @@ export function drawGauges(g: Game, gauges: Gauges, colours: Record<Side, string
     c.arc(x(px), y(pz), r, 0, 7);
     c.fill();
   };
+  for (const f of g.pointer?.friends ?? []) dot(g.bodies[f.player].a.pos.x, g.bodies[f.player].a.pos.z, 8, "#7dd3fc");
   for (const b of g.bodies) if (!b.out) dot(b.a.pos.x, b.a.pos.z, 5, colours[b.side]);
   dot(me.a.pos.x, me.a.pos.z, 8, "#facc15");
   dot(me.a.pos.x, me.a.pos.z, 5, colours[me.side]);

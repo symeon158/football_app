@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { getFriendlyOpponent } from "@/lib/data/friendly";
 import { getLeagueRules } from "@/lib/data/leagues";
-import { getCareerGain } from "@/lib/data/career";
+import { broughtBy, type Refusal, type Settled } from "@/lib/data/settled";
 import { getOwnSide } from "@/lib/data/side";
 import { liveSegment, type LiveSegment } from "@/lib/engine/live";
 import { DIFFICULTY_OFFSET, generateOpponent } from "@/lib/engine/opponent";
@@ -16,12 +16,10 @@ import { buildTeamSheet } from "@/lib/engine/team-sheet";
 import { ENGINE_VERSION, type MatchInput, type MatchOrder } from "@/lib/engine/types";
 import { toUserMessage } from "@/lib/errors";
 import { withRules } from "@/lib/game/league";
-import { levelForXp } from "@/lib/game/progression";
-import { XP_PER_POINT } from "@/lib/game/career";
 import { FORMATS } from "@/lib/match3d/pitch";
 import { Tape } from "@/lib/play/controls";
 import { playTeam } from "@/lib/play/from-sheet";
-import { isFixture, longest, PLAY_VERSION, replay, reportOf, resultPayload, secondsOf, type Fixture } from "@/lib/play/record";
+import { deedsOf, isFixture, longest, PLAY_VERSION, replay, reportOf, resultPayload, secondsOf, type Fixture } from "@/lib/play/record";
 import { smaller } from "@/lib/play/small";
 import { LENGTHS } from "@/lib/play/team";
 import { createAdminClient } from "@/lib/supabase/admin";
@@ -151,15 +149,6 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
   redirect(`/matches/${matchId}`);
 }
 
-/** `retry`: refused only for now (a busy database); asking the same again may work. */
-type Refusal = { ok: false; message: string; retry?: boolean };
-
-/** What a career match has brought the user's own player: `points` new skill points, `left` to spend in all. */
-export type CareerGain = { name: string; rating: number; goals: number; assists: number; motm: boolean; xp: number; points: number; left: number };
-
-/** `again`: the match can't be checked, so it does not count; it can be played once more. */
-export type Settled = { ok: true; coins: number; xp: number; rewarded: boolean; level: number | null; career?: CareerGain } | (Refusal & { again?: boolean });
-
 const playedSchema = z.object({
   matchId: z.uuid(),
   version: z.string().max(20),
@@ -207,30 +196,17 @@ export async function settlePlayed(played: Played): Promise<Settled> {
     const admin = createAdminClient(), report = reportOf(game, fixture);
     const result = { p_user_id: userId, p_match: matchId, p_payload: resultPayload(report, (match.stats ?? {}) as Record<string, unknown>) };
     // A career match also goes into the career of the one player the user has played.
-    const own = fixture.pro === undefined ? null : report.ratings[fixture.pro];
-    const { error: refused } = own
-      ? await admin.rpc("finish_career_match", { ...result, p_did: { rating: own.rating, goals: Math.min(own.goals, 20), assists: Math.min(own.assists, 20), motm: own === report.manOfTheMatch } })
+    const { error: refused } = fixture.pro !== undefined
+      ? await admin.rpc("finish_career_match", { ...result, p_did: deedsOf(report, fixture.pro) })
       : await admin.rpc("finish_match", result);
     if (refused) {
-      console.error("played match refused", { matchId, career: own !== null, code: refused.message });
+      console.error("played match refused", { matchId, career: fixture.pro !== undefined, code: refused.message });
       return later(refused);
     }
   }
-
-  // What it brought (decided by the database).
-  const [paid, profile] = await Promise.all([
-    supabase.from("matches").select("reward_coins, xp_gained, rewarded").eq("id", matchId).single(),
-    supabase.from("profiles").select("username, xp, level").eq("id", userId).single(),
-  ]);
-  if (paid.error || profile.error) return later((paid.error ?? profile.error)!);
-  const { reward_coins: coins, xp_gained: xp, rewarded } = paid.data;
-  const settled: Settled = { ok: true, coins, xp, rewarded, level: xp > 0 && profile.data.level > levelForXp(profile.data.xp - xp) ? profile.data.level : null };
-  if (match.team_snapshot.pro === undefined) return settled;
-  const gain = await getCareerGain(matchId, profile.data.username).catch(() => null); // (the result stands, with or without these numbers)
-  if (!gain) return settled;
-  const { total, points: left, ...did } = gain;
-  return { ...settled, career: { ...did, left, points: Math.floor(total / XP_PER_POINT) - Math.floor((total - did.xp) / XP_PER_POINT) } };
+  return broughtBy(matchId, userId);
 }
+
 export type MomentResult = { ok: true; done: boolean; segment: LiveSegment | null } | Refusal;
 
 const matchIdSchema = z.uuid();

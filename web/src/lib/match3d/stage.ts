@@ -57,4 +57,6 @@ export type Pointer = {
   /** He stands offside, so nobody can give him the ball; he is calling for it. */
   stranded?: boolean;
   calling?: boolean;
+  /** Friends who play in the same team, and whether they are calling for the ball. */
+  friends?: { player: number; calling: boolean }[];
 };

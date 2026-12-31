@@ -8,9 +8,10 @@ import { CHAT_MAX } from "@/lib/live/room";
 import type { Voice, VoiceView } from "@/lib/live/voice";
 import { cn } from "@/lib/utils";
 
-export type Line = { id: number; mine: boolean; text: string };
-/** What the two players have said to each other since the page was opened. Kept nowhere else. */
-export type Talk = { lines: Line[]; say: (text: string) => boolean; other: string; hidden: boolean; hide: (hidden: boolean) => void; voice: { view: VoiceView; line: Voice | null } };
+/** `who`: said by, when there are more than two. */
+export type Line = { id: number; mine: boolean; text: string; who?: string };
+/** What the players have said to each other since the page was opened. Kept nowhere else. */
+export type Talk = { lines: Line[]; say: (text: string) => boolean; /** The other player; several friends ("your friends") when `many`. */ other: string; many?: boolean; hidden: boolean; hide: (hidden: boolean) => void; voice: { view: VoiceView; line: Pick<Voice, "join" | "leave" | "setMuted"> | null } };
 
 /** One tap, for thumbs that have a match to play. */
 const PHRASES = ["Good luck!", "Nice goal!", "Well played!", "Sorry!", "One moment", "Play again?"];
@@ -22,14 +23,14 @@ const TROUBLE = {
 } as const;
 
 /** What to say about the voice line right now. */
-function voiceText({ state, muted, theyWant, theyMuted }: VoiceView, other: string) {
+function voiceText({ state, muted, theyWant, theyMuted }: VoiceView, other: string, many = false) {
   switch (state) {
     case "asking": return "Your browser asks if this site may use the microphone.";
     case "waiting": return `Waiting for ${other} to switch voice on too.`;
     case "connecting": return "Connecting…";
     case "blocked": return "Your two networks don't allow a direct voice line. Try another Wi-Fi or mobile data, or write instead.";
     case "on": return muted ? "Your microphone is off." : theyMuted ? `${other}'s microphone is off.` : `You and ${other} can hear each other.`;
-    default: return theyWant ? `${other} wants to talk to you.` : "Talk while you play. Both of you have to switch it on.";
+    default: return many ? (theyWant ? "A friend wants to talk to you." : "Talk while you play. Everybody who wants to has to switch it on.") : theyWant ? `${other} wants to talk to you.` : "Talk while you play. Both of you have to switch it on.";
   }
 }
 
@@ -48,7 +49,7 @@ function VoiceRow({ talk }: { talk: Talk }) {
           <Button type="button" size="sm" variant="destructive" className="gap-1.5" onClick={() => line?.leave()}><PhoneOff className="size-4" /> Switch voice off</Button>
         </>
       )}
-      <p role="status" className="min-w-40 flex-1 text-xs opacity-80">{voiceText(view, talk.other)}</p>
+      <p role="status" className="min-w-40 flex-1 text-xs opacity-80">{voiceText(view, talk.other, talk.many)}</p>
       {view.problem && <p role="alert" className="w-full text-xs text-destructive">{TROUBLE[view.problem]}</p>}
     </div>
   );
@@ -57,7 +58,7 @@ function VoiceRow({ talk }: { talk: Talk }) {
 /** During the match: one tap switches voice on; after that it is the microphone's switch. */
 export function VoiceButton({ talk }: { talk: Talk }) {
   const { view, line } = talk.voice, { state, muted, theyWant } = view, off = state === "off", call = off && theyWant;
-  const label = off ? (theyWant ? `Switch voice on: ${talk.other} wants to talk` : "Switch voice on") : muted ? "Unmute" : "Mute";
+  const label = off ? (theyWant ? `Switch voice on: ${talk.many ? "a friend" : talk.other} wants to talk` : "Switch voice on") : muted ? "Unmute" : "Mute";
   return (
     <button type="button" aria-label={label} title={label} data-voice={state} onClick={() => (off ? void line?.join() : line?.setMuted(!muted))}
       className={cn("rounded-full p-2 text-white", state === "on" && !muted ? "bg-emerald-600 hover:bg-emerald-500" : call ? "bg-gold text-slate-950 motion-safe:animate-pulse" : "bg-black/60 hover:bg-black/75", (state === "waiting" || state === "connecting" || state === "asking") && "opacity-70")}>
@@ -88,9 +89,9 @@ function Conversation({ talk, onSaid, focus, className }: { talk: Talk; onSaid?:
   return (
     <div className={cn("flex min-h-0 flex-col gap-2 text-sm", className)}>
       <ul ref={end} aria-label="Messages" aria-live="polite" className="min-h-0 flex-1 space-y-1 overflow-y-auto">
-        {lines.length === 0 && <li className="text-xs opacity-70">{talk.hidden ? `You don't see what ${talk.other} writes.` : "Say hello! Messages are only for the two of you and are not stored."}</li>}
+        {lines.length === 0 && <li className="text-xs opacity-70">{talk.hidden ? `You don't see what ${talk.other} ${talk.many ? "write" : "writes"}.` : `Say hello! Messages are only for ${talk.many ? "this team" : "the two of you"} and are not stored.`}</li>}
         {lines.map((l) => (
-          <li key={l.id} className="break-words"><span className={cn("font-semibold", l.mine ? "text-primary" : "text-gold")}>{l.mine ? "You" : talk.other}:</span> {l.text}</li>
+          <li key={l.id} className="break-words"><span className={cn("font-semibold", l.mine ? "text-primary" : "text-gold")}>{l.mine ? "You" : (l.who ?? talk.other)}:</span> {l.text}</li>
         ))}
       </ul>
       <div className="flex flex-wrap gap-1.5">
@@ -102,7 +103,7 @@ function Conversation({ talk, onSaid, focus, className }: { talk: Talk; onSaid?:
         <Button type="submit" size="icon" className="size-9" aria-label="Send message" disabled={!text.trim()}><Send className="size-4" /></Button>
       </form>
       {failed && <p role="alert" className="text-xs text-destructive">Not sent. Try again in a moment.</p>}
-      <button type="button" onClick={() => talk.hide(!talk.hidden)} className="w-fit text-xs underline opacity-70 hover:opacity-100">{talk.hidden ? `Show ${talk.other}'s messages` : `Hide ${talk.other}'s messages`}</button>
+      <button type="button" onClick={() => talk.hide(!talk.hidden)} className="w-fit text-xs underline opacity-70 hover:opacity-100">{`${talk.hidden ? "Show" : "Hide"} ${talk.many ? "messages from the others" : `${talk.other}'s messages`}`}</button>
     </div>
   );
 }
@@ -115,7 +116,7 @@ export const ChatPanel = ({ talk }: { talk: Talk }) => (
 const SHOWN = 6000;
 
 /** During the match: a new line stands over the picture for a moment; the button (or Enter) opens the rest. */
-export function ChatOverlay({ talk, open, onOpen, keys }: { talk: Talk; open: boolean; /** There is a real keyboard. (On a phone it would come up and cover the quick phrases.) */ keys: boolean; onOpen: (open: boolean) => void }) {
+export function ChatOverlay({ talk, note, open, onOpen, keys }: { talk: Talk; /** Stands above the new lines. */ note?: string | null; open: boolean; /** There is a real keyboard. (On a phone it would come up and cover the quick phrases.) */ keys: boolean; onOpen: (open: boolean) => void }) {
   const last = talk.lines.at(-1)?.id ?? 0;
   const [gone, setGone] = useState(last);
   useEffect(() => {
@@ -126,10 +127,11 @@ export function ChatOverlay({ talk, open, onOpen, keys }: { talk: Talk; open: bo
   const fresh = talk.lines.filter((l) => l.id > gone && (l.mine || !talk.hidden)).slice(-3);
   return (
     <>
-      {!open && fresh.length > 0 && (
-        <ul aria-live="polite" aria-label="New messages" className="pointer-events-none absolute left-2 top-12 z-30 max-w-[70%] space-y-1 text-xs text-white sm:text-sm">
-          {fresh.map((l) => <li key={l.id} className="w-fit max-w-full break-words rounded-lg bg-slate-950/80 px-2.5 py-1"><span className={cn("font-semibold", l.mine ? "text-primary" : "text-gold")}>{l.mine ? "You" : talk.other}:</span> {l.text}</li>)}
-        </ul>
+      {!open && (note || fresh.length > 0) && (
+        <div className="pointer-events-none absolute left-2 top-12 z-30 max-w-[70%] space-y-1 text-xs text-white sm:text-sm">
+          {note && <p role="status" className="w-fit rounded-lg bg-slate-950/80 px-2.5 py-1">{note}</p>}
+          {fresh.length > 0 && <ul aria-live="polite" aria-label="New messages" className="space-y-1">{fresh.map((l) => <li key={l.id} className="w-fit max-w-full break-words rounded-lg bg-slate-950/80 px-2.5 py-1"><span className={cn("font-semibold", l.mine ? "text-primary" : "text-gold")}>{l.mine ? "You" : (l.who ?? talk.other)}:</span> {l.text}</li>)}</ul>}
+        </div>
       )}
       {open && (
         <section aria-label="Chat" onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); onOpen(false); } }} className="absolute inset-x-2 top-14 z-30 flex max-h-[calc(100%-4rem)] flex-col rounded-xl border border-white/15 bg-slate-950/95 p-3 text-white sm:left-auto sm:w-80">

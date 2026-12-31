@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import type { Slot } from "../match3d/director";
-import { A, B, IDLE, pack, SPRINT, Tape, unpack, X } from "./controls";
+import { A, B, GONE, IDLE, pack, SPRINT, Tape, unpack, X } from "./controls";
 import type { Game } from "./game";
-import { gameOf, isFixture, mirrored, longest, PLAY_VERSION, replay, reportOf, type Fixture } from "./record";
+import { gameOf, isFixture, mirrored, longest, PLAY_VERSION, replay, replayCrew, reportOf, type Fixture } from "./record";
 import { smaller } from "./small";
 import type { PlayTeam } from "./team";
 
@@ -33,6 +33,12 @@ function play(f: Fixture, seed: number) {
     g.step(code);
   }
   return { g, tape };
+}
+/** Friends in one team; the last of them is away for a while. */
+function together(f: Fixture) {
+  const tapes = f.crew!.map(() => new Tape()), hands = f.crew!.map((_, i) => fidget(i + 20)), n = f.crew!.length;
+  for (let t = 0; t < longest(f); t++) tapes.forEach((tape, i) => tape.record(t, i === n - 1 && t % 3000 > 2000 ? GONE : hands[i](t)));
+  return replayCrew(f, tapes, true);
 }
 /** One match, played once for all the tests that only look at it. */
 let played: ReturnType<typeof play> | undefined;
@@ -111,7 +117,7 @@ describe("a match that counts", { timeout: 20_000 }, () => {
   it("has a version that changes whenever the match behaves differently", () => {
     let h = 0x811c9dc5;
     const all = [aMatch().g, play(fixture({ seed: 9, level: "hard", home: { ...team("Home", 74), tactic: "attacking" } }), 4).g, play(smaller(fixture(), "5v5"), 5).g, play(smaller(fixture({ seed: 6 }), "3v3"), 6).g,
-      play(fixture({ seed: 12, pro: 9 }), 7).g, play({ ...smaller(fixture({ seed: 13 }), "5v5"), pro: 2 }, 8).g].map(print).join();
+      play(fixture({ seed: 12, pro: 9 }), 7).g, play({ ...smaller(fixture({ seed: 13 }), "5v5"), pro: 2 }, 8).g, together(fixture({ seed: 14, crew: [9, 6, 2] })), together({ ...smaller(fixture({ seed: 15 }), "5v5"), crew: [4, 1] })].map(print).join();
     for (let i = 0; i < all.length; i++) h = Math.imul(h ^ all.charCodeAt(i), 0x01000193) >>> 0;
     // Changed the match on purpose? Then write the new version into record.ts: tapes of the old one mean nothing any more.
     expect(PLAY_VERSION).toBe(`play-${h.toString(16).padStart(8, "0")}`);

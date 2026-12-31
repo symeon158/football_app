@@ -25,6 +25,9 @@ export const unpack = (code: number): Input => ({ x: ((code & 31) - STEPS) / STE
 /** Hands off. */
 export const IDLE = pack(0, 0, 0);
 
+/** Nobody is there: the computer plays this user's man until they are back. (No stick can point like that, so it is never pressed by accident.) */
+export const GONE = 0;
+
 /** Everything the user did in a match: [tick, input] at every change, and how many ticks have been played. */
 export class Tape {
   readonly changes: [number, number][] = [];
@@ -46,14 +49,14 @@ export class Tape {
     return `${this.ticks.toString(36)};${this.written}`;
   }
 
-  /** Reads such a text back; null if it is not one, or holds something no stick and no button can do. */
-  static from(text: string): Tape | null {
+  /** Reads such a text back; null if it is not one, or holds something no stick and no button can do. `gone`: this user may have been away for a while. */
+  static from(text: string, gone = false): Tape | null {
     const [length, list, more] = text.split(";"), ticks = parseInt(length, 36), tape = new Tape();
     let tick = 0;
     if (list === undefined || more !== undefined) return null;
     for (const change of list ? list.split(",") : []) {
       const [gap, code] = change.split(".").map((v) => parseInt(v, 36)), { x, z } = unpack(code);
-      if (!(gap >= 0) || !(code >= 0 && code < 1 << 14) || !(x * x + z * z < 1.3)) return null;
+      if (!(gap >= 0) || !(code >= 0 && code < 1 << 14) || !(x * x + z * z < 1.3 || (gone && code === GONE))) return null;
       tape.record((tick += gap), code);
     }
     if (!(ticks >= tape.ticks)) return null;

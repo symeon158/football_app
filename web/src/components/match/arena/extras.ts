@@ -228,7 +228,7 @@ function tagPicture(name: string, colour: string) {
   return t;
 }
 
-/** The name over the player on the ball; in a match played by hand, over the player under control. */
+/** The name over a player: the one on the ball; in a match played by hand, the one under control, and friends who play in the same team. */
 export class NameTag {
   readonly sprite = new THREE.Sprite(new THREE.SpriteMaterial({ transparent: true, depthTest: false, depthWrite: false, fog: false, toneMapped: false }));
   private readonly pictures = new Map<string, THREE.Texture>();
@@ -241,9 +241,9 @@ export class NameTag {
     this.sprite.visible = false;
   }
 
-  /** `height`: how many metres tall the label must be to stay readable. */
-  update(dt: number, stage: Stage, on: boolean, head: (i: number, out: THREE.Vector3) => THREE.Vector3, heightAt: (p: THREE.Vector3) => number, part: number) {
-    const i = stage.pointer === undefined ? stage.ball.owner : (stage.pointer?.player ?? null), a = i === null ? null : stage.agents[i];
+  /** `i`: whose (null: nobody's). `height`: how many metres tall the label must be to stay readable. */
+  update(dt: number, stage: Stage, i: number | null, on: boolean, head: (i: number, out: THREE.Vector3) => THREE.Vector3, heightAt: (p: THREE.Vector3) => number, part: number) {
+    const a = i === null ? null : stage.agents[i];
     this.o = Math.max(0, Math.min(1, this.o + (a && on ? dt * 7 : -dt * 5)));
     const s = this.sprite;
     s.visible = this.o > 0.02 && Boolean(a);

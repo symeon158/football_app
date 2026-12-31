@@ -49,6 +49,9 @@ export type ShowOptions = {
   atMost?: Level;
 };
 
+/** The colour of friends in the same team. */
+const FRIEND = "#7dd3fc";
+
 /** Lets the page breathe between two heavy steps (buttons keep working while the stadium is built). */
 const breath = () => new Promise<void>((r) => setTimeout(r, 0));
 
@@ -57,6 +60,9 @@ export class Show {
   private readonly scene = new THREE.Scene();
   private readonly camera = new THREE.PerspectiveCamera(30, 16 / 9, 0.3, 500);
   private readonly tag: NameTag;
+  /** Friends in the same team. */
+  private readonly friends: NameTag[];
+  private time = 0;
   private readonly confetti: Confetti;
   private readonly ball: MatchBall;
   private readonly streak = new Streak();
@@ -101,8 +107,9 @@ export class Show {
     this.ball = new MatchBall(shadows);
     const colours = { home: o.homeColor, away: o.awayColor };
     this.tag = new NameTag(colours);
+    this.friends = Array.from({ length: 3 }, () => new NameTag({ home: FRIEND, away: FRIEND }));
     this.confetti = new Confetti(colours);
-    this.scene.add(this.sky.mesh, this.lights.group, this.ball.group, this.streak.mesh, this.tag.sprite, this.confetti.mesh);
+    this.scene.add(this.sky.mesh, this.lights.group, this.ball.group, this.streak.mesh, this.tag.sprite, ...this.friends.map((t) => t.sprite), this.confetti.mesh);
   }
 
   /**
@@ -201,7 +208,15 @@ export class Show {
     this.streak.update(sceneDt, d.ballFast, this.ball.at, this.camera);
     const live = d.camera === "broadcast" || d.camera === "shot";
     this.turf?.mark(d, sceneDt);
-    this.tag.update(delta, d, live, (i, out) => people.headOf(i, out), (p) => crew.heightAt(p), Math.max(0.05, Math.min(0.13, 34 / this.height)) * (d.pointer === undefined ? 1 : 0.8));
+    const { pointer } = d, part = Math.max(0.05, Math.min(0.13, 34 / this.height)) * (pointer === undefined ? 1 : 0.8);
+    const over = (tag: NameTag, i: number | null, size: number) => tag.update(delta, d, i, live, (k, out) => people.headOf(k, out), (p) => crew.heightAt(p), size);
+    over(this.tag, pointer === undefined ? d.ball.owner : (pointer?.player ?? null), part);
+    // (Theirs grows and shrinks while they call for the ball.)
+    this.time += delta;
+    this.friends.forEach((tag, k) => {
+      const f = pointer?.friends?.[k];
+      over(tag, f?.player ?? null, part * (f?.calling ? 1 + 0.25 * Math.sin(this.time * 14) : 0.8));
+    });
     this.confetti.update(d, this.camera.position);
     // The crowd: up when their side scores, restless when a goal is near, on their feet at kick-off.
     const danger = Math.max(0, (Math.abs(d.ball.pos.x) / d.pitch.halfLength - 0.57) / 0.42) * 0.25;
@@ -299,6 +314,7 @@ export class Show {
     this.ball.dispose();
     this.streak.dispose();
     this.tag.dispose();
+    this.friends.forEach((t) => t.dispose());
     this.confetti.dispose();
     this.lights.dispose();
     this.gl.dispose();

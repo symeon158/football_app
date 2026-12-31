@@ -436,6 +436,16 @@ replay (`data-match-live`) so the reward can't spoil the result.
   - **The turntable** (`components/career/model.ts`) shows the player with the same body, kit and faces as in a match. The small pictures of the faces are drawn in the browser, on the same canvas.
   - `/matches/play?star=1` is a practice match with the own player.
 
+- **Friends in one team** (`/career/friends`). Up to four friends (two at 3 v 3), each on their own device and each as their own career player, play in the host's team against the computer.
+  - **The room** (`crews`, `crew_members`). `open_crew` makes it; its id is the secret in the link. `join_crew` lets in anybody with the link and a career player, until it is full or a day old. The host can send somebody away, and closes the room by leaving. A manager hosts one room at a time.
+  - **The match** is an ordinary fixture with `crew`: the places of the friends in the home team, one per seat, the host first (`withFriends`, `lib/play/career.ts`). `Game.crew` holds one `Hands` per seat, all of them like `Hands.pro`, and `Game.step` takes one input per seat. `Game.seat` says for whom a device shows the match and must never change what happens. The server builds and stores the fixture (`startCrew`, `start_crew_match`) before anybody has pressed anything.
+  - **The computer steps in.** The input `GONE` means "nobody is here": the computer plays that man until another input comes. It is on the tape like any other input, so the replay does the same.
+  - **In step** (`lib/live/crew-sync.ts`). Unlike in a live match between two, nobody waits for a friend with a bad line. The host's device (`Lead`) decides for every step what each user has pressed: what has arrived, "let go" after 0.4 s of silence, and `GONE` after 2.5 s. The guests (`Follow`) play what it has decided, a moment later. A device that has fallen behind, or has loaded the page again, gets everything it missed and plays it forward. The price is that a guest's button takes effect after one round trip to the host, so the host should have the best connection.
+  - **Coming together** (`lib/live/crew.ts`). The same private channel, direct lines and relay as in live matches, on `crew:<room id>`, with one line from the host to every guest. If the host loads the page again, it asks the guest who knows most of the match for everything pressed so far. Without the host there is no match: after 90 s, or at once if they leave on purpose, it ends and does not count.
+  - **Voice** (`voices.ts`): one direct sound line between every two of them, with the same rules as in live matches.
+  - **The result** (`reportCrew`). Every device knows what everybody pressed, so one report is enough. The host hands it in; if nothing has come after 8 s, a guest does. The server replays the tapes, and only if the score and the fingerprint fit does `finish_crew_match` give each of them a row in `matches` (key `crew-<match id>`), coins, XP and career XP for what their own player did. Whoever was away for more than half of the match gets nothing. Since the host decides what has arrived, a cheating host could change what a guest pressed. They could only spoil their own match with that: the opponent is the computer.
+  - `CREW_VERSION` is `PLAY_VERSION` plus the version of these messages. With a local Supabase `?only=relay` or `?only=direct` chooses the way, for tests.
+
 - **After a deployment** an open page still calls server actions of the old build, which the new server does not know. `lib/outdated.ts` recognises that answer and loads the page again, once. A match goes on where it was.
 
 - **Ball physics (3D view).**
@@ -467,6 +477,7 @@ All tables live in `public` with RLS enabled, except `private.audit_log`.
 | `matches` / `match_events` | Simulated matches + timeline | seed + engine version for replay; events unique `(match_id, seq)` |
 | `career_players` / `career_matches` | The user's own player, and what each career match brought | one player per user; abilities ≤ 95; readable by their owner only, others through `get_career`; written only through functions |
 | `live_rooms` / `live_matches` | Invitations to live matches, and the matches themselves until both players have reported | `live_matches` can be read only by the server; written only through functions |
+| `crews` / `crew_members` / `crew_matches` | Rooms for friends in one team, who is in them, and their matches | rooms are readable by their members, `crew_matches` only by the server; written only through functions |
 | `challenges` / `user_challenges` | Daily, weekly, team-building, milestone | progress per `(user, challenge, period_start)`; claim requires completion |
 | `achievements` / `user_achievements` | Badges | PK `(user, achievement)` prevents double unlock |
 

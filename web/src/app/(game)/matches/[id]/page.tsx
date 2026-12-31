@@ -41,6 +41,8 @@ function Back({ career = false }: { career?: boolean }) {
   );
 }
 
+const LIST = new Intl.ListFormat("en");
+
 async function BackFrom({ params }: Pick<PageProps<"/matches/[id]">, "params">) {
   const { id } = await params, match = uuidSchema.safeParse(id).success ? await getMatch(id) : null;
   return <Back career={match?.fixture?.pro !== undefined && match.user_id === (await getViewer()).userId} />;
@@ -86,6 +88,9 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
   const challenger = match.challenger?.username ?? "A manager";
   const opponentUsername = match.opponent?.username ?? null;
 
+  // Friends in one team: the others who were in it. (The team is the host's.)
+  const { pro, crew, home } = match.fixture ?? {}, friends = home && crew ? crew.filter((place) => place !== pro).map((place) => home.cards[place].name) : [];
+
   // Level-up banner only for the match that caused it (the latest XP gain).
   const levelBefore = levelForXp(viewer.xp - match.xp_gained);
   const levelUp = !defending && live && match.xp_gained > 0 && viewer.level > levelBefore ? viewer.level : null;
@@ -106,13 +111,14 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         startMinute={startMinute}
         defendingAgainst={defending ? challenger : null}
         challengeOpponent={opponentUsername}
+        together={friends.length > 0}
       />
 
       <section aria-label="Match details" className="flex flex-wrap items-center gap-x-6 gap-y-2 rounded-2xl border bg-card/70 px-4 py-3 text-xs text-muted-foreground">
         <span className="capitalize">
           {match.live_id ? `Live match against ${defending ? challenger : (opponentUsername ?? "a friend")}` : defending ? `Challenge from ${challenger}` : opponentUsername ? `Challenge vs ${opponentUsername}` : match.difficulty} · {match.tactic}
         </span>
-        {!defending && match.fixture?.pro !== undefined && <Link href="/career" className="text-primary hover:underline">Career match of {match.fixture.home.cards[match.fixture.pro].name}</Link>}
+        {!defending && home && pro !== undefined && <Link href="/career" className="text-primary hover:underline">Career match of {home.cards[pro].name}{friends.length > 0 && `, with ${LIST.format(friends)}`}</Link>}
         {!match.rules && match.fixture?.format && <span>{formatLabel(match.fixture.format)}</span>}
         {match.rules && (
           <span>
@@ -124,12 +130,12 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         {defending ? (
           <span>Their rating {match.stats.homeOverall} · your club {match.opponent_rating}</span>
         ) : (
-          <span>Your rating {match.stats.homeOverall} · chemistry {match.stats.homeChemistry} · opponent {match.opponent_rating}</span>
+          <span>{friends.length > 0 ? "Team" : "Your"} rating {match.stats.homeOverall} · chemistry {match.stats.homeChemistry} · opponent {match.opponent_rating}</span>
         )}
         <span>Home advantage +{match.stats.homeBonusPct}%</span>
         {match.verification === "played" ? (
           <span className="flex items-center gap-1 text-primary" title="Our server played the match again from the buttons that were pressed: the same result">
-            <ShieldCheck className="size-3.5" /> {match.live_id ? "Played live" : defending ? "Played by hand" : "You played it yourself"} · result checked
+            <ShieldCheck className="size-3.5" /> {match.live_id ? "Played live" : defending ? "Played by hand" : friends.length > 0 ? "You played it together" : "You played it yourself"} · result checked
           </span>
         ) : match.verification === "verified" ? (
           <span className="flex items-center gap-1 text-primary" title={`Re-simulated from seed ${match.seed} with engine ${match.engine_version}: identical result`}>
@@ -149,7 +155,7 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         ) : opponentUsername ? (
           <Link href={`/matches/challenge/${encodeURIComponent(opponentUsername)}${match.league ? `?league=${match.league.id}` : ""}`} className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Rematch</Link>
         ) : (
-          <Link href={match.fixture?.pro === undefined ? "/matches" : "/career"} className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Play again</Link>
+          <Link href={friends.length > 0 ? "/career/friends" : pro === undefined ? "/matches" : "/career"} className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Play again</Link>
         )}
       </section>
     </>

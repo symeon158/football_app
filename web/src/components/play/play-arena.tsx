@@ -1,19 +1,18 @@
 "use client";
 
-import { FileText, Loader2, Maximize, Minimize, Pause, Play, RotateCcw } from "lucide-react";
+import { FileText, Maximize, Minimize, Pause, Play, RotateCcw } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
-import type { CareerGain, Played, Settled } from "@/app/(game)/matches/actions";
-import { Rating } from "@/components/career/rating";
-import { Coins } from "@/components/game/coins";
+import type { Played } from "@/app/(game)/matches/actions";
 import { Banner, FaceGraphic, KickoffGraphic, MuteButton, ReplaySign, ScoreGraphic, useSound, Waiting, Wipe, type Headline, type Teams } from "@/components/match/arena/graphics";
 import { prefersCalm, useShow } from "@/components/match/arena/use-show";
 import { useFullScreen } from "@/components/match/full-screen";
 import { patiently } from "@/components/match/patiently";
 import { SERIES_COLORS } from "@/components/players/series-colors";
 import { Button, buttonVariants } from "@/components/ui/button";
+import type { Settled } from "@/lib/data/settled";
 import type { Ground } from "@/lib/match3d/ground";
 import { FORMATS, type Format } from "@/lib/match3d/pitch";
 import { TICK } from "@/lib/play/ball";
@@ -31,6 +30,7 @@ import { Devices, type Device } from "./devices";
 import { Bottom, ButtonHints, drawGauges, Help, hintFor, labelsFor, TouchPad } from "./hud";
 import { forget, keep, kept } from "./kept";
 import { ACTIONS, Numbers, PANEL, Scorers } from "./report";
+import { Reward } from "./reward";
 import { look, same } from "./scene";
 
 export type PlayArenaProps = {
@@ -71,7 +71,7 @@ export default function PlayArena(props: PlayArenaProps) {
 function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, onWish }: PlayArenaProps & { wish: Wish; onWish: (change: Partial<Wish>) => void }) {
   const router = useRouter();
   const { format, level, length, offside } = wish;
-  const own = star ? joined(sideFor(home, format), star) : null, pro = counts ? counts.pro : own?.pro;
+  const own = star ? joined(sideFor(home, format), [star]) : null, pro = counts ? counts.pro : own?.places[0];
   const options = (): GameOptions => ({ format, level, home: own?.team ?? sideFor(home, format), pro, away: sideFor(away[level], format), seed, half: length * 30 * PACE, laws: { ...LAWS, offside } });
   // The match lives outside the picture: a rebuilt 3D view carries on where it was. One that counts
   // is written down (`tape`) and goes on where it was even after the page has been loaded again.
@@ -381,60 +381,5 @@ function Choice({ name, legend, value, focus, onChange, options }: { name: strin
         ))}
       </div>
     </fieldset>
-  );
-}
-
-/** What a match that counts has brought, or what is still in the way. */
-function Reward({ settled, busy, onRetry }: { settled: Settled | null; busy: boolean; onRetry: () => void }) {
-  const box = "flex flex-wrap items-center justify-center gap-x-4 gap-y-1 rounded-xl border px-3 py-2 text-center";
-  if (!settled) {
-    return (
-      <p role="status" className={cn(box, "border-white/15 text-sm text-white/80")}>
-        <Loader2 className="size-4 motion-safe:animate-spin" /> {busy ? "The server is busy. One moment…" : "The result is being checked…"}
-      </p>
-    );
-  }
-  if (!settled.ok) {
-    const again = "again" in settled && settled.again;
-    return (
-      <div role="alert" className={cn(box, "border-gold/50 bg-gold/10 text-sm")}>
-        <p>{settled.message}</p>
-        <Button size="sm" variant="outline" onClick={() => (again ? window.location.reload() : onRetry())}>{again ? "Play it again" : "Try again"}</Button>
-      </div>
-    );
-  }
-  return (
-    <>
-      {settled.career && <Progress did={settled.career} />}
-      <div role="status" className={cn(box, "border-gold/40 bg-gold/10 text-lg font-bold")}>
-        {settled.rewarded ? (
-          <>
-            <Coins amount={settled.coins} className="text-gold" />
-            <span className="text-primary">+{settled.xp} XP</span>
-            {settled.level && <span className="rounded-full bg-gold px-3 py-0.5 text-sm font-black text-black">Level up! Now level {settled.level}</span>}
-          </>
-        ) : (
-          <p className="text-sm font-normal text-white/80">Saved. No coins this time: today&apos;s paid matches are used up.</p>
-        )}
-      </div>
-    </>
-  );
-}
-
-/** What the match has brought the user's own player. */
-function Progress({ did }: { did: CareerGain }) {
-  const facts = [did.motm && "Man of the match", did.goals > 0 && `${did.goals} ${did.goals === 1 ? "goal" : "goals"}`, did.assists > 0 && `${did.assists} ${did.assists === 1 ? "assist" : "assists"}`].filter(Boolean);
-  return (
-    <div className="flex items-center gap-3 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-left">
-      <Rating value={did.rating} className="h-11 w-14 text-2xl" />
-      <span className="min-w-0 flex-1">
-        <span className="block truncate font-bold">{did.name}</span>
-        <span className="block text-xs text-white/70">{facts.length ? facts.join(" · ") : "Your mark for this match"}</span>
-      </span>
-      <span className="text-right text-xs">
-        <span className="block text-base font-bold text-gold">+{did.xp} career XP</span>
-        {did.points > 0 ? <span className="font-semibold text-primary">+{did.points} skill {did.points === 1 ? "point" : "points"}!</span> : did.left > 0 && <span className="text-white/70">{did.left} skill {did.left === 1 ? "point" : "points"} to spend</span>}
-      </span>
-    </div>
   );
 }

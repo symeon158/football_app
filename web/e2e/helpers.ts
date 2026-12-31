@@ -166,3 +166,36 @@ export async function kickOff(host: Page, guest: Page, username: string) {
   await expect(liveMatch(guest)).toHaveAttribute("data-side", "away", { timeout: 60_000 });
   await expect(liveMatch(host)).toHaveAttribute("data-state", "play", { timeout: 150_000 });
 }
+
+/** A manager with a career player. (Making one by hand is what the career test does.) */
+export async function star(browser: Browser, errors: string[], name: string, position: string, number: number) {
+  const m = await manager(browser, errors), db = localDatabase(), { data: profile } = await db.from("profiles").select("id").eq("username", m.username).single();
+  const { error } = await db.from("career_players").insert({
+    user_id: profile!.id, name, shirt_number: number, position, foot: "right", style: "engine", head: number % 16, height: 180, build: 2, boots: 3,
+    pace: 62, shooting: 56, passing: 62, dribbling: 58, defending: 60, physicality: 62,
+  });
+  expect(error).toBeNull();
+  return { ...m, id: profile!.id as string, name };
+}
+export type Player = Awaited<ReturnType<typeof star>>;
+/** Their line in the room. */
+export const inTeam = (page: Page, who: Player) => page.getByRole("list", { name: "The team" }).getByRole("listitem").filter({ hasText: who.username });
+
+/** A room for a match with friends; its link. */
+export async function openRoom(host: Player, format: string) {
+  await host.page.goto("/career");
+  await host.page.getByRole("link", { name: /^Play with friends/ }).click();
+  await host.page.waitForURL("**/career/friends");
+  await host.page.click(`label:visible:has(input[name=format][value='${format}'])`);
+  await host.page.click("label:visible:has(input[name=minutes][value='3'])");
+  await host.page.getByRole("button", { name: "Invite friends" }).click();
+  await host.page.waitForURL(/\/career\/friends\/[0-9a-f-]{36}$/);
+  return host.page.url();
+}
+export async function joinTeam(guest: Player, link: string, host: Player) {
+  await guest.page.goto(link);
+  await expect(guest.page.getByRole("heading", { name: `${host.username} wants you in the team` })).toBeVisible();
+  await guest.page.getByRole("button", { name: "Join the team" }).click();
+  await expect(inTeam(host.page, guest)).toContainText("Here", { timeout: 30_000 });
+  await expect(inTeam(host.page, guest)).toContainText(guest.name);
+}

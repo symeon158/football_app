@@ -38,6 +38,8 @@ type Props = {
   defendingAgainst?: string | null;
   /** Set for a challenge the viewer played: the opponent's username (explains the per-opponent cap). */
   challengeOpponent?: string | null;
+  /** Played with friends in one team, which need not be the viewer's. */
+  together?: boolean;
   levelUp: number | null;
   live: boolean;
   /** Live replay starts at this minute (continuing an interactive match after its last decision). */
@@ -77,7 +79,7 @@ export function describe(e: Pick<ViewerEvent, "type" | "player" | "assist" | "de
   }
 }
 
-export function MatchViewer({ homeName, awayName, events, stats, ratings, manOfTheMatch, rewards, levelUp, live, defendingAgainst, challengeOpponent, startMinute = 0, replay = true }: Props) {
+export function MatchViewer({ homeName, awayName, events, stats, ratings, manOfTheMatch, rewards, levelUp, live, defendingAgainst, challengeOpponent, startMinute = 0, replay = true, together = false }: Props) {
   const lastIndex = events.length - 1;
   // Playback = match clock + number of events revealed, advanced together by one pure update.
   const [{ clock, shown }, setPlayback] = useState(() => {
@@ -287,7 +289,7 @@ export function MatchViewer({ homeName, awayName, events, stats, ratings, manOfT
 
       {finished && (
         <section aria-labelledby="ratings-h" className="rounded-2xl border bg-card/70 p-4 backdrop-blur sm:p-5">
-          <h2 id="ratings-h" className="mb-3 font-semibold">Your player ratings</h2>
+          <h2 id="ratings-h" className="mb-3 font-semibold">{together ? "Player ratings" : "Your player ratings"}</h2>
           <ul className="grid gap-x-6 gap-y-1.5 sm:grid-cols-2 lg:grid-cols-3">
             {ratings.filter((r) => r.side === "home").sort((a, b) => b.rating - a.rating).map((r) => (
               <li key={r.name} className="flex items-center gap-3 text-sm">

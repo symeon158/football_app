@@ -209,7 +209,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
         <ChatOverlay talk={talk} open={chat} onOpen={setChat} keys={device !== "touch"} />
 
         {/* (Above the panels: a pause and full time are when people talk.) */}
-        <div className="absolute right-2 top-2 z-30 flex gap-2">
+        <div className="absolute right-2 top-2 z-30 flex max-w-[calc(100%-11.5rem)] flex-wrap justify-end gap-1 sm:max-w-none sm:gap-2">
           <VoiceButton talk={talk} />
           <ChatButton open={chat} onOpen={setChat} />
           {!over && !paused && pauses > 0 && <button type="button" onClick={pause} aria-label={`Pause (${pauses} left)`} className="rounded-full bg-black/60 p-2 text-white hover:bg-black/75"><Pause className="size-4" /></button>}

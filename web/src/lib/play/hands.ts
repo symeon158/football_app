@@ -1,12 +1,12 @@
 import type { Side, Vec } from "../match3d/director";
-import { A, B, IDLE, unpack, X } from "./controls";
+import { A, B, GONE, IDLE, unpack, X } from "./controls";
 import { len, unit } from "./maths";
 import { other } from "./team";
 
 /**
  * Everything the match knows about one user: what their hands do right now, and which player of
  * their side they have. A match against the computer has one of these (home), a live match between
- * two people one for each side.
+ * two people one for each side, and friends in the same team one each.
  */
 export class Hands {
   /** The player under control (index), and the team-mate the next pass goes to (−1 when none). */
@@ -35,6 +35,9 @@ export class Hands {
   urge = 0;
   /** When he last called in vain. */
   missed = -9;
+  /** Friends in one team: this one is away (the computer plays the man meanwhile), or was sent off and there was nobody left to play. */
+  gone = false;
+  benched = false;
   /** Has asked to go on (past a celebration, a replay, the break). */
   onward = false;
   readonly foe: Side;
@@ -47,11 +50,17 @@ export class Hands {
 
   /** Takes in the input of one step. */
   read(code = IDLE) {
-    const { x, z, keys } = unpack(code);
+    this.gone = code === GONE;
+    const { x, z, keys } = unpack(this.gone ? IDLE : code);
     this.pressed = keys & ~this.keys;
     this.released = this.keys & ~keys;
     this.keys = keys;
     this.stick = { x, z };
+  }
+
+  /** There is somebody, and there is somebody to play. */
+  get there() {
+    return !this.gone && !this.benched;
   }
 
   /** One of the three buttons has just gone down. */

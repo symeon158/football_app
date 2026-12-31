@@ -42,8 +42,8 @@ export class Link {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private redial: ReturnType<typeof setInterval> | undefined;
 
-  /** `caller`: the one of the two who makes the offer. `only`: for tests, this way and no other. */
-  constructor(private readonly caller: boolean, private readonly events: LinkEvents, private readonly only?: Way) {}
+  /** `caller`: the one of the two who makes the offer. `only`: for tests, this way and no other. `every`: how often something may go over the desk. */
+  constructor(private readonly caller: boolean, private readonly events: LinkEvents, private readonly only?: Way, private readonly every = RELAY_EVERY) {}
 
   /** Both have to be at the desk already. */
   async open(desk: Desk) {
@@ -145,7 +145,7 @@ export class Link {
     if (this.way === "direct") {
       // (A full line would only make everything later.)
       if (this.line?.readyState === "open" && this.line.bufferedAmount < 4000) this.line.send(text);
-    } else if (this.way === "relay" && now - this.relayed >= RELAY_EVERY) {
+    } else if (this.way === "relay" && now - this.relayed >= this.every) {
       this.relayed = now;
       this.desk?.send("text", text);
     }

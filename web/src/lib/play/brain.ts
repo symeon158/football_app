@@ -77,7 +77,7 @@ function meet(g: Game, m: Body, high: boolean) {
  * at a sensible distance (`far`: how far the user has charged it).
  */
 export function choosePass(g: Game, from: Body, dir: Vec, high: boolean, far?: number): { to: Body } | null {
-  const line = g.offsideAt(from.side), b = g.ball.pos, marked = g.hands[from.side]?.mate;
+  const line = g.offsideAt(from.side), b = g.ball.pos, marked = g.handOf(from)?.mate;
   let best: Body | null = null, bs = Infinity;
   for (const m of g.bodies) {
     if (m.side !== from.side || m === from || m.out || m.a.fall > 0) continue;
@@ -130,7 +130,7 @@ export function plan(g: Game) {
 const AROUND = [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5], [4, 4], [-4, -4], [4, -4], [-4, 4]] as const;
 
 function attack(g: Game, side: Side, at: Vec) {
-  const men = g.outfield(side), foes = g.outfield(other(side)), h = g.hands[side], led = h?.pro && g.led(h) ? h.me : -1;
+  const men = g.outfield(side), foes = g.outfield(other(side)), pros = g.pros(side), led = pros.filter((h) => g.led(h)).map((h) => h.me);
   if (men.length === 0) return;
   const { L, W, k } = g, d = men[0].dir, u = at.x * d, push = g.push[side] * k;
   // Forwards stay level with the last defender until they run in behind.
@@ -147,7 +147,7 @@ function attack(g: Game, side: Side, at: Vec) {
     p.job = null;
     p.waited = 0;
     p.away = false;
-    if (p.i === led) {
+    if (led.includes(p.i)) {
       // The user takes him where they like; the others keep out of his way.
       p.spot = { ...p.a.pos };
       spots.push(p.spot);
@@ -196,8 +196,8 @@ function attack(g: Game, side: Side, at: Vec) {
     p.pace = pace || (far > 15 ? g.topSpeed(p) * 0.9 : far > 5 ? p.skill.run : 3.4);
     p.watch = far < 7;
   });
-  // He has said where he wants the ball.
-  if (h?.pro && h.call) g.bodies[h.me].away = h.call.ahead;
+  // They have said where they want the ball.
+  for (const h of pros) if (h.call) g.bodies[h.me].away = h.call.ahead;
 }
 
 /** No opponent stands in the way between two points. */
@@ -213,7 +213,7 @@ function defend(g: Game, side: Side, at: Vec) {
   const men = g.outfield(side);
   if (men.length === 0) return;
   const { L, W, k, pitch: { box } } = g, d = men[0].dir, u = at.x * d, goal = { x: -d * L, z: 0 };
-  const hands = g.hands[side], user = hands && g.led(hands) ? g.bodies[hands.me] : null;
+  const hands = g.users.filter((h) => h.side === side && h.there && g.led(h)), users = hands.map((h) => g.bodies[h.me]);
   const push = g.push[side] * k, back = clamp(u * 0.62 - 17 * k + push * 0.8, -42 * k, -2 * k + push), front = back + 27 * k - 5 * k * clamp((-u - 20 * k) / (25 * k), 0, 1);
   // With so few men nobody can be spared to stand behind the one who goes to the ball.
   const few = men.length < 5;
@@ -241,15 +241,17 @@ function defend(g: Game, side: Side, at: Vec) {
   function rank(p: Body) {
     return g.timeTo(p, at) + Math.max(0, p.a.pos.x * d - u) * 0.12 - (p.i === g.presser[side] ? 0.25 : 0);
   }
-  const free = order.filter((p) => p !== user);
+  const free = order.filter((p) => !users.includes(p));
   // The user's own man does the pressing if he is near enough; after a while a team-mate helps him.
   // (Who plays one man leaves it to the others until he goes in himself.)
-  const his = user !== null && dist(user.a.pos, at) < Math.max(7, 11 * k) && (hands!.pro ? (hands!.keys & B) !== 0 : g.now - hands!.lost < g.help);
-  const hard = hands?.pro && g.now < hands.urge;
+  const goes = hands.map((h, i) => dist(users[i].a.pos, at) < Math.max(7, 11 * k) && (h.pro ? (h.keys & B) !== 0 : g.now - h.lost < g.help)), his = goes.includes(true);
+  const hard = g.pros(side).some((h) => g.now < h.urge);
   g.presser[side] = free[0]?.i ?? -1; // (the job does not hop from one man to the next)
   if (free[0]) free[0].job = !his ? "press" : few ? null : "cover";
   if (free[1] && !his && !few) free[1].job = hard ? "press" : "cover";
-  if (user && !user.a.isKeeper) user.job = his ? "cover" : null;
+  users.forEach((p, i) => {
+    if (!p.a.isKeeper) p.job = goes[i] ? "cover" : null;
+  });
   for (const p of men) {
     const near = dist(p.a.pos, g.ball.pos);
     if (p.job === "press" && !loose && near < 2.7) {
@@ -266,7 +268,7 @@ function defend(g: Game, side: Side, at: Vec) {
   }
 
   // Everybody else: his place in the formation, pulled towards the most dangerous opponent near it.
-  const rest = men.filter((p) => !p.job && p !== user);
+  const rest = men.filter((p) => !p.job && !users.includes(p));
   const foes = g.outfield(other(side)).filter((o) => o.i !== g.ball.owner && o.i !== g.receiver).sort((p, q) => p.a.pos.x * d - q.a.pos.x * d || p.i - q.i);
   for (const o of foes) {
     const deep = o.a.pos.x * d;
@@ -393,7 +395,7 @@ function decide(g: Game, p: Body): boolean {
   }
 
   // The best pass (they like to look for the man whom a user plays).
-  const line = g.offsideAt(p.side), star = g.star(p.side);
+  const line = g.offsideAt(p.side), stars = g.pros(p.side).map((h) => h.me);
   let to: Body | null = null, high = false, pv = -Infinity;
   for (const m of g.outfield(p.side)) {
     if (m === p || m.a.fall > 0 || g.offside(m, line)) continue;
@@ -403,7 +405,7 @@ function decide(g: Game, p: Body): boolean {
       const { at, t } = meet(g, m, up);
       const safe = safety(g, p.side, at, t, up) * (up ? 0.8 : 1);
       // Not straight back to where it came from; sideways and backwards only in need, and less and less.
-      const v = worth(g, d, at, safe, bold) - (m.i === p.from ? 0.015 : 0) - clamp((3 - at.x * d + u) / 6, 0, 1) * (0.015 + 0.045 * bold) - clamp((u - 6 - at.x * d) / 10, 0, 1) * 0.08 + (m === star ? STAR * safe : 0);
+      const v = worth(g, d, at, safe, bold) - (m.i === p.from ? 0.015 : 0) - clamp((3 - at.x * d + u) / 6, 0, 1) * (0.015 + 0.045 * bold) - clamp((u - 6 - at.x * d) / 10, 0, 1) * 0.08 + (stars.includes(m.i) ? STAR * safe : 0);
       if (v > pv) [pv, to, high] = [v, m, up];
     }
   }

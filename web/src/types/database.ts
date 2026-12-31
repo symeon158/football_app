@@ -189,6 +189,72 @@ isOneToOne: false
       referencedColumns: ["user_id"]
     }
                   ]
+                },"crew_matches": {
+                  Row: {
+                    "about": NonNullable<Json>,"crew_id": string | null,"fixture": NonNullable<Json>,"id": string,"players": (string)[],"settled_at": string | null,"started_at": string,"version": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "about": NonNullable<Json>,"crew_id"?: string | null,"fixture": NonNullable<Json>,"id"?: string,"players": (string)[],"settled_at"?: string | null,"started_at"?: string,"version": string
+                  }
+                  Update: {
+                    "about"?: NonNullable<Json>,"crew_id"?: string | null,"fixture"?: NonNullable<Json>,"id"?: string,"players"?: (string)[],"settled_at"?: string | null,"started_at"?: string,"version"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "crew_matches_crew_id_fkey"
+      columns: ["crew_id"]
+isOneToOne: false
+      referencedRelation: "crews"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"crew_members": {
+                  Row: {
+                    "crew_id": string,"joined_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "crew_id": string,"joined_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "crew_id"?: string,"joined_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "crew_members_crew_id_fkey"
+      columns: ["crew_id"]
+isOneToOne: false
+      referencedRelation: "crews"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "crew_members_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"crews": {
+                  Row: {
+                    "closed_at": string | null,"created_at": string,"difficulty": string,"format": string,"host_id": string,"id": string,"minutes": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "closed_at"?: string | null,"created_at"?: string,"difficulty": string,"format": string,"host_id": string,"id"?: string,"minutes": number
+                  }
+                  Update: {
+                    "closed_at"?: string | null,"created_at"?: string,"difficulty"?: string,"format"?: string,"host_id"?: string,"id"?: string,"minutes"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "crews_host_id_fkey"
+      columns: ["host_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"formation_slots": {
                   Row: {
                     "formation": Database["public"]['Enums']["formation_code"],"position": Database["public"]['Enums']["player_position"],"slot": number,"x": number,"y": number
@@ -761,11 +827,19 @@ isOneToOne: false
 "create_team":
 { Args: { "p_copy_from"?: string,"p_logo_template"?: string,"p_name": string,"p_primary_color"?: string,"p_secondary_color"?: string }; Returns: string
                            },
+"crew_invitation":
+{ Args: { "p_crew": string }; Returns: {
+              "difficulty": string,"format": string,"free": number,"host_username": string,"minutes": number
+            }[]
+                           },
 "delete_team":
 { Args: { "p_team_id": string }; Returns: undefined
                            },
 "finish_career_match":
 { Args: { "p_did": Json,"p_match": string,"p_payload": Json,"p_user_id": string }; Returns: string
+                           },
+"finish_crew_match":
+{ Args: { "p_did": Json,"p_match": string,"p_payload": Json }; Returns: undefined
                            },
 "finish_live_match":
 { Args: { "p_guest": Json,"p_host": Json,"p_match": string }; Returns: undefined
@@ -810,6 +884,9 @@ isOneToOne: false
 "get_manager_profile":
 { Args: { "p_username": string }; Returns: Json
                            },
+"is_crew_member":
+{ Args: { "p_crew": string }; Returns: boolean
+                           },
 "is_league_member":
 { Args: { "p_league": string }; Returns: boolean
                            },
@@ -818,6 +895,9 @@ isOneToOne: false
                            },
 "is_username_available":
 { Args: { "p_username": string }; Returns: boolean
+                           },
+"join_crew":
+{ Args: { "p_crew": string }; Returns: undefined
                            },
 "join_league":
 { Args: { "p_league": string }; Returns: string
@@ -838,6 +918,9 @@ isOneToOne: false
 "league_started":
 { Args: { "p_league": string }; Returns: boolean
                            },
+"leave_crew":
+{ Args: { "p_crew": string,"p_username"?: string }; Returns: undefined
+                           },
 "level_for_xp":
 { Args: { "p_xp": number }; Returns: number
                            },
@@ -855,6 +938,9 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "coins": number,"difficulty": string,"result": string,"xp": number
             }[]
+                           },
+"open_crew":
+{ Args: { "p_difficulty": string,"p_format": string,"p_minutes": number }; Returns: string
                            },
 "open_live_room":
 { Args: { "p_format"?: string,"p_invited"?: string,"p_league"?: string,"p_minutes"?: number }; Returns: string
@@ -897,6 +983,9 @@ isOneToOne: false
                            },
 "start_career_match":
 { Args: { "p_idempotency_key": string,"p_payload": Json,"p_team_id": string,"p_user_id": string }; Returns: string
+                           },
+"start_crew_match":
+{ Args: { "p_about": Json,"p_crew": string,"p_fixture": Json,"p_players": (string)[],"p_user_id": string,"p_version": string }; Returns: string
                            },
 "start_live_match":
 { Args: { "p_room": string,"p_seed": number,"p_user_id": string,"p_version": string }; Returns: string

@@ -7,13 +7,16 @@ let leaving: Promise<unknown> = Promise.resolve();
 /** A slow server or a bad moment: the channel keeps trying by itself. After so long (milliseconds) the user should know. */
 const PATIENCE = 45_000;
 
-/** The desk of a live room: a private channel that only its two players may enter (policies on realtime.messages). */
-export const roomDesk = (room: string): OpenDesk => async (onMessage) => {
+/** The desk of a live room: a private channel that only its two players may enter (policies on realtime.messages); or of a crew, for its members. */
+export const roomDesk = (room: string): OpenDesk => desk(`live:${room}`);
+export const crewDesk = (crew: string): OpenDesk => desk(`crew:${crew}`);
+
+const desk = (topic: string): OpenDesk => async (onMessage) => {
   const supabase = createClient();
   await leaving;
   await supabase.realtime.setAuth(); // a private channel asks who is there
   return new Promise((resolve, reject) => {
-    const channel = supabase.channel(`live:${room}`, { config: { private: true, broadcast: { self: false } } });
+    const channel = supabase.channel(topic, { config: { private: true, broadcast: { self: false } } });
     const close = () => void (leaving = supabase.removeChannel(channel).catch(() => {}));
     const enough = setTimeout(() => {
       close();

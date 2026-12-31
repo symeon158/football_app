@@ -20,15 +20,15 @@ import { other, type Body, type Level, type PlayTeam } from "./team";
  * with. The number is a fingerprint of how the match behaves; `record.test.ts` works it out and says
  * so when it has to be changed here.
  */
-export const PLAY_VERSION = "play-085f4a0f";
+export const PLAY_VERSION = "play-d979ea02";
 
 /** A match that has been arranged. Together with a tape (two in a live match, `two`) it is all there is to know about it. */
-export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws; /** Left out: 11 v 11. */ format?: Format; /** Career: the one man of the home side whom the user plays (his place in `cards`). */ pro?: number; /** Where it is played: what is seen around the pitch, nothing else. */ ground?: Ground };
+export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws; /** Left out: 11 v 11. */ format?: Format; /** Career: the one man of the home side whom the user plays (his place in `cards`). */ pro?: number; /** Friends in one team: the men they play, one each. */ crew?: number[]; /** Where it is played: what is seen around the pitch, nothing else. */ ground?: Ground };
 
 export const isFixture = (s: unknown): s is Fixture => typeof s === "object" && s !== null && (s as Fixture).play === 1;
 
-export const gameOf = (f: Fixture, unseen = false, viewer: Side = "home") =>
-  new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, laws: f.laws ?? LAWS, format: f.format, pro: f.pro, two: f.two, unseen, viewer });
+export const gameOf = (f: Fixture, unseen = false, viewer: Side = "home", seat = 0) =>
+  new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, laws: f.laws ?? LAWS, format: f.format, pro: f.pro, crew: f.crew, seat, two: f.two, unseen, viewer });
 
 /** Nobody needs longer than this for it: goals, restarts and somebody who takes their time included (ticks). */
 export const longest = (f: Fixture) => Math.round((f.minutes * (f.laws?.golden ? 5.4 : 4) + 4) * 60 * PACE / TICK);
@@ -40,6 +40,14 @@ export function replay(f: Fixture, tape: Tape, unseen = false, visitors = new Ta
   const g = gameOf(f, unseen), input = tape.player(), theirs = visitors.player();
   g.start();
   while (g.tick < tape.ticks && g.state !== "over") g.step(input(g.tick), theirs(g.tick));
+  return g;
+}
+
+/** The same for friends in one team: a tape for each of them. */
+export function replayCrew(f: Fixture, tapes: readonly Tape[], unseen = false): Game {
+  const g = gameOf(f, unseen), inputs = tapes.map((t) => t.player()), ticks = Math.min(...tapes.map((t) => t.ticks));
+  g.start();
+  while (g.tick < ticks && g.state !== "over") g.step(inputs.map((input) => input(g.tick)));
   return g;
 }
 
@@ -89,6 +97,12 @@ export function reportOf(g: Game, f: Fixture): Report {
     goals: goals.filter((x) => x.by === b.i && !x.own).length, assists: goals.filter((x) => x.mate === b.i).length,
   }));
   return { score, events, stats: { home: stats("home"), away: stats("away") }, ratings, manOfTheMatch: ratings.reduce((a, b) => (b.rating > a.rating ? b : a)) };
+}
+
+/** What one man of the home side did, for the career of whoever played him. `place`: on the team sheet. */
+export function deedsOf(r: Report, place: number) {
+  const { rating, goals, assists } = r.ratings[place];
+  return { rating, goals: Math.min(goals, 20), assists: Math.min(assists, 20), motm: r.ratings[place] === r.manOfTheMatch };
 }
 
 /** The same match as the visitors tell it: in their own records they are the ones at home. */

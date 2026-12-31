@@ -39,8 +39,8 @@ function withMate(position: CareerPosition = "CM") {
 
 describe("joining the team", () => {
   it("takes the place of the weakest man in his position", () => {
-    const { team: t, pro } = joined(team("Home"), star("CM"));
-    expect(pro).toBe(6);
+    const { team: t, places } = joined(team("Home"), [star("CM")]);
+    expect(places).toEqual([6]);
     expect(t.cards[6]).toMatchObject({ name: "Ana", number: 10, overall: 70, id: null });
     expect(t.cards).toHaveLength(11);
   });

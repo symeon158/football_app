@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 
 import type { LiveEvent } from "@/lib/engine/live";
+import type { Ground } from "@/lib/match3d/ground";
 import { Director, type Focus, type Highlight, type Side, type Slot } from "@/lib/match3d/director";
 import { Playback } from "@/lib/match3d/playback";
 import { cn } from "@/lib/utils";
@@ -23,6 +24,7 @@ export type ArenaProps = {
   /** Team names and the (already revealed) score for the TV score graphic. */
   homeTeam: string;
   awayTeam: string;
+  ground?: Ground;
   score: { home: number; away: number };
   speed: number; // 1 = normal, 3 = fast
   paused: boolean;
@@ -62,11 +64,11 @@ export default function Arena3D(props: ArenaProps) {
   /** What the last frame has seen. */
   const seen = useRef({ bannerLeft: 0, cuts: director.cuts, shot: "", face: -1 });
 
-  const { homeTeam, awayTeam, homeColor, awayColor } = props;
+  const { homeTeam, awayTeam, homeColor, awayColor, ground } = props;
   const teams = { homeTeam, awayTeam, homeColor, awayColor };
   const { box, show, status, retry } = useShow(
     director,
-    teams,
+    { ...teams, ground },
     (delta, view) => {
       const was = seen.current;
       playback.advance(delta, props, view !== null, {
@@ -121,7 +123,7 @@ export default function Arena3D(props: ArenaProps) {
 
       {props.started && <ScoreGraphic teams={teams} score={props.score} clock={`${props.clock}'`} className={cn(props.focus && "@max-4xl:hidden")} />}
       {live && !props.started && <FaceGraphic face={graphics.face >= 0 ? director.agents[graphics.face] : null} teams={teams} />}
-      {live && props.started && graphics.shot === "kickoff" && <KickoffGraphic teams={teams} />}
+      {live && props.started && graphics.shot === "kickoff" && <KickoffGraphic teams={teams} ground={ground} />}
       <Wipe n={wipe} />
       {graphics.shot === "replay" && <ReplaySign />}
       <Banner news={banner} />

@@ -1,6 +1,8 @@
 import "server-only";
 
 import type { StadiumDesign, StadiumLevels, UpgradeCost } from "@/lib/game/stadium";
+import type { Ground } from "@/lib/match3d/ground";
+import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient } from "@/lib/supabase/server";
 
 /** The viewer's stadium, the full price list and recent upgrades (RLS: own only). */
@@ -37,6 +39,23 @@ export async function getStadium(userId: string) {
     levels,
     costs: (costs.data ?? []).map((c) => ({ ...c, bonus_pct: Number(c.bonus_pct) })) as UpgradeCost[],
     history: history.data ?? [],
+  };
+}
+
+/**
+ * Where a club plays at home: what everybody who comes to a match there sees (and nothing about
+ * coins). Read by the server for the guests too, who may not read somebody else's stadium themselves.
+ */
+export async function getGround(userId: string): Promise<Ground> {
+  const { data: s, error } = await createAdminClient()
+    .from("stadiums")
+    .select("name, area, design_template, seating_level, lighting_level, pitch_level, facilities_level")
+    .eq("user_id", userId)
+    .single();
+  if (error) throw new Error(`Failed to load ground: ${error.message}`);
+  return {
+    name: s.name, area: s.area, design: s.design_template as StadiumDesign,
+    levels: { seating: s.seating_level, lighting: s.lighting_level, pitch: s.pitch_level, facilities: s.facilities_level },
   };
 }
 

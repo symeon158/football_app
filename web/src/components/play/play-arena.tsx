@@ -13,6 +13,7 @@ import { useFullScreen } from "@/components/match/full-screen";
 import { patiently } from "@/components/match/patiently";
 import { SERIES_COLORS } from "@/components/players/series-colors";
 import { Button, buttonVariants } from "@/components/ui/button";
+import type { Ground } from "@/lib/match3d/ground";
 import { FORMATS, type Format } from "@/lib/match3d/pitch";
 import { TICK } from "@/lib/play/ball";
 import { A, IDLE, pack, Tape } from "@/lib/play/controls";
@@ -37,6 +38,8 @@ export type PlayArenaProps = {
   seed: number;
   /** Real minutes a match takes; the user can choose another length before kick-off. */
   minutes: number;
+  /** Where it is played. */
+  ground?: Ground;
   /** The match counts: its level and length are settled, and at full time the server checks what was played (`settle`) and pays. */
   counts?: { id: string; level: Level; laws?: Laws; format?: Format };
   settle?: (played: Played) => Promise<Settled>;
@@ -61,7 +64,7 @@ export default function PlayArena(props: PlayArenaProps) {
   return <Arena key={wish.format} {...props} wish={wish} onWish={(change) => setWish((w) => ({ ...w, chosen: false, ...change }))} />;
 }
 
-function Arena({ home, away, seed, minutes, counts, settle, wish, onWish }: PlayArenaProps & { wish: Wish; onWish: (change: Partial<Wish>) => void }) {
+function Arena({ home, away, seed, minutes, ground, counts, settle, wish, onWish }: PlayArenaProps & { wish: Wish; onWish: (change: Partial<Wish>) => void }) {
   const router = useRouter();
   const { format, level, length, offside } = wish;
   const options = (): GameOptions => ({ format, level, home: sideFor(home, format), away: sideFor(away[level], format), seed, half: length * 30 * PACE, laws: { ...LAWS, offside } });
@@ -92,7 +95,7 @@ function Arena({ home, away, seed, minutes, counts, settle, wish, onWish }: Play
 
   const { box, status, retry } = useShow(
     game,
-    teams,
+    { ...teams, ground },
     (delta, view) => {
       const was = seen.current;
       devices.poll();
@@ -258,7 +261,7 @@ function Arena({ home, away, seed, minutes, counts, settle, wish, onWish }: Play
 
         {live && !before && <ScoreGraphic teams={teams} score={scene} clock={`${scene.minute}'`} />}
         {live && before && <FaceGraphic face={face} teams={teams} />}
-        {live && scene.camera === "kickoff" && <KickoffGraphic teams={teams} />}
+        {live && scene.camera === "kickoff" && <KickoffGraphic teams={teams} ground={ground} />}
         <Wipe n={wipe} />
         {scene.camera === "replay" && <ReplaySign />}
 

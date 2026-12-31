@@ -131,6 +131,8 @@ test("live: a league match of three against three to full time is checked, pays 
   // (A very short one: nobody wants to wait for a whole match here.)
   const db = localDatabase(), id = host.page.url().split("/").at(-1)!;
   const { data: room } = await db.from("live_rooms").select("fixture").eq("id", id).single();
+  // Both play at the host's ground, on grass as the league wants it.
+  expect(room!.fixture.ground).toMatchObject({ name: `${host.username} Arena`, design: "classic", levels: { seating: 1, lighting: 1, pitch: 4, facilities: 1 } });
   expect((await db.from("live_rooms").update({ fixture: { ...room!.fixture, minutes: 0.3 } }).eq("id", id)).error).toBeNull();
   await Promise.all([host.page.reload(), guest.page.reload()]);
   await expect(host.page.getByRole("listitem").filter({ hasText: guest.username })).toContainText("Here", { timeout: 30_000 });

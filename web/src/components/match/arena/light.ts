@@ -11,31 +11,12 @@ import { ShaderPass } from "three/examples/jsm/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
 
 import { Lens } from "./lens";
+import { LAMP_WAYS, type Daylight } from "./mood";
 
-/** The floodlights: the way to them (length 1), their colour and their strength. The first throws the sharp shadows. */
-export const LAMPS = [
-  { to: new THREE.Vector3(-0.42, 1, 0.62).normalize(), colour: new THREE.Color("#fff7ea"), power: 2.7 }, // over the main stand
-  { to: new THREE.Vector3(38, 46, -52).normalize(), colour: new THREE.Color("#dfeaff"), power: 1.35 }, // from the other side: edges of players stand out from the grass
-  { to: new THREE.Vector3(-60, 38, -20).normalize(), colour: new THREE.Color("#e8f0ff"), power: 0.55 },
-];
-const KEY = LAMPS[0].to;
-/** The night sky above and the pitch below. */
-const SKY = { above: new THREE.Color("#b9cdf5"), below: new THREE.Color("#2d4420"), power: 0.75 };
 /** Whoever stands on the floodlit grass gets a good part of the light back from below: under the brow, the chin and the arms. */
 const BOUNCE = new THREE.Color(0.18, 0.18, 0.125);
-/** What the surroundings (see `reflect`) add on something that faces up, and on something that faces sideways. */
-const AROUND = { up: new THREE.Color(0.206, 0.21, 0.221), side: new THREE.Color(0.124, 0.127, 0.134) };
-/** The same for the grass, which is flat: the light of each lamp, and what comes from all around. */
-export const GROUND = { lamps: LAMPS.map((l) => l.colour.clone().multiplyScalar(l.power / Math.PI)), around: SKY.above.clone().multiplyScalar(SKY.power / Math.PI).add(AROUND.up) };
+const KEY = LAMP_WAYS[0];
 const SHADOW = { size: 2048, reach: 25 };
-
-/** Light on something matt that faces `n`, for what never moves: worked out once instead of for every pixel. */
-export function lightOn(n: THREE.Vector3, out: THREE.Color) {
-  const flat = Math.sqrt(Math.max(0, 1 - n.y * n.y)), up = Math.max(0, n.y), c = new THREE.Color();
-  out.copy(SKY.below).lerp(SKY.above, 0.5 + n.y / 2).multiplyScalar(SKY.power / Math.PI);
-  for (const l of LAMPS) out.add(c.copy(l.colour).multiplyScalar((l.power * Math.max(0, n.dot(l.to))) / Math.PI));
-  return out.add(c.copy(AROUND.up).multiplyScalar(up * up)).add(c.copy(AROUND.side).multiplyScalar(flat * flat));
-}
 
 export class Floodlights {
   readonly group = new THREE.Group();
@@ -46,8 +27,8 @@ export class Floodlights {
   private readonly at = new THREE.Vector3();
 
   /** `reflections` cost a computer without a graphics card too much: it gets plain, brighter light. */
-  constructor(gl: THREE.WebGLRenderer, scene: THREE.Scene, { shadows, reflections }: { shadows: boolean; reflections: boolean }) {
-    const [key, rim, left] = LAMPS.map((l) => {
+  constructor(gl: THREE.WebGLRenderer, scene: THREE.Scene, light: Daylight, { shadows, reflections }: { shadows: boolean; reflections: boolean }) {
+    const [key, rim, left] = light.lamps.map((l) => {
       const d = new THREE.DirectionalLight(l.colour, l.power);
       d.position.copy(l.to).multiplyScalar(80);
       return d;
@@ -64,18 +45,18 @@ export class Floodlights {
     key.shadow.normalBias = 0.025;
     key.shadow.radius = 3;
     key.shadow.intensity = 0.82; // lamps all around the ground: no shadow is ever quite black
-    this.group.add(key, key.target, new THREE.HemisphereLight(SKY.above, reflections ? BOUNCE : SKY.below, reflections ? SKY.power : 1.9));
+    this.group.add(key, key.target, new THREE.HemisphereLight(light.above, reflections ? BOUNCE : light.below, reflections ? light.mood.above[1] : 1.9));
     if (reflections) {
       this.group.add(rim, left);
-      this.reflect(gl, scene);
+      this.reflect(gl, scene, light);
     }
     this.follow(0, 0, SHADOW.reach);
   }
 
-  private reflect(gl: THREE.WebGLRenderer, scene: THREE.Scene) {
+  private reflect(gl: THREE.WebGLRenderer, scene: THREE.Scene, light: Daylight) {
     // Reflections: a dark bowl with a ring of bright lamps, and green light from the grass.
     const room = new THREE.Scene();
-    const mat = (hex: string, k = 1, side: THREE.Side = THREE.BackSide) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), side });
+    const mat = (hex: string, k = 1, side: THREE.Side = THREE.BackSide) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k).multiply(light.air), side });
     const bowl = new THREE.Mesh(new THREE.CylinderGeometry(60, 48, 34, 32, 1, true), mat("#2a3346", 0.8));
     bowl.position.y = 15;
     const sky = new THREE.Mesh(new THREE.CircleGeometry(60, 32).rotateX(Math.PI / 2), mat("#0a1226", 1, THREE.DoubleSide));

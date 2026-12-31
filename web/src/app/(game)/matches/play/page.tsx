@@ -45,5 +45,5 @@ async function PlayContent({ searchParams }: Pick<PageProps<"/matches/play">, "s
     );
   }
   const minutes = Number(one(query.minutes));
-  return <PlayMatch home={setup.home} away={setup.away} seed={setup.seed} minutes={minutes >= 0.2 && minutes <= 20 ? minutes : 6} />;
+  return <PlayMatch home={setup.home} away={setup.away} seed={setup.seed} ground={setup.ground} minutes={minutes >= 0.2 && minutes <= 20 ? minutes : 6} />;
 }

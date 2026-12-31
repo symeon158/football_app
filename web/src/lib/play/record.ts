@@ -6,6 +6,7 @@
  */
 import type { MatchEvent, MatchResult } from "../engine/types";
 import type { Side } from "../match3d/director";
+import type { Ground } from "../match3d/ground";
 import { PITCHES, type Format } from "../match3d/pitch";
 import { TICK } from "./ball";
 import { Tape } from "./controls";
@@ -22,7 +23,7 @@ import { other, type Body, type Level, type PlayTeam } from "./team";
 export const PLAY_VERSION = "play-641bab39";
 
 /** A match that has been arranged. Together with a tape (two in a live match, `two`) it is all there is to know about it. */
-export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws; /** Left out: 11 v 11. */ format?: Format };
+export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws; /** Left out: 11 v 11. */ format?: Format; /** Where it is played: what is seen around the pitch, nothing else. */ ground?: Ground };
 
 export const isFixture = (s: unknown): s is Fixture => typeof s === "object" && s !== null && (s as Fixture).play === 1;
 

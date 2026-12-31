@@ -9,10 +9,13 @@
  */
 import * as THREE from "three";
 
+import type { StadiumDesign } from "@/lib/game/stadium";
+import type { Plan } from "@/lib/match3d/ground";
 import type { Pitch } from "@/lib/match3d/pitch";
 import type { Stage } from "@/lib/match3d/stage";
 
-import { GROUND, LAMPS } from "./light";
+import { DRAWN } from "./build";
+import type { Daylight } from "./mood";
 import { SHADE, type Shade } from "./shade";
 
 /** A number as the shader language wants it. */
@@ -71,10 +74,28 @@ function bladesTexture(size = 512) {
 }
 
 /**
+ * What the ball rolls on. `dark` and `light`: its two colours, `bands`: how clearly it is mown in
+ * stripes, `patches`: how uneven it is, `worn`: how much is left bare where most of the running is
+ * done, and the colour below. `hard`: no blades at all. `boxes`: a street court has painted areas.
+ */
+type Surface = { dark: string; light: string; bands: number; patches: number; worn: number; bare: string; hard?: boolean; paint: number; boxes?: string };
+const SURFACES: Surface[] = [
+  { dark: "vec3(.16, .105, .062)", light: "vec3(.235, .165, .1)", bands: 0, patches: 1.3, worn: 0.5, bare: "vec3(.27, .2, .13)", hard: true, paint: 0.66 }, // dry earth
+  { dark: "vec3(.05, .125, .04)", light: "vec3(.075, .165, .05)", bands: 0.12, patches: 0.5, worn: 0.35, bare: "vec3(.11, .14, .06)", paint: 0.9 }, // artificial, sanded
+  { dark: "vec3(.045, .13, .036)", light: "vec3(.082, .187, .05)", bands: 0.8, patches: 0.35, worn: 0.12, bare: "vec3(.1, .15, .055)", paint: 0.94 }, // artificial
+  { dark: "vec3(.066, .126, .037)", light: "vec3(.107, .18, .055)", bands: 0.8, patches: 1.15, worn: 0.62, bare: "vec3(.145, .145, .06)", paint: 0.9 }, // grass that is played on every day
+  { dark: "vec3(.061, .127, .036)", light: "vec3(.107, .187, .055)", bands: 1, patches: 1, worn: 0.42, bare: "vec3(.135, .152, .055)", paint: 0.92 }, // a carpet
+];
+/** The street court of each neighbourhood: tarmac with painted areas. */
+const COURT: Surface = { dark: "vec3(.052, .06, .07)", light: "vec3(.078, .088, .1)", bands: 0, patches: 0.8, worn: 0.3, bare: "vec3(.1, .105, .11)", hard: true, paint: 0.85 };
+const COURTS: Record<StadiumDesign, string> = { classic: "vec3(.24, .085, .045)", modern: "vec3(.045, .1, .26)", bowl: "vec3(.05, .15, .07)", fortress: "vec3(.03, .145, .175)" };
+const surfaceOf = (pitch: Pitch, level: number, design: StadiumDesign): Surface => (level === 1 && pitch.cage ? { ...COURT, boxes: COURTS[design] } : SURFACES[level - 1]);
+
+/**
  * Colour of the turf at a place on the pitch, shared by the ground and by the blades that stand on
  * it. `far`: metres that one pixel covers there. `eye`: the way to the camera (length 1).
  */
-const turfOf = ({ halfLength: L, halfWidth: W, penaltySpot, box, circle, goalHalf, cage }: Pitch) => `
+const turfOf = ({ halfLength: L, halfWidth: W, penaltySpot, box, circle, goalHalf, cage }: Pitch, s: Surface) => `
   uniform sampler2D uNoise, uBlades;
   float rectLine(vec2 p, vec2 b) { vec2 d = abs(p) - b; return abs(length(max(d, 0.)) + min(max(d.x, d.y), 0.)); }
   /** Distance to the nearest marking, in metres. */
@@ -106,7 +127,11 @@ const turfOf = ({ halfLength: L, halfWidth: W, penaltySpot, box, circle, goalHal
     float edge = (big.b - .5) * .06; // no mower drives like a ruler
     float lie = bands(P.x - ${num(bandOf(L) / 2)} + edge, ${num(bandOf(L))}, far) * (.3 + .7 * abs(from.y)) + bands(P.y - ${num(W / 6)} + edge, ${num(W / 3)}, far) * (.12 + .4 * abs(from.x));
     float patchy = (big.r - .5) * .5 + (big.g - .5) * .36 + (big.b - .5) * .18 + (fine.r - .5) * .12;
-    vec3 grass = mix(vec3(.061, .127, .036), vec3(.107, .187, .055), clamp(.5 + lie * .34 + patchy * .5, 0., 1.));
+    vec3 grass = mix(${s.dark}, ${s.light}, clamp(.5 + lie * ${num(0.34 * s.bands)} + patchy * ${num(0.5 * s.patches)}, 0., 1.));${s.boxes ? `
+    // Painted areas in front of the goals and in the middle, rubbed off here and there.
+    vec2 area = vec2(${num(L)} - abs(P.x), abs(P.y));
+    float inside = max(step(area.x, ${num(box.deep)}) * step(0., area.x) * step(area.y, ${num(box.half)}), step(length(P), ${num(circle)}));
+    grass = mix(grass, ${s.boxes} * (.85 + .3 * patchy), inside * smoothstep(.2, .42, big.g * .6 + fine.g * .4 + .12));` : ""}
     // Never one flat colour: tufts, whatever size the camera can still see.
     float grain = (big.a - .5) * .1 + (fine.g - .5) * .16 + (fine.b - .5) * .26 + (fine.a - .5) * .28;
     grass *= 1. + grain;
@@ -114,7 +139,7 @@ const turfOf = ({ halfLength: L, halfWidth: W, penaltySpot, box, circle, goalHal
     float a = abs(P.x);
     vec2 mouth = vec2((${num(L - (cage ? 1.6 : 2.7))} - a) / ${cage ? "1.8" : "2.9"}, P.y / ${num(goalHalf * 1.2)});
     float worn = exp(-dot(mouth, mouth)) + .5 * exp(-dot(vec2(a - ${num(penaltySpot)}, P.y), vec2(a - ${num(penaltySpot)}, P.y)) / 1.6) + .55 * exp(-dot(P, P) / 5.);
-    grass = mix(grass, vec3(.135, .152, .055) * (1. + grain), smoothstep(.5, 1.25, worn + (big.g + fine.r + fine.g) * .5 - .4) * .42);
+    grass = mix(grass, ${s.bare} * (1. + grain), smoothstep(.5, 1.25, worn + (big.g + fine.r + fine.g) * .5 - .4) * ${num(s.worn)});
     return grass;
   }
   /** How much of a place is white paint (0–1). */
@@ -143,6 +168,13 @@ const bandOf = (L: number) => (2 * L) / (2 * Math.round(L / 5.8333));
 /** Where the grass ends (half-length, half-width): a little outside the lines, or at the boards of a small pitch. */
 const edgeOf = ({ halfLength: L, halfWidth: W, cage }: Pitch): [number, number] => (cage ? [L + 0.1, W + 0.1] : [L + 4.1, W + 4]);
 
+/** A flat piece with round corners, as the front row has: beyond them is the street. */
+function rounded(x: number, z: number, r: number) {
+  const s = new THREE.Shape();
+  for (const [sx, sz, a] of [[1, 1, 0], [-1, 1, 1], [-1, -1, 2], [1, -1, 3]]) s.absarc(sx * (x - r), sz * (z - r), r, (a * Math.PI) / 2, ((a + 1) * Math.PI) / 2, false);
+  return new THREE.ShapeGeometry(s, 10);
+}
+
 /** Light on the ground: the floodlights, each with its own shadows, and what comes from the sky and the stands. */
 const LIGHT = `
   uniform vec3 uLampTo[3], uLampLight[3], uAround;
@@ -153,7 +185,8 @@ const LIGHT = `
   }`;
 
 export type TurfOptions = {
-  pitch: Pitch;
+  plan: Plan;
+  light: Daylight;
   /** The shadows on it (null: none). */
   shade: Shade | null;
   /** Blades of grass for low cameras (0 = none). */
@@ -173,10 +206,13 @@ export class Turf {
   private t = 0;
 
   constructor(o: TurfOptions) {
+    const { pitch, surface: level, ground, front, stands } = o.plan, s = surfaceOf(pitch, level, ground.design), lamps = o.light.lamps.map((l) => l.to), { ground: lit } = o.light;
     const noise = noiseTexture(), blades = bladesTexture();
-    const shared = { uNoise: { value: noise }, uBlades: { value: blades }, uLampTo: { value: LAMPS.map((l) => l.to) }, uLampLight: { value: GROUND.lamps }, uAround: { value: GROUND.around }, uRing: { value: this.rings }, uRingColour: { value: this.ringColours }, ...o.shade?.uniforms };
-    const defines: Record<string, string> = o.shade ? { SHADED: "" } : {}, turf = turfOf(o.pitch), [ex, ez] = edgeOf(o.pitch);
-    const geometry = new THREE.PlaneGeometry(150, 112).rotateX(-Math.PI / 2);
+    const shared = { uNoise: { value: noise }, uBlades: { value: blades }, uLampTo: { value: lamps }, uLampLight: { value: lit.lamps }, uAround: { value: lit.around }, uRing: { value: this.rings }, uRingColour: { value: this.ringColours }, ...o.shade?.uniforms };
+    const defines: Record<string, string> = o.shade ? { SHADED: "" } : {}, turf = turfOf(pitch, s), [ex, ez] = edgeOf(pitch);
+    // Up to the front row; between open stands the ground of the neighbourhood begins there.
+    const round = stands[0].side === "round", geometry = round ? new THREE.PlaneGeometry(2 * (front.x + 13), 2 * (front.z + 13)) : rounded(front.x + 0.4, front.z + 0.4, front.r + 0.4);
+    geometry.rotateX(-Math.PI / 2);
     const material = new THREE.ShaderMaterial({
       uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...shared },
       defines,
@@ -205,14 +241,17 @@ export class Turf {
           vec3 col = turf(P, far, eye), n = vec3(0., 1., 0.);
           // From close by: the blades themselves, and light catching on them.
           float near = clamp(1. - far * 26., 0., 1.);
-          float blade = texture2D(uBlades, P / 1.1).r, other = texture2D(uBlades, P.yx / .83 + .37).r;
+          ${s.hard ? `// Grit instead of blades.
+          float blade = texture2D(uNoise, P / 1.3).a * .55 + texture2D(uNoise, P.yx / .47).a * .45, other = texture2D(uNoise, P / .61 + .37).a;
+          n = normalize(vec3((blade - .5) * near * .5, 1., (other - .5) * near * .5));
+          col *= mix(1., .72 + .56 * blade, near);` : `float blade = texture2D(uBlades, P / 1.1).r, other = texture2D(uBlades, P.yx / .83 + .37).r;
           n = normalize(vec3((blade - .42) * near * 1.1, 1., (other - .42) * near * 1.1));
-          col *= mix(1., .42 + 1.25 * smoothstep(.12, .78, blade), near);
+          col *= mix(1., .42 + 1.25 * smoothstep(.12, .78, blade), near);`}
           float paint = painted(P, far) * (.8 + .2 * smoothstep(.12, .4, blade));
-          col = mix(col, PAINT, paint * .92);
-          // Outside the lines: a dark strip of artificial turf up to the boards (tarmac around a small pitch).
+          col = mix(col, PAINT, paint * ${num(s.paint)});
+          // Outside the lines: a dark strip of artificial turf up to the boards (tarmac around a small pitch, more earth around a dry one).
           float inPlay = (1. - smoothstep(${num(ex)} - far, ${num(ex)} + far, abs(P.x))) * (1. - smoothstep(${num(ez)} - far, ${num(ez)} + far, abs(P.y)));
-          if (inPlay < 1.) col = mix(${o.pitch.cage ? "vec3(.034, .036, .041)" : "vec3(.021, .05, .026)"} * (.86 + .28 * texture2D(uNoise, P / 2.3).b), col, inPlay);
+          if (inPlay < 1.) col = mix(${pitch.cage ? "vec3(.034, .036, .041)" : s.hard ? "vec3(.15, .108, .07)" : "vec3(.021, .05, .026)"} * (.86 + .28 * texture2D(uNoise, P / 2.3).b), col, inPlay);
           vec4 dark = vec4(0.);
           #ifdef SHADED
             // The main lamp's shadows are the sharpest; the darkness around the feet is soft.
@@ -221,7 +260,7 @@ export class Turf {
           #endif
           gl_FragColor = vec4(col * groundLight(n, dark), 1.);
           // A faint sheen towards the main lamp, as on short, healthy grass.
-          gl_FragColor.rgb += uLampLight[0] * pow(max(dot(n, normalize(uLampTo[0] + eye)), 0.), 14.) * .0236 * (1. - dark.r) * inPlay;
+          gl_FragColor.rgb += uLampLight[0] * pow(max(dot(n, normalize(uLampTo[0] + eye)), 0.), 14.) * ${s.hard ? ".008" : ".0236"} * (1. - dark.r) * inPlay;
           vec4 ring = rings(P, far);
           gl_FragColor.rgb = mix(gl_FragColor.rgb, ring.rgb * mix(1., .55 + 1.1 * blade, near), ring.a);
           #include <tonemapping_fragment>
@@ -229,12 +268,15 @@ export class Turf {
           #include <fog_fragment>
         }`,
     });
-    this.group.add(new THREE.Mesh(geometry, material));
+    const field = new THREE.Mesh(geometry, material);
+    field.renderOrder = DRAWN.pitch;
+    this.group.add(field);
     this.trash.push(noise, blades, geometry, material);
-    if (o.blades > 0) {
+    // Blades stand up only on real grass.
+    if (o.blades > 0 && level > 3) {
       // Thick close to the camera, thinner further out (where every blade hides more of the ground).
       for (const [part, size, near] of [[0.55, 7, 0], [0.45, 22, 3.1]] as const) {
-        const lawn = new Lawn(Math.round(o.blades * part), size, near, shared, defines, turf, o.pitch);
+        const lawn = new Lawn(Math.round(o.blades * part), size, near, shared, defines, turf, pitch);
         this.lawns.push(lawn);
         this.group.add(lawn.mesh);
         this.trash.push(lawn);

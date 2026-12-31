@@ -8,6 +8,7 @@
 import * as THREE from "three";
 
 import { graphicsCard, levelFor, type Level } from "@/lib/match3d/device";
+import { ANYWHERE, planFor, type Ground, type Plan } from "@/lib/match3d/ground";
 import type { Stage } from "@/lib/match3d/stage";
 
 import { CameraCrew } from "./cameras";
@@ -15,10 +16,13 @@ import { Crowd, Flags, photographCrowd } from "./crowd";
 import { Confetti, MatchBall, NameTag, Streak } from "./extras";
 import { Turf } from "./grass";
 import { Floodlights, Picture } from "./light";
+import { Daylight } from "./mood";
 import { People } from "./people";
 import { Shade } from "./shade";
+import { Sky } from "./sky";
 import type { Squad } from "./squad";
-import { planFor, seats, Stadium } from "./stadium";
+import { seats, Stadium } from "./stadium";
+import { Town } from "./town";
 
 /**
  * `shade`: size of the picture with everybody's shadows on the grass (0 = round spots instead).
@@ -39,6 +43,8 @@ export type ShowOptions = {
   awayTeam: string;
   homeColor: string;
   awayColor: string;
+  /** Where they play (left out: in a finished ground somewhere). */
+  ground?: Ground;
   /** Not above this level (after the device could not keep up). */
   atMost?: Level;
 };
@@ -61,12 +67,18 @@ export class Show {
   private shade: Shade | null = null;
   private turf: Turf | null = null;
   private stadium: Stadium | null = null;
+  private town: Town | null = null;
+  private readonly light: Daylight;
+  private readonly plan: Plan;
+  private readonly sky: Sky;
   private people: People | null = null;
   private photo: THREE.WebGLRenderTarget | null = null;
   private width = 1280;
   private height = 720;
   private pace = { t: -1.5, frames: 0 };
   private partying = false;
+  /** One level down is on its way: the shaders for it that the graphics card is still working on. */
+  private coming: { isReady(): boolean }[] | null = null;
 
   private constructor(
     private readonly gl: THREE.WebGLRenderer,
@@ -78,15 +90,19 @@ export class Show {
     gl.shadowMap.enabled = shadows;
     gl.shadowMap.type = THREE.PCFShadowMap;
     gl.toneMapping = THREE.ACESFilmicToneMapping;
-    this.scene.background = new THREE.Color("#050912");
-    this.scene.fog = new THREE.Fog("#101a2e", 90, 330);
-    this.lights = new Floodlights(gl, this.scene, { shadows, reflections: level > 0 });
+    this.plan = planFor(stage.pitch, o.ground);
+    this.light = new Daylight((o.ground ?? ANYWHERE).design);
+    this.sky = new Sky(this.light);
+    const { haze } = this.light.mood;
+    this.scene.background = new THREE.Color(haze.colour);
+    this.scene.fog = new THREE.Fog(haze.colour, haze.near, haze.far);
+    this.lights = new Floodlights(gl, this.scene, this.light, { shadows, reflections: level > 0 });
     this.crew = new CameraCrew(stage, this.camera);
     this.ball = new MatchBall(shadows);
     const colours = { home: o.homeColor, away: o.awayColor };
     this.tag = new NameTag(colours);
     this.confetti = new Confetti(colours);
-    this.scene.add(this.lights.group, this.ball.group, this.streak.mesh, this.tag.sprite, this.confetti.mesh);
+    this.scene.add(this.sky.mesh, this.lights.group, this.ball.group, this.streak.mesh, this.tag.sprite, this.confetti.mesh);
   }
 
   /**
@@ -99,28 +115,31 @@ export class Show {
     const show = new Show(gl, stage, level, o);
     let part = 0;
     const go = async () => {
-      onPart?.(Math.min(1, part++ / 13));
+      onPart?.(Math.min(1, part++ / 14));
       await breath();
       if (!wanted()) throw new Gone();
     };
     try {
-      const s = SETTINGS[show.level], { pitch } = stage, plan = planFor(pitch);
+      const s = SETTINGS[show.level], { pitch } = stage, { plan, light } = show;
       const look = { homeTeam: o.homeTeam, awayTeam: o.awayTeam, homeColor: o.homeColor, awayColor: o.awayColor, shadows: s.shadows };
       await go();
       const people = (show.people = new People(squad, stage, { ...look, cloth: s.cloth }));
       show.scene.add(people.group);
       await go();
-      show.stadium = new Stadium(look, plan);
+      show.stadium = new Stadium(look, plan, light);
       if (s.shade) show.shade = new Shade(squad, people.persons, s.shade, show.stadium.casters, pitch);
       people.setSpots(!show.shade);
       show.ball.setSpot(!show.shade);
-      show.turf = new Turf({ pitch, shade: show.shade, blades: s.blades });
+      show.turf = new Turf({ plan, light, shade: show.shade, blades: s.blades });
       show.scene.add(show.turf.group, show.stadium.group);
+      await go();
+      show.town = new Town(plan, light, show.level, o.homeColor);
+      show.scene.add(show.town.group);
       await go();
       show.photo = await photographCrowd(gl, squad, people.kits.home, people.kits.away, go);
       const taken = seats(plan, s.crowd);
       show.crowd = new Crowd(taken, show.photo.texture);
-      show.flags = new Flags(taken, o.homeColor, o.awayColor, { x: plan.front.x, z: pitch.halfWidth, y: plan.tiers[0].base }, pitch.cage ? 7 : 22);
+      show.flags = new Flags(taken, o.homeColor, o.awayColor, { x: plan.front.x, z: pitch.halfWidth, y: plan.stands[0].tiers[0].base }, pitch.cage ? 7 : 22);
       show.scene.add(show.crowd.group, show.flags.mesh);
       await go();
       show.resize(canvas.clientWidth || 1280, canvas.clientHeight || 720);
@@ -199,10 +218,13 @@ export class Show {
     const px = (this.height * this.gl.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2)));
     people.simplify(this.camera.position, px, this.level > 2);
     this.turf?.update(delta, this.camera, 1 / px);
+    this.sky.update(delta, this.camera.position);
+    this.town?.update(delta);
     this.stadium?.update(delta, { x: d.ball.pos.x, y: d.ball.y, z: d.ball.pos.z, netted: d.ball.netted }, soft);
   }
 
   draw(delta: number) {
+    if (this.coming?.every((p) => p.isReady())) this.lowered();
     // From far away nobody can see the shadows people throw on themselves: a weaker device saves them.
     const close = this.level > 2 || this.crew.reach < 20;
     this.gl.shadowMap.autoUpdate = close;
@@ -216,7 +238,7 @@ export class Show {
   /** Too slow for a few seconds: one level down. */
   private keepPace(delta: number) {
     const p = this.pace;
-    if (document.hidden || delta <= 0) return;
+    if (document.hidden || delta <= 0 || this.coming) return;
     p.t += delta;
     if (p.t < 0) return; // the first pictures are always slow
     p.frames++;
@@ -226,23 +248,41 @@ export class Show {
     p.frames = 0;
   }
 
+  /**
+   * One level down needs other shaders, and the page would stand still for seconds while they are
+   * made. So they are made in the background, and the match goes on as it is until they are there.
+   */
   private lower() {
+    const { gl } = this, known = new Set(gl.info.programs), before = gl.shadowMap.enabled, next = SETTINGS[Math.max(1, this.level - 1) as Level];
+    this.setShadows(before && next.shadows);
+    gl.setRenderTarget(next.picture ? (this.picture?.target ?? null) : null);
+    gl.compile(this.scene, this.camera);
+    gl.setRenderTarget(null);
+    this.setShadows(before);
+    this.coming = (gl.info.programs ?? []).filter((p) => !known.has(p)) as unknown as { isReady(): boolean }[];
+  }
+
+  private lowered() {
+    this.coming = null;
     const before = SETTINGS[this.level].blades;
     this.level = Math.max(1, this.level - 1) as Level;
-    this.pace.t = -1.5;
+    this.pace = { t: -1.5, frames: 0 };
     const s = SETTINGS[this.level];
     if (before) this.turf?.thin(s.blades / before);
     if (!s.picture && this.picture) {
       this.picture.dispose();
       this.picture = null;
     }
-    if (!s.shadows && this.gl.shadowMap.enabled) {
-      this.gl.shadowMap.enabled = false;
-      this.lights.setShadows(false);
-      this.people?.setShadows(false);
-      this.ball.setShadows(false);
-    }
+    this.setShadows(this.gl.shadowMap.enabled && s.shadows);
     this.resize(this.width, this.height);
+  }
+
+  private setShadows(on: boolean) {
+    if (on === this.gl.shadowMap.enabled) return;
+    this.gl.shadowMap.enabled = on;
+    this.lights.setShadows(on);
+    this.people?.setShadows(on);
+    this.ball.setShadows(on);
   }
 
   dispose() {
@@ -252,6 +292,8 @@ export class Show {
     this.turf?.dispose();
     this.shade?.dispose();
     this.stadium?.dispose();
+    this.town?.dispose();
+    this.sky.dispose();
     this.people?.dispose();
     this.photo?.dispose();
     this.ball.dispose();

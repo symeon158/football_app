@@ -101,6 +101,43 @@ test.describe("Football Legends — core journeys", () => {
     await expect(page.locator("tbody tr")).toHaveCount(4); // welcome, buy, pack, stadium
   });
 
+  test("home ground: another style is tried out before it is saved, and the ground is shown in 3D", async ({ page }) => {
+    test.setTimeout(240_000); // without a graphics card (GitHub) the pictures come very slowly
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    await signUp(page);
+    await page.goto("/stadium");
+    const ground = page.getByRole("region", { name: "Your ground" });
+    await expect(ground.getByText("Street court · Old town")).toBeVisible();
+
+    await page.getByRole("button", { name: "Name, area & style" }).click();
+    await page.click("label:has(input[value=fortress])");
+    await expect(ground.getByText("Street court · Harbour")).toBeVisible();
+    await expect(ground.getByText("Preview: not saved yet")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel" }).click();
+    await expect(ground.getByText("Street court · Old town")).toBeVisible();
+
+    await page.getByRole("button", { name: "Name, area & style" }).click();
+    await page.click("label:has(input[value=fortress])");
+    await page.fill("input[placeholder^='e.g. Kypseli']", "Piraeus");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(ground.getByText("Preview: not saved yet")).toHaveCount(0);
+    await expect(ground.getByText("Street court · Harbour")).toBeVisible();
+
+    // A computer with a graphics card starts by itself.
+    const see = ground.getByRole("button", { name: "See it in 3D" });
+    if (await see.isVisible()) await see.click();
+    const live = ground.locator("[data-ground=live]");
+    await expect(live).toBeVisible({ timeout: 90_000 });
+    await expect(live.locator("canvas")).toBeVisible();
+    const pitch = ground.getByRole("group", { name: "Camera" }).getByRole("button", { name: "Pitch" });
+    await pitch.click();
+    await expect(pitch).toHaveAttribute("aria-pressed", "true");
+    await ground.getByRole("button", { name: "3 v 3" }).click(); // another pitch: built anew
+    await expect(live).toBeVisible({ timeout: 90_000 });
+    expect(errors).toEqual([]);
+  });
+
   test("matchday: pre-match, touchline orders, key moments, verified result", async ({ page }) => {
     // A whole match in 3D, with its scenes and replays: allow more than the default 2 minutes.
     test.setTimeout(480_000);

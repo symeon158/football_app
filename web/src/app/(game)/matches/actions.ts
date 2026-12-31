@@ -18,6 +18,7 @@ import { toUserMessage } from "@/lib/errors";
 import { withRules } from "@/lib/game/league";
 import { levelForXp } from "@/lib/game/progression";
 import { homeBonus } from "@/lib/game/stadium";
+import { groundOf } from "@/lib/match3d/ground";
 import { FORMATS } from "@/lib/match3d/pitch";
 import { Tape } from "@/lib/play/controls";
 import { playTeam } from "@/lib/play/from-sheet";
@@ -116,13 +117,13 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     opponentRating = built.overall + DIFFICULTY_OFFSET[difficulty];
     away = generateOpponent(seed, opponentRating);
   }
-  const homeBonusPct = homeBonus(stadium.levels, stadium.costs);
+  const homeBonusPct = homeBonus(stadium.levels, stadium.costs), ground = groundOf(stadium);
   const byHand = (): Fixture => ({
-    play: 1, seed, level: difficulty, minutes,
+    play: 1, seed, level: difficulty, minutes, ground,
     home: playTeam(built.sheet, formations[squad.formation] ?? [], homeBonusPct), away: playTeam(away, formations[away.formation] ?? []),
   });
   const input: MatchInput | Fixture =
-    mode === "manage" ? { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true } : rules ? withRules(byHand(), rules) : smaller(byHand(), format);
+    mode === "manage" ? { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true, ground } : rules ? withRules(byHand(), rules) : smaller(byHand(), format);
 
   const admin = createAdminClient();
   const { data: matchId, error } = await admin.rpc("start_match", {

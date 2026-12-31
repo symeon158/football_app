@@ -3,6 +3,7 @@
 import { Volume2, VolumeX } from "lucide-react";
 import { useEffect, useState } from "react";
 
+import type { Ground } from "@/lib/match3d/ground";
 import type { Agent, SoundCue } from "@/lib/match3d/director";
 import { MatchSound } from "@/lib/match3d/sound";
 import { cn } from "@/lib/utils";
@@ -83,14 +84,16 @@ export function FaceGraphic({ face, teams }: { face: Agent | null; teams: Teams 
   );
 }
 
-export function KickoffGraphic({ teams }: { teams: Teams }) {
+/** At kick-off: who plays, and where. */
+export function KickoffGraphic({ teams, ground }: { teams: Teams; ground?: Ground }) {
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-[9%] flex justify-center px-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 motion-safe:duration-500" aria-hidden>
+    <div className="pointer-events-none absolute inset-x-0 bottom-[9%] flex flex-col items-center gap-1 px-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-4 motion-safe:duration-500" aria-hidden>
       <div className="flex max-w-full items-stretch overflow-hidden rounded-lg text-xs font-extrabold uppercase text-white shadow-2xl sm:text-lg">
         <span className="flex min-w-0 items-center border-l-4 bg-slate-950/90 px-3 py-2 sm:px-5" style={{ borderColor: teams.homeColor }}><span className="truncate">{teams.homeTeam}</span></span>
         <span className="flex shrink-0 items-center bg-gold px-3 italic text-slate-950 sm:px-5">Kick-off</span>
         <span className="flex min-w-0 items-center border-r-4 bg-slate-950/90 px-3 py-2 sm:px-5" style={{ borderColor: teams.awayColor }}><span className="truncate">{teams.awayTeam}</span></span>
       </div>
+      {ground?.name && <span className="max-w-full truncate rounded bg-slate-950/80 px-3 py-0.5 text-[11px] font-semibold text-white/90 sm:text-sm">{ground.name}{ground.area ? ` · ${ground.area}` : ""}</span>}
     </div>
   );
 }

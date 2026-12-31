@@ -10,6 +10,7 @@ import { SERIES_COLORS } from "@/components/players/series-colors";
 import { Button } from "@/components/ui/button";
 import type { LiveEvent, LiveSegment } from "@/lib/engine/live";
 import { graphicsCard } from "@/lib/match3d/device";
+import type { Ground } from "@/lib/match3d/ground";
 import { cn } from "@/lib/utils";
 
 import { ActionPad } from "./action-pad";
@@ -70,6 +71,8 @@ type Props = {
   needsFinish: boolean;
   matchday: boolean;
   scouting: Scouting;
+  /** Where it is played (unknown in matches from before the 3D grounds). */
+  ground?: Ground;
 };
 
 const TACTICS = [
@@ -81,7 +84,7 @@ const TACTICS = [
 /** A small deterministic wobble so the ball doesn't sit still. */
 const wobble = (n: number, range: number) => ((n * 37) % 100) / 100 * range;
 
-export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, matchday, scouting }: Props) {
+export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, matchday, scouting, ground }: Props) {
   const router = useRouter();
   const [seg, setSeg] = useState<LiveSegment | null>(initial);
   const fresh = Boolean(initial && initial.minute === 0 && !initial.moment);
@@ -278,6 +281,7 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
                 awayColor={AWAY}
                 homeTeam={homeName}
                 awayTeam={awayName}
+                ground={ground}
                 score={score}
                 speed={speed === SPEEDS[1] ? 3 : 1}
                 paused={paused || (deciding && !playable)}

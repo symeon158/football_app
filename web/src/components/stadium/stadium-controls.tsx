@@ -95,8 +95,8 @@ export function UpgradePanel({
   );
 }
 
-/** Rename the ground, set its neighbourhood and pick one of four original styles (free). */
-export function StadiumIdentity({ name, area, design, levels }: { name: string; area: string | null; design: StadiumDesign; levels: StadiumLevels }) {
+/** Rename the ground, set its neighbourhood and pick one of four original styles (free). `onTry` hears which style is being looked at (null: none any more). */
+export function StadiumIdentity({ name, area, design, levels, onTry }: { name: string; area: string | null; design: StadiumDesign; levels: StadiumLevels; onTry: (design: StadiumDesign | null) => void }) {
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(name);
   const [draftArea, setDraftArea] = useState(area ?? "");
@@ -128,7 +128,9 @@ export function StadiumIdentity({ name, area, design, levels }: { name: string; 
         start(async () => {
           const r = await updateStadium({ name: draftName, design: draftDesign, area: draftArea });
           setResult(r);
-          if (r.ok) setEditing(false);
+          if (!r.ok) return;
+          setEditing(false);
+          onTry(null);
         });
       }}
       className="space-y-4 rounded-2xl border bg-card/70 p-4 backdrop-blur"
@@ -147,7 +149,7 @@ export function StadiumIdentity({ name, area, design, levels }: { name: string; 
         <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
           {DESIGNS.map((d) => (
             <label key={d} className="cursor-pointer rounded-xl border p-2 transition has-[:checked]:border-primary has-[:checked]:bg-primary/10 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
-              <input type="radio" name="design" value={d} checked={draftDesign === d} onChange={() => setDraftDesign(d)} className="sr-only" />
+              <input type="radio" name="design" value={d} checked={draftDesign === d} onChange={() => { setDraftDesign(d); onTry(d); }} className="sr-only" />
               <span className="block overflow-hidden rounded-lg bg-gradient-to-b from-slate-950 to-slate-900">
                 <StadiumIllustration levels={levels} design={d} title={`${DESIGN_INFO[d].label} style preview`} />
               </span>
@@ -160,7 +162,7 @@ export function StadiumIdentity({ name, area, design, levels }: { name: string; 
       {result && !result.ok && <p role="alert" className="text-sm text-destructive">{result.message}</p>}
       <div className="flex gap-2">
         <Button type="submit" disabled={pending}>{pending ? "Saving…" : "Save"}</Button>
-        <Button type="button" variant="ghost" onClick={() => setEditing(false)}>Cancel</Button>
+        <Button type="button" variant="ghost" onClick={() => { setEditing(false); onTry(null); }}>Cancel</Button>
       </div>
     </form>
   );

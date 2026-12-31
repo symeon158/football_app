@@ -7,6 +7,7 @@ import { z } from "zod";
 import { getFriendlyOpponent } from "@/lib/data/friendly";
 import { getLeagueRules } from "@/lib/data/leagues";
 import { getLiveInvitation } from "@/lib/data/live";
+import { getGround } from "@/lib/data/stadium";
 import { getFormations, getSquadCards, getSquads } from "@/lib/data/team";
 import { randomSeed } from "@/lib/engine/rng";
 import { buildTeamSheet } from "@/lib/engine/team-sheet";
@@ -75,10 +76,11 @@ export async function joinLive(roomId: string): Promise<LiveResult> {
   if (!mine?.ok) return { ok: false, message: "Fill all 11 starting places of your team first." };
   const theirs = host?.squad && buildTeamSheet(host.squad, formations[host.squad.formation] ?? [], host.cards, host.squad.tactic);
   if (!theirs?.ok) return { ok: false, message: toUserMessage({ message: "OPPONENT_NOT_READY" }) };
+  const ground = await getGround(host!.userId);
 
-  // (No home bonus: between two people it should be fair.)
+  // They play at the host's ground. (No home bonus: between two people it should be fair.)
   const free: Fixture = {
-    play: 1, two: true, seed: randomSeed(), level: "normal", minutes: invitation.minutes,
+    play: 1, two: true, seed: randomSeed(), level: "normal", minutes: invitation.minutes, ground,
     home: playTeam(theirs.sheet, formations[theirs.sheet.formation] ?? []), away: playTeam(mine.sheet, formations[mine.sheet.formation] ?? []),
   };
   let fixture = smaller(free, invitation.format);

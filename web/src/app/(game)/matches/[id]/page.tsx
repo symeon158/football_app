@@ -49,8 +49,8 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
       return <EmptyState icon={<Hourglass className="size-5" />} title="This match is being played right now" body="Check back in a minute for the result." />;
     }
     if (match.fixture) {
-      const { home, away, seed, minutes, level, laws, format } = match.fixture;
-      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} counts={{ id: match.id, level, laws, format }} />;
+      const { home, away, seed, minutes, level, laws, format, ground } = match.fixture;
+      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} ground={ground} counts={{ id: match.id, level, laws, format }} />;
     }
     return (
       <LiveMatch
@@ -61,6 +61,7 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         needsFinish={match.live?.needsFinish ?? false}
         matchday={match.matchday}
         scouting={match.scouting}
+        ground={match.ground}
       />
     );
   }

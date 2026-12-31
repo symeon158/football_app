@@ -3,14 +3,15 @@ import { Suspense } from "react";
 
 import { Panel } from "@/components/dashboard/panel";
 import { Coins } from "@/components/game/coins";
-import { StadiumIllustration } from "@/components/game/stadium-illustration";
 import { CATEGORY_META } from "@/components/stadium/category-meta";
-import { StadiumIdentity, UpgradePanel } from "@/components/stadium/stadium-controls";
+import { HomeGround } from "@/components/stadium/home-ground";
+import { UpgradePanel } from "@/components/stadium/stadium-controls";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getStadium } from "@/lib/data/stadium";
 import { getViewer } from "@/lib/data/viewer";
 import { formatNumber } from "@/lib/format";
-import { CATEGORIES, costToMax, DESIGN_INFO, groundTier, homeBonus, matchdayIncome, nextUpgrade } from "@/lib/game/stadium";
+import { groundOf } from "@/lib/match3d/ground";
+import { CATEGORIES, costToMax, groundTier, homeBonus, matchdayIncome, nextUpgrade } from "@/lib/game/stadium";
 
 export const metadata: Metadata = { title: "Home ground" };
 
@@ -41,20 +42,7 @@ async function StadiumContent() {
 
   return (
     <>
-      <header className="space-y-1">
-        <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary">Home ground</p>
-        <StadiumIdentity name={s.name} area={s.area} design={s.design} levels={s.levels} />
-      </header>
-
-      <section className="relative overflow-hidden rounded-3xl border bg-gradient-to-b from-slate-950 via-slate-900 to-emerald-950/60 shadow-2xl">
-        {/* Remounting on level change replays the build-up animation. */}
-        <div key={JSON.stringify(s.levels) + s.design} className="motion-safe:animate-in motion-safe:fade-in motion-safe:zoom-in-95 motion-safe:duration-700">
-          <StadiumIllustration levels={s.levels} design={s.design} title={`${s.name}: ${groundTier(s.level)}, ${DESIGN_INFO[s.design].label} style, ${formatNumber(s.capacity)} supporters`} />
-        </div>
-        <div className="absolute left-3 top-3 rounded-full bg-black/50 px-3 py-1 text-xs font-semibold text-white backdrop-blur sm:left-5 sm:top-5">
-          {groundTier(s.level)} · {DESIGN_INFO[s.design].label}
-        </div>
-      </section>
+      <HomeGround ground={groundOf(s)} club={viewer.username} supporters={formatNumber(s.capacity)} />
 
       <section aria-label="Ground stats" className="grid grid-cols-2 gap-3 sm:gap-4 md:grid-cols-4">
         {stats.map((st) => (

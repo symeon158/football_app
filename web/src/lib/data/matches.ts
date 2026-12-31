@@ -118,10 +118,10 @@ export async function getMatch(matchId: string) {
     // Played by hand: the browser plays it, and `settlePlayed` has checked the result of a finished one.
     return {
       ...m, homeName, decisions: [], stats: m.stats as unknown as MatchStats, events: events.data ?? [],
-      verification: "played" as const, live: null, matchday: false, scouting: null, fixture: stored, rules: rulesOf(stored),
+      verification: "played" as const, live: null, matchday: false, scouting: null, ground: stored.ground, fixture: stored, rules: rulesOf(stored),
     };
   }
-  const snapshot = stored as MatchInput;
+  const snapshot = stored as MatchInput, ground = snapshot?.ground;
   const decisions = ((m.decisions as string[] | null) ?? []).slice();
   const orders = ((m.orders as unknown as MatchOrder[] | null) ?? []).slice();
   if (m.status === "in_progress") {
@@ -143,6 +143,7 @@ export async function getMatch(matchId: string) {
             awaySlots: slots(snapshot.away.formation),
           }
         : null,
+      ground,
       fixture: null,
       rules: null,
     };
@@ -153,6 +154,7 @@ export async function getMatch(matchId: string) {
     live: null,
     matchday: Boolean(snapshot?.matchday),
     scouting: null,
+    ground,
     fixture: null,
     rules: null,
   };

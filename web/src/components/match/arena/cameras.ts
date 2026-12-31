@@ -48,7 +48,11 @@ export type Frame = {
   calm: boolean;
 };
 
+/** Somebody else moves the camera (a walk round the home ground): from where, at what, and how many degrees high the picture is. */
+export type Guide = (dt: number, pos: THREE.Vector3, look: THREE.Vector3) => number;
+
 export class CameraCrew {
+  guide: Guide | null = null;
   /** How far out of focus the background is (0–1). */
   soft = 0;
   /** Metres around the point of interest that need crisp shadows. */
@@ -75,6 +79,14 @@ export class CameraCrew {
   /** Moves the cameras on by `dt` seconds. */
   update(dt: number, f: Frame) {
     const d = this.stage;
+    if (this.guide) {
+      const angle = this.guide(dt, this.pos, this.look);
+      this.size.jump(2 * this.pos.distanceTo(this.look) * Math.tan(THREE.MathUtils.degToRad(angle / 2)));
+      this.soft = 0;
+      this.reach = 30;
+      this.face = -1;
+      return this.film(0);
+    }
     const mode = d.camera === "shot" ? "broadcast" : d.camera; // the main camera stays on for the shot
     // A cut (another camera, or play that restarts somewhere else): the new picture starts settled.
     const cut = mode !== this.mode || (d.cuts !== this.cuts && mode !== "line-up");

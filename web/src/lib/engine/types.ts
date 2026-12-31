@@ -1,4 +1,5 @@
 import type { Position } from "@/lib/game/team-rating";
+import type { Ground } from "@/lib/match3d/ground";
 
 export const ENGINE_VERSION = "1.0.0";
 
@@ -46,6 +47,8 @@ export type MatchInput = {
    * some opposition attacks become defending moments (tackle or stand him up). Absent on older matches.
    */
   duels?: boolean;
+  /** The home club's ground, for the 3D view (the engine does not look at it). */
+  ground?: Ground;
 };
 
 /** A touchline order. It is given at a revealed minute and applies from the next minute on. */

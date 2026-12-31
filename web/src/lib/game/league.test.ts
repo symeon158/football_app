@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { A, B, IDLE, pack, SPRINT, Tape } from "@/lib/play/controls";
 import type { Game } from "@/lib/play/game";
+import type { Ground } from "@/lib/match3d/ground";
 import { gameOf, isFixture, replay, reportOf, type Fixture } from "@/lib/play/record";
 import type { PlayTeam } from "@/lib/play/team";
 import { DEFAULT_RULES, type LeagueRules } from "@/lib/validation/league";
@@ -47,6 +48,19 @@ describe("the league's rules in a match", () => {
     expect(f).toMatchObject({ minutes: 2, rules });
   });
 
+  it("say what the host's pitch looks like, and leave the rest of the ground alone", () => {
+    const ground = (pitch: number): Ground => ({ design: "bowl", levels: { seating: 3, lighting: 2, pitch, facilities: 1 }, name: "Home Park", area: "Kypseli" });
+    const on = (homePitch: "grass" | "street", pitch: number) => withRules({ ...old(), ground: ground(pitch) }, { ...rules, homePitch }).ground;
+    for (const own of [1, 3, 5]) expect(on("street", own)).toEqual(ground(1));
+    expect(on("grass", 1)).toEqual(ground(4));
+    expect(on("grass", 5)).toEqual(ground(5));
+    // The match before the rules is not touched, and one without a ground does not get one.
+    const f = { ...old(), ground: ground(3) };
+    withRules(f, rules);
+    expect(f.ground).toEqual(ground(3));
+    expect(withRules(old(), rules)).not.toHaveProperty("ground");
+  });
+
   it("are missing in matches without a league", () => {
     expect(rulesOf(stored(old()))).toBeNull();
     expect(rulesOf(null)).toBeNull();
@@ -59,6 +73,9 @@ describe("an existing match", { timeout: 60_000 }, () => {
     expect(g.score.home + g.score.away + g.stats.home.shots).toBeGreaterThan(0); // something happened
     // Exactly as it was stored: nothing about leagues.
     expect(print(replay(stored(f), Tape.from(text)!, true), f)).toBe(before);
+    // Nor does it matter where it is played.
+    const elsewhere: Fixture = { ...f, ground: { design: "fortress", levels: { seating: 2, lighting: 1, pitch: 1, facilities: 4 }, name: "The Docks", area: null } };
+    expect(print(replay(stored(elsewhere), Tape.from(text)!, true), elsewhere)).toBe(before);
     // The same match with rules in it. None of them reaches the match, not even the pitch.
     for (const homePitch of ["grass", "street"] as const) {
       const more = stored(withRules(f, { ...DEFAULT_RULES, halfMinutes: 1, homePitch }));

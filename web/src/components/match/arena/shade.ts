@@ -11,12 +11,12 @@ import * as THREE from "three";
 import { BONES } from "@/lib/match3d/motion";
 import type { Pitch } from "@/lib/match3d/pitch";
 
-import { LAMPS } from "./light";
+import { LAMP_WAYS } from "./mood";
 import type { Person } from "./people";
 import type { Squad } from "./squad";
 
 /** The floodlights, and straight from above for the darkness under the feet. */
-const FROM = [...LAMPS.map((l) => l.to), new THREE.Vector3(0, 1, 0)];
+const FROM = [...LAMP_WAYS, new THREE.Vector3(0, 1, 0)];
 /** Half the width of the shaded square for cameras close to the grass, which see all the way to the stands. */
 const NEAR = 24;
 

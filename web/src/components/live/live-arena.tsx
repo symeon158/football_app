@@ -55,7 +55,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
   const stamina = useRef<HTMLElement>(null), power = useRef<HTMLDivElement>(null), map = useRef<HTMLCanvasElement>(null);
   const teams: Teams = { homeTeam: fixture.home.name, awayTeam: fixture.away.name, homeColor: SERIES_COLORS[0], awayColor: SERIES_COLORS[1] };
 
-  const { box, status, retry } = useShow(game, teams, (delta, view) => {
+  const { box, status, retry } = useShow(game, { ...teams, ground: fixture.ground }, (delta, view) => {
     const was = seen.current, now = performance.now();
     devices.poll();
     let passed = 0;
@@ -180,7 +180,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
         <Waiting status={status} onRetry={retry} />
         {live && <ScoreGraphic teams={teams} score={scene} clock={`${scene.minute}'`} />}
         {live && scene.state === "line-up" && <FaceGraphic face={face} teams={teams} />}
-        {live && scene.camera === "kickoff" && <KickoffGraphic teams={teams} />}
+        {live && scene.camera === "kickoff" && <KickoffGraphic teams={teams} ground={fixture.ground} />}
         <Wipe n={wipe} />
         {scene.camera === "replay" && <ReplaySign />}
         {live && scene.camera !== "kickoff" && !over && (

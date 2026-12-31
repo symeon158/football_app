@@ -5,6 +5,7 @@
  */
 import type { Side, Vec } from "../match3d/director";
 import { arrival, rolling } from "./ball";
+import { B } from "./controls";
 import type { Game, RestartKind } from "./game";
 import { guard } from "./keeper";
 import { clamp, cos, dist, len, mix, sin, unit } from "./maths";
@@ -129,7 +130,7 @@ export function plan(g: Game) {
 const AROUND = [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5], [4, 4], [-4, -4], [4, -4], [-4, 4]] as const;
 
 function attack(g: Game, side: Side, at: Vec) {
-  const men = g.outfield(side), foes = g.outfield(other(side));
+  const men = g.outfield(side), foes = g.outfield(other(side)), h = g.hands[side], led = h?.pro && g.led(h) ? h.me : -1;
   if (men.length === 0) return;
   const { L, W, k } = g, d = men[0].dir, u = at.x * d, push = g.push[side] * k;
   // Forwards stay level with the last defender until they run in behind.
@@ -146,6 +147,12 @@ function attack(g: Game, side: Side, at: Vec) {
     p.job = null;
     p.waited = 0;
     p.away = false;
+    if (p.i === led) {
+      // The user takes him where they like; the others keep out of his way.
+      p.spot = { ...p.a.pos };
+      spots.push(p.spot);
+      return;
+    }
     let to: Vec, pace = 0;
     const flank = Math.abs(p.a.base.z) > 14 * k;
     if (cross && n < 4) {
@@ -189,6 +196,8 @@ function attack(g: Game, side: Side, at: Vec) {
     p.pace = pace || (far > 15 ? g.topSpeed(p) * 0.9 : far > 5 ? p.skill.run : 3.4);
     p.watch = far < 7;
   });
+  // He has said where he wants the ball.
+  if (h?.pro && h.call) g.bodies[h.me].away = h.call.ahead;
 }
 
 /** No opponent stands in the way between two points. */
@@ -204,7 +213,7 @@ function defend(g: Game, side: Side, at: Vec) {
   const men = g.outfield(side);
   if (men.length === 0) return;
   const { L, W, k, pitch: { box } } = g, d = men[0].dir, u = at.x * d, goal = { x: -d * L, z: 0 };
-  const hands = g.hands[side], user = hands && g.bodies[hands.me];
+  const hands = g.hands[side], user = hands && g.led(hands) ? g.bodies[hands.me] : null;
   const push = g.push[side] * k, back = clamp(u * 0.62 - 17 * k + push * 0.8, -42 * k, -2 * k + push), front = back + 27 * k - 5 * k * clamp((-u - 20 * k) / (25 * k), 0, 1);
   // With so few men nobody can be spared to stand behind the one who goes to the ball.
   const few = men.length < 5;
@@ -234,16 +243,18 @@ function defend(g: Game, side: Side, at: Vec) {
   }
   const free = order.filter((p) => p !== user);
   // The user's own man does the pressing if he is near enough; after a while a team-mate helps him.
-  const his = user !== null && dist(user.a.pos, at) < Math.max(7, 11 * k) && g.now - hands!.lost < g.help;
+  // (Who plays one man leaves it to the others until he goes in himself.)
+  const his = user !== null && dist(user.a.pos, at) < Math.max(7, 11 * k) && (hands!.pro ? (hands!.keys & B) !== 0 : g.now - hands!.lost < g.help);
+  const hard = hands?.pro && g.now < hands.urge;
   g.presser[side] = free[0]?.i ?? -1; // (the job does not hop from one man to the next)
   if (free[0]) free[0].job = !his ? "press" : few ? null : "cover";
-  if (free[1] && !his && !few) free[1].job = "cover";
+  if (free[1] && !his && !few) free[1].job = hard ? "press" : "cover";
   if (user && !user.a.isKeeper) user.job = his ? "cover" : null;
   for (const p of men) {
     const near = dist(p.a.pos, g.ball.pos);
     if (p.job === "press" && !loose && near < 2.7) {
       p.waited += 0.1;
-      const mind = g.mind(p), danger = u < -30 * k ? 0.5 : 1;
+      const mind = g.mind(p), danger = hard ? 0.25 : u < -30 * k ? 0.5 : 1;
       if (p.waited > mind.patience * danger && g.now > p.duelAt) {
         p.goTill = g.now + 0.8;
         p.waited = 0;
@@ -298,11 +309,15 @@ export function press(g: Game, p: Body, stand: number) {
 
 /* ----------------------------------------------------- the computer on the ball */
 
+/** What a pass to the man whom a user plays is worth on top. */
+const STAR = 0.03;
+
 /** Sixteen ways to run, as directions relative to the way his side attacks. */
 const WAYS = Array.from({ length: 16 }, (_, i) => ({ x: cos((i / 16) * 6.283185307179586), z: sin((i / 16) * 6.283185307179586) }));
 
 /** Runs with the ball, and now and then decides what to do with it. */
 export function carry(g: Game, p: Body) {
+  if (g.tick % 6 === 0 && !g.busy && answer(g, p)) return;
   if (g.now >= p.thinkAt && !g.busy) {
     p.thinkAt = g.now + g.mind(p).think * (0.8 + 0.4 * g.dice.next());
     if (decide(g, p)) return;
@@ -319,6 +334,22 @@ export function carry(g: Game, p: Body) {
   }
   const v = room > 6 ? g.topSpeed(p) * 0.95 : clamp(3.4 + room * 0.6, 4, p.skill.run);
   p.want = { x: p.heading.x * v, z: p.heading.z * v };
+}
+
+/** A team-mate who is played by a user calls for the ball: he gets it, as long as there is a way to him. */
+function answer(g: Game, p: Body): boolean {
+  const { by: m, ahead } = g.asked(p) ?? {};
+  if (!m || m.a.fall > 0 || g.offside(m)) return false;
+  const far = dist(m.a.pos, p.a.pos);
+  if (far < 2.5 || far > 48) return false;
+  m.away = Boolean(ahead);
+  for (const high of far > 14 ? [false, true] : [false]) {
+    const { at, t } = meet(g, m, high);
+    if (safety(g, p.side, at, t, high) < 0.3) continue;
+    g.pass(p, m, high);
+    return true;
+  }
+  return false;
 }
 
 /** Shoot, cross, pass, take a man on, or run on. Returns true when he plays the ball. */
@@ -361,8 +392,8 @@ function decide(g: Game, p: Body): boolean {
     }
   }
 
-  // The best pass.
-  const line = g.offsideAt(p.side);
+  // The best pass (they like to look for the man whom a user plays).
+  const line = g.offsideAt(p.side), star = g.star(p.side);
   let to: Body | null = null, high = false, pv = -Infinity;
   for (const m of g.outfield(p.side)) {
     if (m === p || m.a.fall > 0 || g.offside(m, line)) continue;
@@ -372,7 +403,7 @@ function decide(g: Game, p: Body): boolean {
       const { at, t } = meet(g, m, up);
       const safe = safety(g, p.side, at, t, up) * (up ? 0.8 : 1);
       // Not straight back to where it came from; sideways and backwards only in need, and less and less.
-      const v = worth(g, d, at, safe, bold) - (m.i === p.from ? 0.015 : 0) - clamp((3 - at.x * d + u) / 6, 0, 1) * (0.015 + 0.045 * bold) - clamp((u - 6 - at.x * d) / 10, 0, 1) * 0.08;
+      const v = worth(g, d, at, safe, bold) - (m.i === p.from ? 0.015 : 0) - clamp((3 - at.x * d + u) / 6, 0, 1) * (0.015 + 0.045 * bold) - clamp((u - 6 - at.x * d) / 10, 0, 1) * 0.08 + (m === star ? STAR * safe : 0);
       if (v > pv) [pv, to, high] = [v, m, up];
     }
   }

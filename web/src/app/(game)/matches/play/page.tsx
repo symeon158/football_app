@@ -7,6 +7,7 @@ import { EmptyState } from "@/components/dashboard/panel";
 import { PlayMatch } from "@/components/play/play-match";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getCareer } from "@/lib/data/career";
 import { getPlaySetup } from "@/lib/data/play";
 import { getViewer } from "@/lib/data/viewer";
 
@@ -33,7 +34,8 @@ const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 async function PlayContent({ searchParams }: Pick<PageProps<"/matches/play">, "searchParams">) {
   const viewer = await getViewer();
   const query = await searchParams;
-  const setup = await getPlaySetup(viewer.userId, one(query.team));
+  // `?star=1`: practice for the career, with the user's own player.
+  const [setup, star] = await Promise.all([getPlaySetup(viewer.userId, one(query.team)), one(query.star) ? getCareer(viewer.username) : null]);
   if (!setup.ok) {
     return (
       <EmptyState
@@ -45,5 +47,5 @@ async function PlayContent({ searchParams }: Pick<PageProps<"/matches/play">, "s
     );
   }
   const minutes = Number(one(query.minutes));
-  return <PlayMatch home={setup.home} away={setup.away} seed={setup.seed} ground={setup.ground} minutes={minutes >= 0.2 && minutes <= 20 ? minutes : 6} />;
+  return <PlayMatch home={setup.home} away={setup.away} seed={setup.seed} ground={setup.ground} star={star ?? undefined} minutes={minutes >= 0.2 && minutes <= 20 ? minutes : 6} />;
 }

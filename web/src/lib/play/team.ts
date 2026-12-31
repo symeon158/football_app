@@ -1,6 +1,7 @@
 /** The players of a match played by hand: their cards, what those mean on the pitch, and how well the computer plays. */
 import type { Tactic } from "../engine/types";
 import type { Agent, Side, Slot, Vec } from "../match3d/director";
+import type { Look } from "../match3d/look";
 import type { Save } from "./keeper";
 import { clamp } from "./maths";
 
@@ -16,6 +17,11 @@ export type PlayCard = {
   /** For the match report: the card in the user's collection, and the position on the team sheet. */
   id?: string | null;
   position?: string;
+  /** A player whom a user has made: the number on his shirt, and what he looks like. */
+  number?: number;
+  look?: Look;
+  /** The foot he likes better (left out: nobody has asked him). */
+  foot?: "left" | "right";
 };
 
 /** The cards (eleven, five or three) and their formation spots, in the same order; the goalkeeper comes first. The tactic says how far up the pitch they play. */
@@ -70,6 +76,9 @@ export type Body = {
   readonly dir: 1 | -1;
   readonly a: Agent;
   readonly skill: Skill;
+  /** The foot he takes when the ball lies in front of him: 1 = left, −1 = right. How far to the other side it has to lie for the other one (metres). */
+  readonly foot: 1 | -1;
+  readonly onlyFoot: number;
   /** 0 = the back line … 1 = the forwards. (Changes when somebody has to fill the place of a man sent off.) */
   line: number;
   /** 1 = fresh … 0 = exhausted (sprinting costs, running rests). */

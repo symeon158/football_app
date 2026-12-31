@@ -22,14 +22,28 @@ export const metadata: Metadata = { title: "Match" };
 export default function MatchPage({ params, searchParams }: PageProps<"/matches/[id]">) {
   return (
     <div className="space-y-4 sm:space-y-6">
-      <Link href="/matches" className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
-        <ArrowLeft className="size-4" /> Match Centre
-      </Link>
+      <Suspense fallback={<Back />}>
+        <BackFrom params={params} />
+      </Suspense>
       <Suspense fallback={<Skeleton className="h-[36rem] rounded-3xl" />}>
         <MatchContent params={params} searchParams={searchParams} />
       </Suspense>
     </div>
   );
+}
+
+/** Back to where the match was chosen. */
+function Back({ career = false }: { career?: boolean }) {
+  return (
+    <Link href={career ? "/career" : "/matches"} className="flex w-fit items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground">
+      <ArrowLeft className="size-4" /> {career ? "Career" : "Match Centre"}
+    </Link>
+  );
+}
+
+async function BackFrom({ params }: Pick<PageProps<"/matches/[id]">, "params">) {
+  const { id } = await params, match = uuidSchema.safeParse(id).success ? await getMatch(id) : null;
+  return <Back career={match?.fixture?.pro !== undefined && match.user_id === (await getViewer()).userId} />;
 }
 
 async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[id]">, "params" | "searchParams">) {
@@ -49,8 +63,8 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
       return <EmptyState icon={<Hourglass className="size-5" />} title="This match is being played right now" body="Check back in a minute for the result." />;
     }
     if (match.fixture) {
-      const { home, away, seed, minutes, level, laws, format, ground } = match.fixture;
-      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} ground={ground} counts={{ id: match.id, level, laws, format }} />;
+      const { home, away, seed, minutes, level, laws, format, ground, pro } = match.fixture;
+      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} ground={ground} counts={{ id: match.id, level, laws, format, pro }} />;
     }
     return (
       <LiveMatch
@@ -98,6 +112,7 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         <span className="capitalize">
           {match.live_id ? `Live match against ${defending ? challenger : (opponentUsername ?? "a friend")}` : defending ? `Challenge from ${challenger}` : opponentUsername ? `Challenge vs ${opponentUsername}` : match.difficulty} · {match.tactic}
         </span>
+        {!defending && match.fixture?.pro !== undefined && <Link href="/career" className="text-primary hover:underline">Career match of {match.fixture.home.cards[match.fixture.pro].name}</Link>}
         {!match.rules && match.fixture?.format && <span>{formatLabel(match.fixture.format)}</span>}
         {match.rules && (
           <span>
@@ -134,7 +149,7 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         ) : opponentUsername ? (
           <Link href={`/matches/challenge/${encodeURIComponent(opponentUsername)}${match.league ? `?league=${match.league.id}` : ""}`} className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Rematch</Link>
         ) : (
-          <Link href="/matches" className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Play again</Link>
+          <Link href={match.fixture?.pro === undefined ? "/matches" : "/career"} className={cn(buttonVariants({ size: "sm" }), "ml-auto")}>Play again</Link>
         )}
       </section>
     </>

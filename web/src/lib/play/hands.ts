@@ -28,12 +28,19 @@ export class Hands {
   carried: Vec | null = null;
   /** When this side lost the ball. */
   lost = 0;
+  /** Playing one man for the whole match (`pro`): when the stick last moved him, … */
+  led = -9;
+  /** … that he wants the ball, now: to his feet, or in front of him; and until when his team-mates go in hard. */
+  call: { ahead: boolean; till: number } | null = null;
+  urge = 0;
+  /** When he last called in vain. */
+  missed = -9;
   /** Has asked to go on (past a celebration, a replay, the break). */
   onward = false;
   readonly foe: Side;
 
-  /** `first`: the index of this side's first man. */
-  constructor(readonly side: Side, first: number) {
+  /** `first`: the index of the man they have at first. `pro`: that one stays theirs, and the computer plays the others (until he is sent off). */
+  constructor(readonly side: Side, first: number, public pro = false) {
     this.me = first;
     this.foe = other(side);
   }

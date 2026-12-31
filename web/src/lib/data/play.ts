@@ -1,10 +1,8 @@
 import "server-only";
 
-import { getGround } from "@/lib/data/stadium";
-import { getFormations, getSquadCards, getSquads } from "@/lib/data/team";
+import { getOwnSide } from "@/lib/data/side";
 import { DIFFICULTY_OFFSET, generateOpponent } from "@/lib/engine/opponent";
 import { randomSeed } from "@/lib/engine/rng";
-import { buildTeamSheet } from "@/lib/engine/team-sheet";
 import type { Ground } from "@/lib/match3d/ground";
 import { playTeam } from "@/lib/play/from-sheet";
 import type { Level, PlayTeam } from "@/lib/play/team";
@@ -19,11 +17,10 @@ export type PlaySetup =
  * is stored and nothing is paid, so the score that is played in the browser needs no checking.
  */
 export async function getPlaySetup(userId: string, teamId?: string): Promise<PlaySetup> {
-  const [squads, formations, cards, ground] = await Promise.all([getSquads(userId), getFormations(), getSquadCards(userId), getGround(userId)]);
-  const squad = squads.find((s) => s.id === teamId) ?? squads.find((s) => s.isActive) ?? squads[0];
-  if (!squad) return { ok: false, missing: 11 };
-  const built = buildTeamSheet(squad, formations[squad.formation] ?? [], cards, squad.tactic);
-  if (!built.ok) return { ok: false, missing: built.missing };
+  let side = await getOwnSide(userId, teamId);
+  if (!side.ok && side.missing === null) side = await getOwnSide(userId);
+  if (!side.ok) return { ok: false, missing: side.missing ?? 11 };
+  const { built, formations, ground } = side;
 
   const seed = randomSeed();
   const opponent = (level: Level) => {
@@ -31,7 +28,7 @@ export async function getPlaySetup(userId: string, teamId?: string): Promise<Pla
     return playTeam(sheet, formations[sheet.formation] ?? []);
   };
   return {
-    ok: true, seed, ground, home: playTeam(built.sheet, formations[squad.formation] ?? []),
+    ok: true, seed, ground, home: playTeam(built.sheet, side.slots),
     away: { easy: opponent("easy"), normal: opponent("normal"), hard: opponent("hard") },
   };
 }

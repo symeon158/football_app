@@ -1,5 +1,7 @@
 import "server-only";
 
+import { cache } from "react";
+
 import { liveSegment } from "@/lib/engine/live";
 import { playMatch, simulateMatch } from "@/lib/engine/simulate";
 import type { MatchInput, MatchOrder, PlayerRating, TeamStats } from "@/lib/engine/types";
@@ -92,8 +94,8 @@ export async function getOwnLiveMatch(liveId: string, userId: string) {
   return data?.id ?? null;
 }
 
-/** One of the viewer's matches with its timeline, plus a replay check. */
-export async function getMatch(matchId: string) {
+/** One of the viewer's matches with its timeline, plus a replay check. (Worked out once per request, however many parts of the page ask.) */
+export const getMatch = cache(async (matchId: string) => {
   const supabase = await createClient();
   const [match, events] = await Promise.all([
     supabase
@@ -158,7 +160,7 @@ export async function getMatch(matchId: string) {
     fixture: null,
     rules: null,
   };
-}
+});
 
 /**
  * Re-simulates the match from its stored seed + team sheets and compares it

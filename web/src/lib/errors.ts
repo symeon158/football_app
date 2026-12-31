@@ -44,6 +44,11 @@ const GAME_ERROR_MESSAGES: Record<string, string> = {
   LEAGUE_RULES_CHANGED: "The league's rules have just changed. Reload the page to see them, then kick off again.",
   LIVE_ROOM_NOT_FOUND: "This invitation isn't open any more. Ask your friend for a new one.",
   INVALID_LIVE_ROOM: "That match can't be arranged. Please try again.",
+  CAREER_EXISTS: "You already have a player. Retire them first to start a new career.",
+  CAREER_NOT_FOUND: "You don't have a player yet. Make one first.",
+  INVALID_CAREER_PLAYER: "That player can't be made. Please check the name and the number.",
+  INVALID_TRAINING: "Your player has changed in the meantime. Reload the page and try again.",
+  NOT_ENOUGH_POINTS: "You don't have enough skill points for that.",
   OPPONENT_NOT_IN_LEAGUE: "That manager isn't a member of this league.",
 };
 

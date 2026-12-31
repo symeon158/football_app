@@ -1,4 +1,4 @@
-import { Gamepad2, Radio, Swords, Trophy } from "lucide-react";
+import { Gamepad2, Radio, Star, Swords, Trophy } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
@@ -79,6 +79,13 @@ async function MatchesContent() {
           <p className="text-sm text-muted-foreground">You against a friend, both at the same time, each on their own device.</p>
           <Link href="/matches/live" className={cn(buttonVariants(), "mt-3 w-full gap-2")}>
             <Radio className="size-4" /> Play a friend live
+          </Link>
+        </Panel>
+
+        <Panel title="Career">
+          <p className="text-sm text-muted-foreground">Make your own footballer and play every match as that one player.</p>
+          <Link href="/career" className={cn(buttonVariants({ variant: "outline" }), "mt-3 w-full gap-2")}>
+            <Star className="size-4" /> Your own player
           </Link>
         </Panel>
 

@@ -43,7 +43,7 @@ export default function Ground3D({ ground, club, format, view, onFail }: { groun
   useEffect(() => {
     const host = box.current;
     if (!host) return;
-    const seen = new IntersectionObserver(([e]) => void (visible.current = e.isIntersecting), { rootMargin: "80px" });
+    const seen = new IntersectionObserver((all) => void (visible.current = all[all.length - 1].isIntersecting), { rootMargin: "80px" });
     seen.observe(host);
     return () => seen.disconnect();
   }, [box]);

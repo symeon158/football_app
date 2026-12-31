@@ -7,6 +7,7 @@ import { Suspense } from "react";
 import { ProfileView } from "@/components/progression/profile-view";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { getCareer } from "@/lib/data/career";
 import { getManagerArea, getManagerProfile } from "@/lib/data/progression";
 import { getViewer } from "@/lib/data/viewer";
 import { usernameSchema } from "@/lib/validation/auth";
@@ -30,7 +31,7 @@ async function ManagerContent({ params }: Pick<PageProps<"/managers/[username]">
   await getViewer();
   const username = decodeURIComponent((await params).username);
   if (!usernameSchema.safeParse(username).success) notFound();
-  const [profile, area] = await Promise.all([getManagerProfile(username), getManagerArea(username)]);
+  const [profile, area, career] = await Promise.all([getManagerProfile(username), getManagerArea(username), getCareer(username)]);
   if (!profile) notFound();
   if (profile.is_me) redirect("/profile");
   return (
@@ -41,7 +42,7 @@ async function ManagerContent({ params }: Pick<PageProps<"/managers/[username]">
         </Link>
         {area && <span className="rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-sm font-medium text-primary">📍 {area}</span>}
       </div>
-      <ProfileView p={profile} />
+      <ProfileView p={profile} career={career} />
     </>
   );
 }

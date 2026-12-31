@@ -6,8 +6,8 @@ import { z } from "zod";
 
 import { getFriendlyOpponent } from "@/lib/data/friendly";
 import { getLeagueRules } from "@/lib/data/leagues";
-import { getFormations, getSquadCards, getSquads } from "@/lib/data/team";
-import { getStadium } from "@/lib/data/stadium";
+import { getCareerGain } from "@/lib/data/career";
+import { getOwnSide } from "@/lib/data/side";
 import { liveSegment, type LiveSegment } from "@/lib/engine/live";
 import { DIFFICULTY_OFFSET, generateOpponent } from "@/lib/engine/opponent";
 import { randomSeed } from "@/lib/engine/rng";
@@ -17,8 +17,7 @@ import { ENGINE_VERSION, type MatchInput, type MatchOrder } from "@/lib/engine/t
 import { toUserMessage } from "@/lib/errors";
 import { withRules } from "@/lib/game/league";
 import { levelForXp } from "@/lib/game/progression";
-import { homeBonus } from "@/lib/game/stadium";
-import { groundOf } from "@/lib/match3d/ground";
+import { XP_PER_POINT } from "@/lib/game/career";
 import { FORMATS } from "@/lib/match3d/pitch";
 import { Tape } from "@/lib/play/controls";
 import { playTeam } from "@/lib/play/from-sheet";
@@ -88,12 +87,9 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     rules = checked.data;
   }
 
-  const [squads, formations, cards, stadium] = await Promise.all([getSquads(userId), getFormations(), getSquadCards(userId), getStadium(userId)]);
-  const squad = squads.find((s) => s.id === teamId);
-  if (!squad) return { ok: false, message: toUserMessage({ message: "TEAM_NOT_FOUND" }) };
-
-  const built = buildTeamSheet(squad, formations[squad.formation] ?? [], cards, tactic);
-  if (!built.ok) return { ok: false, message: `Fill all 11 starting places first (${built.missing} empty).` };
+  const side = await getOwnSide(userId, teamId, tactic);
+  if (!side.ok) return { ok: false, message: side.missing === null ? toUserMessage({ message: "TEAM_NOT_FOUND" }) : `Fill all 11 starting places first (${side.missing} empty).` };
+  const { squad, built, formations, homeBonusPct, ground } = side;
 
   const seed = randomSeed();
   let away, opponentRating, awayChemistry: number | null = null;
@@ -117,10 +113,9 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     opponentRating = built.overall + DIFFICULTY_OFFSET[difficulty];
     away = generateOpponent(seed, opponentRating);
   }
-  const homeBonusPct = homeBonus(stadium.levels, stadium.costs), ground = groundOf(stadium);
   const byHand = (): Fixture => ({
     play: 1, seed, level: difficulty, minutes, ground,
-    home: playTeam(built.sheet, formations[squad.formation] ?? [], homeBonusPct), away: playTeam(away, formations[away.formation] ?? []),
+    home: playTeam(built.sheet, side.slots, homeBonusPct), away: playTeam(away, formations[away.formation] ?? []),
   });
   const input: MatchInput | Fixture =
     mode === "manage" ? { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true, ground } : rules ? withRules(byHand(), rules) : smaller(byHand(), format);
@@ -159,8 +154,11 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
 /** `retry`: refused only for now (a busy database); asking the same again may work. */
 type Refusal = { ok: false; message: string; retry?: boolean };
 
+/** What a career match has brought the user's own player: `points` new skill points, `left` to spend in all. */
+export type CareerGain = { name: string; rating: number; goals: number; assists: number; motm: boolean; xp: number; points: number; left: number };
+
 /** `again`: the match can't be checked, so it does not count; it can be played once more. */
-export type Settled = { ok: true; coins: number; xp: number; rewarded: boolean; level: number | null } | (Refusal & { again?: boolean });
+export type Settled = { ok: true; coins: number; xp: number; rewarded: boolean; level: number | null; career?: CareerGain } | (Refusal & { again?: boolean });
 
 const playedSchema = z.object({
   matchId: z.uuid(),
@@ -206,13 +204,15 @@ export async function settlePlayed(played: Played): Promise<Settled> {
       console.error("played match came out differently", { matchId, version, server: game.score, browser: score, ticks: tape.ticks });
       return { ok: false, again: true, message: "This result couldn't be confirmed, so the match doesn't count. You can play it again." };
     }
-    const { error: refused } = await createAdminClient().rpc("finish_match", {
-      p_user_id: userId,
-      p_match: matchId,
-      p_payload: resultPayload(reportOf(game, fixture), (match.stats ?? {}) as Record<string, unknown>),
-    });
+    const admin = createAdminClient(), report = reportOf(game, fixture);
+    const result = { p_user_id: userId, p_match: matchId, p_payload: resultPayload(report, (match.stats ?? {}) as Record<string, unknown>) };
+    // A career match also goes into the career of the one player the user has played.
+    const own = fixture.pro === undefined ? null : report.ratings[fixture.pro];
+    const { error: refused } = own
+      ? await admin.rpc("finish_career_match", { ...result, p_did: { rating: own.rating, goals: Math.min(own.goals, 20), assists: Math.min(own.assists, 20), motm: own === report.manOfTheMatch } })
+      : await admin.rpc("finish_match", result);
     if (refused) {
-      console.error("finish_match refused", { matchId, code: refused.message });
+      console.error("played match refused", { matchId, career: own !== null, code: refused.message });
       return later(refused);
     }
   }
@@ -220,11 +220,16 @@ export async function settlePlayed(played: Played): Promise<Settled> {
   // What it brought (decided by the database).
   const [paid, profile] = await Promise.all([
     supabase.from("matches").select("reward_coins, xp_gained, rewarded").eq("id", matchId).single(),
-    supabase.from("profiles").select("xp, level").eq("id", userId).single(),
+    supabase.from("profiles").select("username, xp, level").eq("id", userId).single(),
   ]);
   if (paid.error || profile.error) return later((paid.error ?? profile.error)!);
   const { reward_coins: coins, xp_gained: xp, rewarded } = paid.data;
-  return { ok: true, coins, xp, rewarded, level: xp > 0 && profile.data.level > levelForXp(profile.data.xp - xp) ? profile.data.level : null };
+  const settled: Settled = { ok: true, coins, xp, rewarded, level: xp > 0 && profile.data.level > levelForXp(profile.data.xp - xp) ? profile.data.level : null };
+  if (match.team_snapshot.pro === undefined) return settled;
+  const gain = await getCareerGain(matchId, profile.data.username).catch(() => null); // (the result stands, with or without these numbers)
+  if (!gain) return settled;
+  const { total, points: left, ...did } = gain;
+  return { ...settled, career: { ...did, left, points: Math.floor(total / XP_PER_POINT) - Math.floor((total - did.xp) / XP_PER_POINT) } };
 }
 export type MomentResult = { ok: true; done: boolean; segment: LiveSegment | null } | Refusal;
 

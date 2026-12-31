@@ -1,10 +1,14 @@
 import { describe, expect, it } from "vitest";
 
+import { ACCOUNT_NAV, MAIN_NAV } from "./navigation";
 import { isAuthPath, isProtectedPath, safeNextPath } from "./routes";
 
 describe("isProtectedPath", () => {
   it.each(["/dashboard", "/team/abc", "/marketplace", "/settings", "/leagues/abc", "/reset-password"])("protects %s", (p) => {
     expect(isProtectedPath(p)).toBe(true);
+  });
+  it("protects every page of the menu", () => {
+    for (const { href } of [...MAIN_NAV, ...ACCOUNT_NAV]) expect(isProtectedPath(href), href).toBe(true);
   });
   it.each(["/", "/login", "/signup", "/forgot-password", "/auth/confirm", "/dashboards-public"])("leaves %s public", (p) => {
     expect(isProtectedPath(p)).toBe(false);

@@ -110,7 +110,8 @@ describe("a match that counts", { timeout: 20_000 }, () => {
 
   it("has a version that changes whenever the match behaves differently", () => {
     let h = 0x811c9dc5;
-    const all = [aMatch().g, play(fixture({ seed: 9, level: "hard", home: { ...team("Home", 74), tactic: "attacking" } }), 4).g, play(smaller(fixture(), "5v5"), 5).g, play(smaller(fixture({ seed: 6 }), "3v3"), 6).g].map(print).join();
+    const all = [aMatch().g, play(fixture({ seed: 9, level: "hard", home: { ...team("Home", 74), tactic: "attacking" } }), 4).g, play(smaller(fixture(), "5v5"), 5).g, play(smaller(fixture({ seed: 6 }), "3v3"), 6).g,
+      play(fixture({ seed: 12, pro: 9 }), 7).g, play({ ...smaller(fixture({ seed: 13 }), "5v5"), pro: 2 }, 8).g].map(print).join();
     for (let i = 0; i < all.length; i++) h = Math.imul(h ^ all.charCodeAt(i), 0x01000193) >>> 0;
     // Changed the match on purpose? Then write the new version into record.ts: tapes of the old one mean nothing any more.
     expect(PLAY_VERSION).toBe(`play-${h.toString(16).padStart(8, "0")}`);

@@ -52,4 +52,9 @@ export type Pointer = {
   /** The team-mate a pass would go to right now (−1 when none), and whether he is offside. */
   mate: number;
   offside?: boolean;
+  /** The user plays this one man for the whole match, wherever the ball is. */
+  stays?: boolean;
+  /** He stands offside, so nobody can give him the ball; he is calling for it. */
+  stranded?: boolean;
+  calling?: boolean;
 };

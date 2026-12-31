@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 
-import { classicView, coinBalance, manageTheTeam, playKeyMoments, playMatch, playOnFast, signUp, skipToResult } from "./helpers";
+import { classicView, coinBalance, localDatabase, manageTheTeam, playKeyMoments, playMatch, playOnFast, signUp, skipToResult } from "./helpers";
 
 test.describe("Football Legends — core journeys", () => {
   test("sign up provisions a club and the dashboard shows it", async ({ page }) => {
@@ -218,6 +218,71 @@ test.describe("Football Legends — core journeys", () => {
     await expect(page.getByText("Passes that arrived")).toBeVisible();
     await expect(page.getByText("Your player ratings")).toBeVisible();
     await expect.poll(() => coinBalance(page)).toBeGreaterThan(coins);
+    expect(errors).toEqual([]);
+  });
+
+  test("career: make a player, play a match as that player, train, and start again", async ({ page }) => {
+    test.setTimeout(300_000);
+    const errors: string[] = [];
+    page.on("pageerror", (e) => errors.push(e.message));
+    const { username } = await signUp(page);
+    await page.goto("/career");
+    await expect(page.locator("[data-player=live]")).toBeVisible({ timeout: 90_000 });
+    await page.getByLabel("Shirt name").fill("Lampros");
+    await page.getByLabel("Number", { exact: true }).fill("7");
+    await page.click("label:has(input[name=position][value=CB])");
+    await page.click("label:has(input[name=style][value=rock])");
+    await page.click("label:has(input[name=head][value='6'])");
+    await page.getByRole("button", { name: "Start the career" }).click();
+    await expect(page.getByRole("heading", { name: "7 Lampros" })).toBeVisible();
+    await expect(page.getByText("Centre back · Rock · right foot · 180 cm")).toBeVisible();
+    await expect(page.getByText("No career match yet")).toBeVisible();
+
+    await page.click("label:has(input[name=format][value='3v3'])");
+    await page.click("label:has(input[name=minutes][value='3'])");
+    await page.getByRole("button", { name: "Play the match" }).click();
+    await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
+    const id = new URL(page.url()).pathname.split("/").at(-1)!, match = page.getByRole("region", { name: "Match", exact: true });
+    await expect(match.getByText("You are your own player for the whole match", { exact: false })).toBeVisible({ timeout: 90_000 });
+    await match.getByRole("button", { name: "Kick off" }).click({ timeout: 90_000 });
+    await expect(match).toHaveAttribute("data-state", "restart", { timeout: 90_000 });
+
+    // The match is kept, and its end is checked and paid like any other. What the player did is his.
+    await playOnFast(page, id);
+    await page.goto("/career");
+    await page.getByRole("link", { name: "Continue the match" }).click();
+    const result = match.getByRole("dialog", { name: "Full time" });
+    await expect(result.getByText(/^\+\d+ career XP$/)).toBeVisible({ timeout: 90_000 });
+    await expect(result.getByText(/^\+\d+ XP$/)).toBeVisible();
+    await page.goto("/career");
+    await expect(page.locator(`a[href="/matches/${id}"]`)).toHaveCount(1);
+    await expect(page.getByRole("link", { name: "Continue the match" })).toHaveCount(0);
+
+    // Training: four skill points. Two of them make him faster, and that is there to stay.
+    const { error } = await localDatabase().from("career_matches").update({ xp: 100 }).eq("match_id", id);
+    expect(error).toBeNull();
+    await page.reload();
+    await expect(page.getByText("skill points to spend")).toBeVisible();
+    const faster = page.getByRole("button", { name: "More Pace, for 1 skill point" }), train = page.getByRole("button", { name: /^Train for 2 points/ });
+    await faster.click();
+    await faster.click();
+    await train.click();
+    const pace = (n: number) => page.locator("li", { has: faster }).getByText(String(n), { exact: true });
+    await expect(page.getByText("2 skill points to spend")).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Train/ })).toHaveCount(0); // (nothing chosen any more: it is saved)
+    await page.reload();
+    const { data: player } = await localDatabase().from("career_players").select("pace, points_spent, profiles!inner(username)").eq("profiles.username", username).single();
+    expect(player).toMatchObject({ points_spent: 2 });
+    await expect(pace(player!.pace)).toBeVisible();
+
+    // Other managers see the player on the profile. A new career begins from nothing.
+    await page.goto(`/managers/${username}`);
+    await expect(page.getByText("Lampros")).toBeVisible();
+    await page.goto("/career/edit");
+    await expect(page.getByLabel("Shirt name")).toHaveValue("Lampros");
+    await page.getByRole("button", { name: "Retire Lampros and start again" }).click();
+    await page.getByRole("button", { name: "Yes, retire" }).click();
+    await expect(page.getByRole("button", { name: "Start the career" })).toBeVisible();
     expect(errors).toEqual([]);
   });
 

@@ -293,10 +293,11 @@ export class Turf {
   mark(stage: Stage, dt: number) {
     const p = stage.pointer;
     this.t += dt;
+    this.ringColours[0].copy(p?.stranded ? OFFSIDE : RINGS[0].colour);
     this.ringColours[1].copy(p?.offside ? OFFSIDE : RINGS[1].colour);
     [p ? stage.agents[p.player] : null, p && p.mate >= 0 ? stage.agents[p.mate] : null].forEach((who, i) => {
       const { radius, power } = RINGS[i];
-      if (who) this.rings[i].set(who.pos.x, who.pos.z, radius * (i ? 1 : 1 + 0.05 * Math.sin(this.t * 6)), power);
+      if (who) this.rings[i].set(who.pos.x, who.pos.z, radius * (i ? 1 : 1 + (p?.calling ? 0.3 : 0.05) * Math.sin(this.t * (p?.calling ? 16 : 6))), power);
       else this.rings[i].w = 0;
     });
   }

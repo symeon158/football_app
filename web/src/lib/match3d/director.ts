@@ -11,6 +11,7 @@
  *
  * World: x along the length (−52.5 … 52.5, home attacks +x), z across (−34 … 34), metres.
  */
+import type { Look } from "./look";
 import { PITCH, type Pitch } from "./pitch";
 
 export type Side = "home" | "away";
@@ -62,6 +63,8 @@ export type Agent = {
   card?: "yellow" | "red" | null;
   /** Personal rhythm so 22 players never move in lock-step. */
   seed: number;
+  /** Made by a user, who has chosen his looks. */
+  look?: Look;
 };
 
 /**

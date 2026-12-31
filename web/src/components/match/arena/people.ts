@@ -6,6 +6,7 @@
 import * as THREE from "three";
 
 import type { Agent, Vec } from "@/lib/match3d/director";
+import { BOOTS as CHOICE } from "@/lib/match3d/look";
 import { Footballer, type Surroundings } from "@/lib/match3d/footballer";
 import { B, BONES, type Skeleton } from "@/lib/match3d/motion";
 import type { Stage } from "@/lib/match3d/stage";
@@ -21,9 +22,10 @@ const BOOTS = ["#f4f4f5", "#1b1c20", "#e8f23a", "#f4f4f5", "#ff5a2c", "#26272c",
  * A player keeps his face for life (it comes from his name); within a match no two people on the
  * same side look the same.
  */
-export function pickHeads(names: string[], heads: number, taken: number[] = []): number[] {
-  const used = new Set(taken);
-  return names.map((n) => {
+export function pickHeads(names: string[], heads: number, taken: number[] = [], chosen: (number | undefined)[] = []): number[] {
+  const used = new Set([...taken, ...chosen.filter((c) => c !== undefined)]);
+  return names.map((n, k) => {
+    if (chosen[k] !== undefined) return chosen[k] % heads; // (he was made with this face)
     let i = hash(n) % heads;
     for (let k = 0; k < heads && used.has(i); k++) i = (i + 1) % heads;
     if (used.size < heads) used.add(i);
@@ -73,6 +75,11 @@ function blobTexture() {
 }
 
 /** Everybody's outline, for culling (a dive reaches further than a standing man). */
+/** Metres from the grass to the top of the head at size 1. */
+const TALL = 1.82;
+/** What somebody with a `look` of his own is like: his size, and metres of muscle. */
+export const shapeOf = (l: { height: number; build: number }) => ({ size: l.height / 100 / TALL, build: -0.009 + 0.0055 * l.build });
+
 const OUTLINE = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 1.7);
 
 /** One person: body and head on one skeleton. `detail`: 0 is the full model, 1 and 2 are simpler ones. */
@@ -128,14 +135,15 @@ export class People {
     const team = (side: "home" | "away") => stage.agents.filter((a) => a.side === side);
     const prints = (this.prints = { home: keep(paintPrints(team("home"), px)), away: keep(paintPrints(team("away"), px)) });
     const heads = squad.heads.length;
-    const faces = { home: pickHeads(team("home").map((a) => a.name), heads), away: pickHeads(team("away").map((a) => a.name), heads) };
+    const facesOf = (side: "home" | "away") => pickHeads(team(side).map((a) => a.name), heads, [], team(side).map((a) => a.look?.head));
+    const faces = { home: facesOf("home"), away: facesOf("away") };
     const add = (agent: Agent, kitName: keyof typeof maps, face: number, print: THREE.Texture | null, cell: number) => {
-      const seed = hash(agent.name + agent.index);
+      const seed = hash(agent.name + agent.index), own = agent.look && shapeOf(agent.look);
       // Natural differences in height: goalkeepers and centre-backs are taller, wingers shorter.
-      const size = 1.0 + ((seed % 100) / 100 - 0.45) * 0.075 + (agent.isKeeper ? 0.045 : 0);
+      const size = own?.size ?? 1.0 + ((seed % 100) / 100 - 0.45) * 0.075 + (agent.isKeeper ? 0.045 : 0);
       const head = squad.heads[face];
       const body = new Footballer(agent, squad.clips, squad.skeleton.joints as number[][], size);
-      const material = keep(bodyMaterial(squad, { kit: kits[kitName], kitMap: maps[kitName], prints: print, cell, skin: head.skin, build: ((Math.floor(seed / 100) % 100) / 100) * 0.021 - 0.008 + (agent.isKeeper ? 0.002 : 0), boots: kitName === "referee" ? "#1b1c20" : BOOTS[seed % BOOTS.length] }));
+      const material = keep(bodyMaterial(squad, { kit: kits[kitName], kitMap: maps[kitName], prints: print, cell, skin: head.skin, build: own?.build ?? ((Math.floor(seed / 100) % 100) / 100) * 0.021 - 0.008 + (agent.isKeeper ? 0.002 : 0), boots: kitName === "referee" ? "#1b1c20" : agent.look ? CHOICE[agent.look.boots % CHOICE.length].colour : BOOTS[seed % BOOTS.length] }));
       const looks = headMaterials(head).map(keep), { root, skeleton } = figure(squad, head, body.skeleton, material, looks);
       root.scale.setScalar(size);
       for (const m of root.children) m.castShadow = m.receiveShadow = o.shadows;

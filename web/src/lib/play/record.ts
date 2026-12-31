@@ -20,15 +20,15 @@ import { other, type Body, type Level, type PlayTeam } from "./team";
  * with. The number is a fingerprint of how the match behaves; `record.test.ts` works it out and says
  * so when it has to be changed here.
  */
-export const PLAY_VERSION = "play-641bab39";
+export const PLAY_VERSION = "play-085f4a0f";
 
 /** A match that has been arranged. Together with a tape (two in a live match, `two`) it is all there is to know about it. */
-export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws; /** Left out: 11 v 11. */ format?: Format; /** Where it is played: what is seen around the pitch, nothing else. */ ground?: Ground };
+export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws; /** Left out: 11 v 11. */ format?: Format; /** Career: the one man of the home side whom the user plays (his place in `cards`). */ pro?: number; /** Where it is played: what is seen around the pitch, nothing else. */ ground?: Ground };
 
 export const isFixture = (s: unknown): s is Fixture => typeof s === "object" && s !== null && (s as Fixture).play === 1;
 
 export const gameOf = (f: Fixture, unseen = false, viewer: Side = "home") =>
-  new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, laws: f.laws ?? LAWS, format: f.format, two: f.two, unseen, viewer });
+  new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, laws: f.laws ?? LAWS, format: f.format, pro: f.pro, two: f.two, unseen, viewer });
 
 /** Nobody needs longer than this for it: goals, restarts and somebody who takes their time included (ticks). */
 export const longest = (f: Fixture) => Math.round((f.minutes * (f.laws?.golden ? 5.4 : 4) + 4) * 60 * PACE / TICK);
@@ -132,13 +132,15 @@ export function resultPayload(result: Pick<MatchResult, "score" | "events" | "st
 function markOf(b: Body, g: Game) {
   const { did } = b, goals = g.goals.filter((x) => x.by === b.i && !x.own).length;
   const against = g.score[other(b.side)], lead = g.score[b.side] - against;
-  let r = 6.3 + goals + 0.7 * g.goals.filter((x) => x.mate === b.i).length - 0.8 * g.goals.filter((x) => x.by === b.i && x.own).length;
-  r += 0.15 * Math.max(0, did.onTarget - goals) + 0.1 * did.won + 0.4 * did.saves;
+  // The fewer play, the more everybody has to do, and the less each of it says.
+  const much = [1, 0.7, 0.5][g.pitch.men > 7 ? 0 : g.pitch.men > 3 ? 1 : 2];
+  let r = 6.3 + much * (goals + 0.7 * g.goals.filter((x) => x.mate === b.i).length) - 0.8 * g.goals.filter((x) => x.by === b.i && x.own).length;
+  r += much * (0.15 * Math.max(0, did.onTarget - goals) + 0.1 * did.won + 0.4 * did.saves);
   if (did.passes > 0) r += clamp((did.found / did.passes - 0.7) * 1.5, -0.5, 0.5) * Math.min(1, did.passes / 5);
   if (b.card) r -= b.card === "red" ? 1.5 : 0.3;
   // The back row answers for what went in.
-  if (b.a.isKeeper) r += against === 0 ? 0.7 : -0.25 * against;
-  else if (b.line < 0.3) r += against === 0 ? 0.4 : -0.12 * against;
+  if (b.a.isKeeper) r += against === 0 ? 0.7 : -0.25 * much * against;
+  else if (b.line < 0.3) r += against === 0 ? 0.4 : -0.12 * much * against;
   r += Math.sign(lead) * 0.25;
   return Math.round(clamp(r, 4, 10) * 10) / 10;
 }

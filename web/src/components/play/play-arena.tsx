@@ -5,7 +5,8 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
-import type { Played, Settled } from "@/app/(game)/matches/actions";
+import type { CareerGain, Played, Settled } from "@/app/(game)/matches/actions";
+import { Rating } from "@/components/career/rating";
 import { Coins } from "@/components/game/coins";
 import { Banner, FaceGraphic, KickoffGraphic, MuteButton, ReplaySign, ScoreGraphic, useSound, Waiting, Wipe, type Headline, type Teams } from "@/components/match/arena/graphics";
 import { prefersCalm, useShow } from "@/components/match/arena/use-show";
@@ -16,6 +17,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import type { Ground } from "@/lib/match3d/ground";
 import { FORMATS, type Format } from "@/lib/match3d/pitch";
 import { TICK } from "@/lib/play/ball";
+import { joined, type Star } from "@/lib/play/career";
 import { A, IDLE, pack, Tape } from "@/lib/play/controls";
 import { Game, PACE, type GameOptions } from "@/lib/play/game";
 import { LAWS, type Laws } from "@/lib/play/laws";
@@ -41,7 +43,9 @@ export type PlayArenaProps = {
   /** Where it is played. */
   ground?: Ground;
   /** The match counts: its level and length are settled, and at full time the server checks what was played (`settle`) and pays. */
-  counts?: { id: string; level: Level; laws?: Laws; format?: Format };
+  counts?: { id: string; level: Level; laws?: Laws; format?: Format; /** Career: the place of the user's own player in `home`. */ pro?: number };
+  /** Practice with the user's own player: he joins the team and stays the one they play. */
+  star?: Star;
   settle?: (played: Played) => Promise<Settled>;
 };
 
@@ -64,15 +68,16 @@ export default function PlayArena(props: PlayArenaProps) {
   return <Arena key={wish.format} {...props} wish={wish} onWish={(change) => setWish((w) => ({ ...w, chosen: false, ...change }))} />;
 }
 
-function Arena({ home, away, seed, minutes, ground, counts, settle, wish, onWish }: PlayArenaProps & { wish: Wish; onWish: (change: Partial<Wish>) => void }) {
+function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, onWish }: PlayArenaProps & { wish: Wish; onWish: (change: Partial<Wish>) => void }) {
   const router = useRouter();
   const { format, level, length, offside } = wish;
-  const options = (): GameOptions => ({ format, level, home: sideFor(home, format), away: sideFor(away[level], format), seed, half: length * 30 * PACE, laws: { ...LAWS, offside } });
+  const own = star ? joined(sideFor(home, format), star) : null, pro = counts ? counts.pro : own?.pro;
+  const options = (): GameOptions => ({ format, level, home: own?.team ?? sideFor(home, format), pro, away: sideFor(away[level], format), seed, half: length * 30 * PACE, laws: { ...LAWS, offside } });
   // The match lives outside the picture: a rebuilt 3D view carries on where it was. One that counts
   // is written down (`tape`) and goes on where it was even after the page has been loaded again.
   const [{ game, tape, updated }] = useState(() => {
     if (!counts) return { game: new Game(options()), tape: null, updated: false };
-    const fixture: Fixture = { play: 1, seed, level: counts.level, minutes, home, away: away[counts.level], ...(counts.laws && { laws: counts.laws }), ...(counts.format && { format: counts.format }) }, old = kept(counts.id);
+    const fixture: Fixture = { play: 1, seed, level: counts.level, minutes, home, away: away[counts.level], ...(counts.laws && { laws: counts.laws }), ...(counts.format && { format: counts.format }), ...(pro !== undefined && { pro }) }, old = kept(counts.id);
     return old.tape ? { game: replay(fixture, old.tape), tape: old.tape, updated: false } : { game: gameOf(fixture), tape: new Tape(), updated: old.updated };
   });
   const [devices] = useState(() => new Devices(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys"));
@@ -239,6 +244,8 @@ function Arena({ home, away, seed, minutes, ground, counts, settle, wish, onWish
   const labels = labelsFor(scene), hint = hintFor(scene);
   const face = scene.face >= 0 ? game.agents[scene.face] : null;
   const me = game.agents[scene.me];
+  const career = pro !== undefined, hero = pro === undefined ? null : (own?.team ?? home).cards[pro];
+  const exit = career ? { href: "/career", label: "Career" } : { href: "/matches", label: "Match Centre" };
 
   return (
     <section
@@ -294,12 +301,12 @@ function Arena({ home, away, seed, minutes, ground, counts, settle, wish, onWish
         <div className={cn("p-3 beside:absolute beside:inset-y-0 beside:right-0 beside:flex beside:w-1/2 beside:items-center beside:justify-center beside:bg-gradient-to-l beside:from-black/60 beside:to-transparent md:p-4 lg:p-6", alone && "flex max-h-[68%] min-h-0 shrink-0 beside:max-h-none")}>
           <div role="dialog" aria-labelledby="before-h" className={cn(PANEL, "flex flex-col gap-3 bg-slate-950/90 text-sm beside:max-h-full beside:max-w-lg")}>
             <div>
-              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">You play</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">{hero ? `You are ${hero.name}, number ${hero.number}` : "You play"}</p>
               <h2 id="before-h" className="text-xl font-bold">{home.name} vs {away.normal.name}</h2>
             </div>
             {counts ? (
               <p className="text-xs text-white/80">
-                {LEVELS.find((l) => l.value === counts.level)?.label} · {format !== "11v11" && `${formatLabel(format)} · `}{minutes} minutes. You move the players, and the goals you score are the result: it counts for coins, XP and your record.
+                {LEVELS.find((l) => l.value === counts.level)?.label} · {format !== "11v11" && `${formatLabel(format)} · `}{minutes} minutes. {career ? "You are your own player for the whole match, and the others play with you. The better you play, the more your player learns. It counts for coins and XP, too." : "You move the players, and the goals you score are the result: it counts for coins, XP and your record."}
                 {updated && <span className="mt-1 block font-semibold text-gold">The game was updated in the meantime, so this match starts again from the beginning.</span>}
               </p>
             ) : (
@@ -310,10 +317,10 @@ function Arena({ home, away, seed, minutes, ground, counts, settle, wish, onWish
                 <Choice name="offside" legend="Offside" value={offside ? "on" : "off"} onChange={(v) => onWish({ offside: v === "on" })} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
               </>
             )}
-            <Help device={device} />
+            <Help device={device} pro={career} />
             <div className={ACTIONS}>
               <Button className="flex-1 gap-2" disabled={!live} onClick={go}><Play className="size-4" /> {live ? "Kick off" : "Getting ready…"}</Button>
-              {alone && <Link href="/matches" className={buttonVariants({ variant: "outline" })}>Match Centre</Link>}
+              {alone && <Link href={exit.href} className={buttonVariants({ variant: "outline" })}>{exit.label}</Link>}
             </div>
           </div>
         </div>
@@ -339,8 +346,8 @@ function Arena({ home, away, seed, minutes, ground, counts, settle, wish, onWish
               </div>
             )}
             {over && counts && <Reward settled={settled} busy={busy} onRetry={() => { setSettled(null); setAttempt((n) => n + 1); }} />}
-            {paused ? <Help device={device} /> : <Numbers home={game.stats.home} away={game.stats.away} />}
-            {counts && !over && <p className="text-center text-xs text-white/60">If you leave, you can go on from the Match Centre on this device.</p>}
+            {paused ? <Help device={device} pro={game.pro} /> : <Numbers home={game.stats.home} away={game.stats.away} />}
+            {counts && !over && <p className="text-center text-xs text-white/60">If you leave, you can go on from the {exit.label} {career && "page "}on this device.</p>}
             <div className={ACTIONS}>
               {over && counts ? (
                 <Button autoFocus className="flex-1 gap-2" disabled={!settled?.ok || leaving} onClick={report}><FileText className="size-4" /> Match report</Button>
@@ -349,7 +356,7 @@ function Arena({ home, away, seed, minutes, ground, counts, settle, wish, onWish
               ) : (
                 <Button autoFocus className="flex-1 gap-2" onClick={go}><Play className="size-4" /> {half && !paused ? (scene.half === 1 ? "Second half" : "Extra time") : "Go on"}</Button>
               )}
-              <Link href="/matches" className={cn(buttonVariants({ variant: "outline" }), "flex-1")}>{over ? "Match Centre" : "Leave the match"}</Link>
+              <Link href={exit.href} className={cn(buttonVariants({ variant: "outline" }), "flex-1")}>{over ? exit.label : "Leave the match"}</Link>
             </div>
           </div>
         </div>
@@ -397,16 +404,37 @@ function Reward({ settled, busy, onRetry }: { settled: Settled | null; busy: boo
     );
   }
   return (
-    <div role="status" className={cn(box, "border-gold/40 bg-gold/10 text-lg font-bold")}>
-      {settled.rewarded ? (
-        <>
-          <Coins amount={settled.coins} className="text-gold" />
-          <span className="text-primary">+{settled.xp} XP</span>
-          {settled.level && <span className="rounded-full bg-gold px-3 py-0.5 text-sm font-black text-black">Level up! Now level {settled.level}</span>}
-        </>
-      ) : (
-        <p className="text-sm font-normal text-white/80">Saved. No coins this time: today&apos;s paid matches are used up.</p>
-      )}
+    <>
+      {settled.career && <Progress did={settled.career} />}
+      <div role="status" className={cn(box, "border-gold/40 bg-gold/10 text-lg font-bold")}>
+        {settled.rewarded ? (
+          <>
+            <Coins amount={settled.coins} className="text-gold" />
+            <span className="text-primary">+{settled.xp} XP</span>
+            {settled.level && <span className="rounded-full bg-gold px-3 py-0.5 text-sm font-black text-black">Level up! Now level {settled.level}</span>}
+          </>
+        ) : (
+          <p className="text-sm font-normal text-white/80">Saved. No coins this time: today&apos;s paid matches are used up.</p>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** What the match has brought the user's own player. */
+function Progress({ did }: { did: CareerGain }) {
+  const facts = [did.motm && "Man of the match", did.goals > 0 && `${did.goals} ${did.goals === 1 ? "goal" : "goals"}`, did.assists > 0 && `${did.assists} ${did.assists === 1 ? "assist" : "assists"}`].filter(Boolean);
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-left">
+      <Rating value={did.rating} className="h-11 w-14 text-2xl" />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate font-bold">{did.name}</span>
+        <span className="block text-xs text-white/70">{facts.length ? facts.join(" · ") : "Your mark for this match"}</span>
+      </span>
+      <span className="text-right text-xs">
+        <span className="block text-base font-bold text-gold">+{did.xp} career XP</span>
+        {did.points > 0 ? <span className="font-semibold text-primary">+{did.points} skill {did.points === 1 ? "point" : "points"}!</span> : did.left > 0 && <span className="text-white/70">{did.left} skill {did.left === 1 ? "point" : "points"} to spend</span>}
+      </span>
     </div>
   );
 }

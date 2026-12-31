@@ -197,12 +197,20 @@ export class CameraCrew {
     if (cut) this.lead.jump(dir * 3.5);
     else this.lead.to(dir * 3.5, 2.2, dt);
     // The player under control belongs in the picture too, as far as that is possible.
-    const mx = me ? clamp(me.pos.x - bx, -14, 14) : 0, mz = me ? clamp(me.pos.z - bz, -14, 14) : 0;
+    // (Who plays one man for the whole match has to see him wherever the ball is.)
+    const stays = Boolean(me && d.pointer?.stays), { aspect } = this.camera, most = stays ? 60 : 14;
+    const mx = me ? clamp(me.pos.x - bx, -most, most) : 0, mz = me ? clamp(me.pos.z - bz, -most, most) : 0;
     // A corner is about what happens in front of goal, not about the man who takes it.
     const corner = !cage && Math.abs(b.pos.x) > L - 3 && Math.abs(b.pos.z) > W - 6;
-    const size = this.tall((f.small ? 14.5 : 17.5) * (cage ? 0.84 : 1) + (corner ? 3.5 : Math.max(0, Math.abs(mx) - 9) * 0.5 + Math.max(0, Math.abs(mz) - 8) * 0.3), corner ? 26 : cage ? 18.5 : 21);
-    const tx = corner ? Math.sign(bx) * (L - 11) : clamp(bx + this.lead.x + mx * 0.3, -L + (cage ? 7.5 : 9), L - (cage ? 7.5 : 9));
-    const tz = corner ? bz * 0.4 : cage ? clamp((bz + mz * 0.3) * 0.7 - 0.5, -W * 0.45, W * 0.4) : clamp((bz + mz * 0.3) * 0.9 - 1.5, -W + 9, W - 9);
+    const wide = cage ? 18.5 : 21;
+    const size = this.tall((f.small ? 14.5 : 17.5) * (cage ? 0.84 : 1) + (corner ? 3.5 : stays ? Math.min(6, Math.max(0, Math.abs(mz) - 8) * 0.3) : Math.max(0, Math.abs(mx) - 9) * 0.5 + Math.max(0, Math.abs(mz) - 8) * 0.3), corner ? 26 : stays ? clamp(Math.abs(mx) + 11, wide, aspect > 1.2 ? 50 : 27) : wide);
+    let tx = corner ? Math.sign(bx) * (L - 11) : clamp(bx + this.lead.x + mx * (stays ? 0.45 : 0.3), -L + (cage ? 7.5 : 9), L - (cage ? 7.5 : 9));
+    let tz = corner ? bz * 0.4 : cage ? clamp((bz + mz * 0.3) * 0.7 - 0.5, -W * 0.45, W * 0.4) : clamp((bz + mz * 0.3) * 0.9 - 1.5, -W + 9, W - 9);
+    if (stays && me && !corner) {
+      const x = Math.max(4, (size * aspect) / 2 - 3.5), z = size * 0.62;
+      tx = clamp(tx, me.pos.x - x, me.pos.x + x);
+      tz = clamp(tz, me.pos.z - z, me.pos.z + z * 0.8);
+    }
     const px = clamp(tx * 0.78, -L * 0.72, L * 0.72), ty = 0.4 + Math.max(0, b.y - 3) * 0.25;
     if (cut) {
       this.x.jump(tx);

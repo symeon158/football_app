@@ -427,6 +427,15 @@ replay (`data-match-live`) so the reward can't spoil the result.
   - **Two rows.** `finish_live_match` gives each player a row in `matches` with their own team at home (`mirrored`), linked by `live_id`. Coins, XP, challenges, records and leaderboards work as for any match against a friend, with the same daily limits.
   - **League.** Only the host's row carries `league_id`: a live match is the home match of the one who invites. The first finished one counts, unless that home match was already started against the saved team; further ones are extras. The match must have been played by the rules the league has at that moment.
 
+- **Career: a player of one's own** (`/career`). A manager makes one footballer (name, number, position, better foot, style, face, height, build, boots) and plays whole matches as that one player, in their own active squad.
+  - **The player** (`career_players`, one per user, no goalkeepers). The style decides the abilities at the start (`career_styles`), all of them worth about the same. Shared by form and actions: `lib/validation/career.ts`; the database checks the same again. Everybody may see a career (`get_career`), skill points only their owner. Retiring deletes the player and the career, not the match reports.
+  - **Getting better.** A finished match brings career XP: 12 for every point of the mark above 5, plus 20, 10 or 5 for the result, times the difficulty, and nothing beyond the paid matches of a day. 25 XP are one skill point; one more in an ability costs 1, 2 (from 80) or 3 (from 90), up to 95. The overall rating weighs the abilities by position (`lib/game/career.ts`). `train_career_player` takes the wanted values, not steps, so sending it twice costs once.
+  - **The match** is an ordinary match by hand with `Fixture.pro`: the place of the player in the home team (`withStar`, `lib/play/career.ts`), taken from the weakest in that position or, on a small pitch, the nearest place. `start_career_match` stores it, and `settlePlayed` replays the buttons as always; `finish_career_match` pays the match and writes the mark, goals and assists that the server's replay found (`career_matches`) in one transaction.
+  - **One man under control** (`Hands.pro`). The user's player never changes. Without the ball B asks for a pass and A for a through ball; a team-mate answers as soon as there is a safe way (`answer` in `brain.ts`), and otherwise the page says why not (covered, or offside). With no direction pressed the player follows the team's plan. Against the ball X makes the others press. Penalties and near free kicks belong to the user's player. After a red card the user moves the team, as in other matches.
+  - A match without `pro` replays to the last bit as before. The camera keeps the player in the picture wherever the ball is.
+  - **The turntable** (`components/career/model.ts`) shows the player with the same body, kit and faces as in a match. The small pictures of the faces are drawn in the browser, on the same canvas.
+  - `/matches/play?star=1` is a practice match with the own player.
+
 - **After a deployment** an open page still calls server actions of the old build, which the new server does not know. `lib/outdated.ts` recognises that answer and loads the page again, once. A match goes on where it was.
 
 - **Ball physics (3D view).**
@@ -456,6 +465,7 @@ All tables live in `public` with RLS enabled, except `private.audit_log`.
 | `coin_transactions` | Append-only ledger | `amount <> 0`, `balance_after >= 0`, `unique(user_id, idempotency_key)`; update/delete blocked |
 | `leagues` / `league_members` | Groups of friends with house rules (`rules` jsonb) | rules checked by `private.valid_league_rules`; members read, writes only through functions |
 | `matches` / `match_events` | Simulated matches + timeline | seed + engine version for replay; events unique `(match_id, seq)` |
+| `career_players` / `career_matches` | The user's own player, and what each career match brought | one player per user; abilities ≤ 95; readable by their owner only, others through `get_career`; written only through functions |
 | `live_rooms` / `live_matches` | Invitations to live matches, and the matches themselves until both players have reported | `live_matches` can be read only by the server; written only through functions |
 | `challenges` / `user_challenges` | Daily, weekly, team-building, milestone | progress per `(user, challenge, period_start)`; claim requires completion |
 | `achievements` / `user_achievements` | Badges | PK `(user, achievement)` prevents double unlock |

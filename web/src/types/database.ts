@@ -103,6 +103,58 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"career_matches": {
+                  Row: {
+                    "assists": number,"goals": number,"match_id": string,"motm": boolean,"player_id": string,"rating": number | null,"user_id": string,"xp": number
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "assists"?: number,"goals"?: number,"match_id": string,"motm"?: boolean,"player_id": string,"rating"?: number | null,"user_id": string,"xp"?: number
+                  }
+                  Update: {
+                    "assists"?: number,"goals"?: number,"match_id"?: string,"motm"?: boolean,"player_id"?: string,"rating"?: number | null,"user_id"?: string,"xp"?: number
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "career_matches_match_id_fkey"
+      columns: ["match_id"]
+isOneToOne: true
+      referencedRelation: "matches"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "career_matches_player_id_fkey"
+      columns: ["player_id"]
+isOneToOne: false
+      referencedRelation: "career_players"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "career_matches_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"career_players": {
+                  Row: {
+                    "boots": number,"build": number,"created_at": string,"defending": number,"dribbling": number,"foot": Database["public"]['Enums']["preferred_foot"],"head": number,"height": number,"id": string,"name": string,"pace": number,"passing": number,"physicality": number,"points_spent": number,"position": Database["public"]['Enums']["player_position"],"shirt_number": number,"shooting": number,"style": string,"updated_at": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "boots": number,"build": number,"created_at"?: string,"defending": number,"dribbling": number,"foot": Database["public"]['Enums']["preferred_foot"],"head": number,"height": number,"id"?: string,"name": string,"pace": number,"passing": number,"physicality": number,"points_spent"?: number,"position": Database["public"]['Enums']["player_position"],"shirt_number": number,"shooting": number,"style": string,"updated_at"?: string,"user_id": string
+                  }
+                  Update: {
+                    "boots"?: number,"build"?: number,"created_at"?: string,"defending"?: number,"dribbling"?: number,"foot"?: Database["public"]['Enums']["preferred_foot"],"head"?: number,"height"?: number,"id"?: string,"name"?: string,"pace"?: number,"passing"?: number,"physicality"?: number,"points_spent"?: number,"position"?: Database["public"]['Enums']["player_position"],"shirt_number"?: number,"shooting"?: number,"style"?: string,"updated_at"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "career_players_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: true
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"challenges": {
                   Row: {
                     "code": string,"created_at": string,"description": string,"id": string,"is_active": boolean,"metric": string,"period": Database["public"]['Enums']["challenge_period"],"reward_coins": number,"reward_xp": number,"target": number,"title": string
@@ -686,6 +738,11 @@ isOneToOne: false
             "buy_card":
 { Args: { "p_card_id": string,"p_idempotency_key": string }; Returns: string
                            },
+"career_styles":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "defending": number,"dribbling": number,"pace": number,"passing": number,"physicality": number,"shooting": number,"style": string
+            }[]
+                           },
 "claim_achievement":
 { Args: { "p_achievement_id": string }; Returns: Json
                            },
@@ -695,6 +752,9 @@ isOneToOne: false
 "close_live_room":
 { Args: { "p_room": string }; Returns: undefined
                            },
+"create_career_player":
+{ Args: { "p_foot": string,"p_look": Json,"p_name": string,"p_number": number,"p_position": string,"p_style": string }; Returns: undefined
+                           },
 "create_league":
 { Args: { "p_name": string,"p_rules": Json }; Returns: string
                            },
@@ -703,6 +763,9 @@ isOneToOne: false
                            },
 "delete_team":
 { Args: { "p_team_id": string }; Returns: undefined
+                           },
+"finish_career_match":
+{ Args: { "p_did": Json,"p_match": string,"p_payload": Json,"p_user_id": string }; Returns: string
                            },
 "finish_live_match":
 { Args: { "p_guest": Json,"p_host": Json,"p_match": string }; Returns: undefined
@@ -724,6 +787,9 @@ isOneToOne: false
 { Args: { "p_period"?: string }; Returns: {
               "area": string,"goals": number,"is_mine": boolean,"managers": number,"wins": number
             }[]
+                           },
+"get_career":
+{ Args: { "p_username": string }; Returns: Json
                            },
 "get_challenges":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -811,6 +877,9 @@ isOneToOne: false
 "report_live_match":
 { Args: { "p_match": string,"p_saw": Json,"p_tape": string,"p_user_id": string }; Returns: boolean
                            },
+"retire_career_player":
+{ Args: Record<PropertyKey, never>; Returns: undefined
+                           },
 "reveal_match_minute":
 { Args: { "p_match": string,"p_minute": number,"p_user_id": string }; Returns: number
                            },
@@ -826,11 +895,20 @@ isOneToOne: false
 "set_league_rules":
 { Args: { "p_league": string,"p_rules": Json }; Returns: undefined
                            },
+"start_career_match":
+{ Args: { "p_idempotency_key": string,"p_payload": Json,"p_team_id": string,"p_user_id": string }; Returns: string
+                           },
 "start_live_match":
 { Args: { "p_room": string,"p_seed": number,"p_user_id": string,"p_version": string }; Returns: string
                            },
 "start_match":
 { Args: { "p_idempotency_key": string,"p_payload": Json,"p_team_id": string,"p_user_id": string }; Returns: string
+                           },
+"train_career_player":
+{ Args: { "p_to": Json }; Returns: undefined
+                           },
+"update_career_player":
+{ Args: { "p_foot": string,"p_look": Json,"p_name": string,"p_number": number,"p_position": string }; Returns: undefined
                            },
 "upgrade_stadium":
 { Args: { "p_category": Database["public"]['Enums']["stadium_upgrade_category"],"p_expected_level": number,"p_idempotency_key": string }; Returns: number

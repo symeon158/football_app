@@ -23,6 +23,11 @@ export type Situation = {
   /** A restart the user takes, or a penalty against them. */
   restart: RestartKind | null;
   against: boolean;
+  /** Career: the user plays one man for the whole match. Then `against` is every restart somebody else takes. */
+  pro: boolean;
+  /** … the ball is at his feet or on its way to him; and why nobody gives it to him. */
+  mine: boolean;
+  lost: "offside" | "covered" | null;
 };
 
 type Labels = { A: string; B: string; X: string };
@@ -40,12 +45,16 @@ export function labelsFor(s: Situation): Labels {
     }
   }
   if (s.held) return { A: "Long kick", B: "Pass", X: "" };
+  if (s.pro && s.attacking && !s.mine) return { A: "Through ball", B: "Pass to me", X: "" };
   if (s.attacking) return { A: s.close ? "Shoot" : "Long ball", B: "Pass", X: "Skill" };
-  return { A: "Slide", B: "Tackle", X: "Switch" };
+  return { A: "Slide", B: "Tackle", X: s.pro ? "Press!" : "Switch" };
 }
 
 /** One line on what to do, when that is not obvious. */
 export function hintFor(s: Situation): string | null {
+  if (s.pro && s.against) return null;
+  if (s.lost === "offside") return "Offside! Come back behind the last defender";
+  if (s.lost === "covered") return "No way through to you. Find some space";
   if (s.restart === "penalty") return s.against ? "Hold left or right to dive that way" : "Point left or right, then hold A for power";
   if (!s.restart || s.against) return null;
   if (s.restart === "corner") return "A: cross into the box · B: short pass";
@@ -242,12 +251,15 @@ const HELP: Record<Device, [string, string][]> = {
   touch: [["Left thumb", "move"], ["Sprint", "hold, or tap to keep sprinting"], ["A", "shoot · hold for power"], ["B", "pass · hold for a long ball"], ["X", "skill move"]],
 };
 const DEFENCE: [string, string][] = [["A", "slide tackle"], ["B", "hold: stay close and win the ball"], ["X", "switch player"]];
+/** Career: he plays with the others, and they play by themselves. */
+const MATES: [string, string][] = [["B", "“Pass to me!”"], ["A", "“Through ball!” into the space ahead of you"], ["Let go", "your player finds a good place alone"]];
+const PRO_DEFENCE: [string, string][] = [["A", "slide tackle"], ["B", "hold: go to the ball and win it"], ["X", "“Press!” the others go in hard"]];
 
 const SKILLS: [string, string][] = [["Straight on", "spin"], ["To the side", "sharp cut"], ["Back", "drag the ball back and turn"], ["Sprint, straight on", "knock it past and chase"], ["No direction", "step-over"]];
 
 const RULES: [string, string][] = [["Offside", "a red ring marks a team-mate who stands too far forward"], ["Cards", "a slide that misses the ball can cost a yellow or a red card"]];
 
-export function Help({ device }: { device: Device }) {
+export function Help({ device, pro }: { device: Device; pro?: boolean }) {
   const list = (title: string, rows: [string, string][]) => (
     <div>
       <p className="text-xs font-semibold text-gold">{title}</p>
@@ -264,7 +276,8 @@ export function Help({ device }: { device: Device }) {
   return (
     <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2">
       {list("With the ball", HELP[device])}
-      {list("Without the ball", DEFENCE)}
+      {pro && list("A team-mate has the ball", MATES)}
+      {list("Without the ball", pro ? PRO_DEFENCE : DEFENCE)}
       <div className="sm:col-span-2">{list("The referee", RULES)}</div>
       <div className="sm:col-span-2">{list(`Skill moves: ${device === "keys" ? "X or D" : "X"} and a direction`, SKILLS)}</div>
     </div>

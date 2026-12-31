@@ -30,7 +30,8 @@ select is(
     where grantee = 'authenticated' and table_schema = 'public' and privilege_type in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE')
       and table_name in ('wallets', 'coin_transactions', 'card_ownership', 'matches', 'match_events', 'user_challenges',
                          'user_achievements', 'pack_openings', 'stadium_upgrades', 'team_players', 'player_cards', 'players',
-                         'card_packs', 'card_pack_odds', 'challenges', 'achievements', 'stadium_upgrade_costs', 'formation_slots')),
+                         'card_packs', 'card_pack_odds', 'challenges', 'achievements', 'stadium_upgrade_costs', 'formation_slots',
+                         'career_players', 'career_matches')),
   null, 'no write privileges on value-bearing or catalogue tables');
 
 -- 5. The only columns signed-in users may update are cosmetic.

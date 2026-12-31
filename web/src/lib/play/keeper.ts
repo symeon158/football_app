@@ -80,8 +80,8 @@ export function keepGoal(g: Game, k: Body) {
         const foe = g.nearest(g.outfield(other(k.side)), m.a.pos);
         return dist(m.a.pos, a.pos) < 30 && foe !== null && dist(foe.a.pos, m.a.pos) > 5 * Math.max(0.6, g.k);
       });
-      const m = free[Math.floor(g.dice.next() * free.length)];
-      if (m && g.dice.next() < 0.7) g.fromTheHands(k, false, unit(m.a.pos.x - a.pos.x, m.a.pos.z - a.pos.z));
+      const asked = g.asked(k)?.by ?? null, m = asked && free.includes(asked) ? asked : free[Math.floor(g.dice.next() * free.length)];
+      if (m && (m === asked || g.dice.next() < 0.7)) g.fromTheHands(k, false, unit(m.a.pos.x - a.pos.x, m.a.pos.z - a.pos.z));
       else g.fromTheHands(k, true, unit(k.dir * 2, g.dice.error() * 0.6));
     }
     return;

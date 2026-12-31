@@ -93,6 +93,7 @@ export class CameraCrew {
     else if (mode === "celebrate") this.celebrate(dt, cut);
     else if (mode === "replay") this.replay(dt, cut);
     else if (mode === "penalty") this.penalty(dt, cut);
+    else if (mode === "card") this.card(f);
     else if (d.pointer !== undefined) this.play(dt, cut, f);
     else this.main(dt, cut, f);
     this.film(shift);
@@ -225,6 +226,16 @@ export class CameraCrew {
     this.z.jump(0);
     this.soft = 0.15;
     this.reach = 18;
+  }
+
+  /** Over the shoulder of the man who is booked: the referee with the card, waist up. */
+  private card(f: Frame) {
+    const r = this.stage.referee.pos, k = f.calm ? 1 : smooth(this.t / 2.4);
+    this.pos.set(r.x + 3.9, 1.62, r.z + mix(3.6, 3.1, k));
+    this.look.set(r.x + 0.5, 1.5, r.z);
+    this.size.jump(this.tall(mix(2.55, 2.2, k), 1.9));
+    this.soft = 0.9;
+    this.reach = 8;
   }
 
   /* -------------------------------------------------- before the match */

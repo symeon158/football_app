@@ -37,6 +37,8 @@ export function Numbers({ home, away }: { home: Stats; away: Stats }): ReactNode
     ["Saves", home.saves, away.saves],
     ["Corners", home.corners, away.corners],
     ["Fouls", home.fouls, away.fouls],
+    ["Offsides", home.offsides, away.offsides],
+    ["Yellow / red cards", `${home.yellow} / ${home.red}`, `${away.yellow} / ${away.red}`],
   ];
   return (
     <table className="w-full text-sm">

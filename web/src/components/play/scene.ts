@@ -12,13 +12,19 @@ export type Scene = {
   face: number;
   me: number;
   steering: boolean;
+  /** 3 = extra time. */
+  half: number;
+  homeReds: number;
+  awayReds: number;
+  /** The player under control has a yellow card. */
+  booked: boolean;
 } & Situation;
 
 export const look = (g: Game, face: number): Scene => {
   const r = g.restart, me = g.bodies[g.me], held = g.ball.held && g.ball.owner === g.me;
   return {
     state: g.state, minute: g.minute, home: g.score.home, away: g.score.away, camera: g.camera, face, me: g.me,
-    steering: g.pointer !== null,
+    steering: g.pointer !== null, half: g.half, homeReds: g.stats.home.red, awayReds: g.stats.away.red, booked: me.card === "yellow",
     attacking: g.attacking, held: held && !r,
     close: Math.sqrt((me.dir * 52.5 - me.a.pos.x) ** 2 + me.a.pos.z ** 2) < 32,
     restart: r && (r.side === g.viewer || r.kind === "penalty") ? r.kind : null,

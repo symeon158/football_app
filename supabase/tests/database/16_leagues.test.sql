@@ -2,7 +2,7 @@
 -- match is stored with the league's rules.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(60);
+select plan(62);
 
 insert into auth.users (id, email, raw_user_meta_data) values
   ('cacacaca-0000-0000-0000-000000000001', 'lou@example.test', '{"username":"lou"}'),  -- owner
@@ -35,6 +35,8 @@ select ok(not private.valid_league_rules(p), 'the wrong shape: ' || p::text)
   from unnest(array['[]', '5', 'null', '{}', pg_temp.rules() - 'offside', pg_temp.rules('{"x":1}'), pg_temp.rules('{"format":"4v4"}'), pg_temp.rules('{"halfMinutes":0}'),
                     pg_temp.rules('{"halfMinutes":11}'), pg_temp.rules('{"halfMinutes":2.5}'), pg_temp.rules('{"halfMinutes":"3"}'), pg_temp.rules('{"offside":"no"}'),
                     pg_temp.rules('{"firstTo":21}'), pg_temp.rules('{"homePitch":"sand"}')]::jsonb[]) p;
+select lives_ok(format('select private.assert_playable_rules(pg_temp.rules(%L))', p), 'the match can do this: ' || p)
+  from unnest(array['{"offside":true}', '{"goldenGoal":true}', '{"firstTo":3}', '{"offside":true,"goldenGoal":true,"firstTo":20}']) p;
 
 -- ------------------------------------------------------------------- create
 set local role authenticated;
@@ -45,7 +47,7 @@ select is((select count(*)::int from public.league_members), 1, 'the owner is it
 select throws_ok($$select public.create_league('ab', pg_temp.rules())$$, '22023', 'INVALID_LEAGUE_NAME', 'a name needs 3 characters');
 select throws_ok($$select public.create_league('Some league', '{"format":"11v11"}')$$, '22023', 'INVALID_LEAGUE_RULES', 'incomplete rules are refused');
 select throws_ok(format('select public.create_league(''Some league'', pg_temp.rules(%L))', p), '22023', 'LEAGUE_RULE_NOT_SUPPORTED', 'the match cannot do this yet: ' || p)
-  from unnest(array['{"format":"3v3"}', '{"format":"5v5"}', '{"offside":true}', '{"goldenGoal":true}', '{"firstTo":3}']) p;
+  from unnest(array['{"format":"3v3"}', '{"format":"5v5","offside":true}']) p;
 select throws_ok($$insert into public.leagues (owner_id, name, rules) values (auth.uid(), 'By the back door', pg_temp.rules('{"format":"3v3"}'))$$, '42501', null, 'nobody writes to the table directly');
 select throws_ok($$update public.leagues set rules = pg_temp.rules()$$, '42501', null, 'not even its owner');
 select throws_ok($$insert into public.league_members (league_id, user_id) select league, 'cacacaca-0000-0000-0000-000000000003' from t$$, '42501', null, 'nobody is put into a league by somebody else');
@@ -60,7 +62,9 @@ select results_eq('select count(*)::int from public.leagues union all select cou
 select throws_ok('select public.set_league_rules((select league from t), pg_temp.rules())', '42501', 'NOT_LEAGUE_OWNER', 'a member who is not the owner cannot change the rules');
 select throws_ok('select public.join_league(gen_random_uuid())', 'P0002', 'LEAGUE_NOT_FOUND', 'an unknown code is refused');
 select pg_temp.act_as(1);
-select throws_ok($$select public.set_league_rules((select league from t), pg_temp.rules('{"offside":true}'))$$, '22023', 'LEAGUE_RULE_NOT_SUPPORTED', 'rules are checked when they change, too');
+select throws_ok($$select public.set_league_rules((select league from t), pg_temp.rules('{"format":"3v3"}'))$$, '22023', 'LEAGUE_RULE_NOT_SUPPORTED', 'rules are checked when they change, too');
+select public.set_league_rules((select league from t), pg_temp.rules('{"offside":true,"goldenGoal":true,"firstTo":5}'));
+select is((select rules from public.leagues), pg_temp.rules('{"offside":true,"goldenGoal":true,"firstTo":5}'), 'the laws of the game can be switched on');
 select public.set_league_rules((select league from t), pg_temp.rules('{"halfMinutes":4,"homePitch":"street"}'));
 select is((select rules from public.leagues), pg_temp.rules('{"halfMinutes":4,"homePitch":"street"}'), 'the owner changes the rules before the first match');
 select is(public.league_started((select league from t)), false, 'the league has not started');

@@ -35,7 +35,7 @@ function play(f: Fixture, seed: number) {
 }
 /** One match, played once for all the tests that only look at it. */
 let played: ReturnType<typeof play> | undefined;
-const aMatch = () => (played ??= play(fixture(), 5));
+const aMatch = () => (played ??= play(fixture(), 8));
 const print = (g: Game) => JSON.stringify([g.tick, g.score, g.goals, g.notes, g.stats, g.bodies.map((b) => [b.did, b.energy, b.a.pos, b.a.vel]), g.ball.pos]);
 
 describe("the tape", () => {

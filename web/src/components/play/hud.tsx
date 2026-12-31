@@ -3,6 +3,7 @@
 import { ChevronsRight } from "lucide-react";
 import { useRef, type PointerEvent, type Ref, type RefObject } from "react";
 
+import { CardSign } from "@/components/match/arena/graphics";
 import type { Side } from "@/lib/match3d/director";
 import { A, B, X } from "@/lib/play/controls";
 import type { Game, RestartKind } from "@/lib/play/game";
@@ -178,7 +179,7 @@ export type Gauges = { stamina: RefObject<HTMLElement | null>; power: RefObject<
 const MAP = { w: 220, h: 144 };
 
 /** Who is under control, how fresh he is, how much power is in the kick, and where everybody is. */
-export function Bottom({ stamina, power, map, who, touch }: { [K in keyof Gauges]: Ref<NonNullable<Gauges[K]["current"]>> } & { who: { number: number; name: string } | null; touch: boolean }) {
+export function Bottom({ stamina, power, map, who, booked, touch }: { [K in keyof Gauges]: Ref<NonNullable<Gauges[K]["current"]>> } & { who: { number: number; name: string } | null; /** He has a yellow card. */ booked: boolean; touch: boolean }) {
   return (
     <div className="pointer-events-none absolute inset-x-0 bottom-2 flex flex-col items-center gap-1 sm:bottom-3" aria-hidden>
       <div ref={power} className="h-2.5 w-36 overflow-hidden rounded-full border border-white/60 bg-slate-950/70 opacity-0 data-[on=true]:opacity-100 sm:w-44">
@@ -188,6 +189,7 @@ export function Bottom({ stamina, power, map, who, touch }: { [K in keyof Gauges
         <div className="flex items-center gap-2 rounded-md bg-slate-950/75 px-2 py-0.5 text-[11px] font-bold text-white sm:text-xs">
           <span className="text-gold">{who.number}</span>
           <span className="max-w-28 truncate">{who.name}</span>
+          {booked && <CardSign card="yellow" />}
           <span className="h-1.5 w-10 overflow-hidden rounded-full bg-white/20 sm:w-14">
             <i ref={stamina} className="block h-full rounded-full bg-emerald-400" />
           </span>
@@ -225,7 +227,7 @@ export function drawGauges(g: Game, gauges: Gauges, colours: Record<Side, string
     c.arc(x(px), y(pz), r, 0, 7);
     c.fill();
   };
-  for (const b of g.bodies) dot(b.a.pos.x, b.a.pos.z, 5, colours[b.side]);
+  for (const b of g.bodies) if (!b.out) dot(b.a.pos.x, b.a.pos.z, 5, colours[b.side]);
   dot(me.a.pos.x, me.a.pos.z, 8, "#facc15");
   dot(me.a.pos.x, me.a.pos.z, 5, colours[me.side]);
   dot(g.ball.pos.x, g.ball.pos.z, 4, "#ffffff");
@@ -241,6 +243,8 @@ const HELP: Record<Device, [string, string][]> = {
 const DEFENCE: [string, string][] = [["A", "slide tackle"], ["B", "hold: stay close and win the ball"], ["X", "switch player"]];
 
 const SKILLS: [string, string][] = [["Straight on", "spin"], ["To the side", "sharp cut"], ["Back", "drag the ball back and turn"], ["Sprint, straight on", "knock it past and chase"], ["No direction", "step-over"]];
+
+const RULES: [string, string][] = [["Offside", "a red ring marks a team-mate who stands too far forward"], ["Cards", "a slide that misses the ball can cost a yellow or a red card"]];
 
 export function Help({ device }: { device: Device }) {
   const list = (title: string, rows: [string, string][]) => (
@@ -260,6 +264,7 @@ export function Help({ device }: { device: Device }) {
     <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2">
       {list("With the ball", HELP[device])}
       {list("Without the ball", DEFENCE)}
+      <div className="sm:col-span-2">{list("The referee", RULES)}</div>
       <div className="sm:col-span-2">{list(`Skill moves: ${device === "keys" ? "X or D" : "X"} and a direction`, SKILLS)}</div>
     </div>
   );

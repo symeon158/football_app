@@ -165,6 +165,8 @@ export class Footballer {
   /** A throw-in: how far the arms with the ball are above his head (0–1). */
   private overhead = 0;
   private kneel = 0;
+  /** The referee's arm with the card (0–1). */
+  private card = 0;
   private hands: { x: number; y: number; z: number } | null = null;
   private leap = { x: 0, y: 0, z: 0 };
   private lead: Lead | null = null;
@@ -628,6 +630,7 @@ export class Footballer {
     if ((this.action?.kind === "celebrate" && (!a.celebrate || v > 1.3)) || (this.action?.kind === "dejected" && v > 1.0)) this.finish(0.3);
     const up = s.ball.held && s.onBall && !a.isKeeper ? 1 : 0;
     this.overhead += (up - this.overhead) * (1 - Math.exp(-dt * 8));
+    this.card += ((a.card ? 1 : 0) - this.card) * (1 - Math.exp(-dt * 9));
     this.chest = Math.max(0, this.chest - dt);
     this.chestW += ((this.chest > 0 ? 1 : 0) - this.chestW) * (1 - Math.exp(-dt * 11));
   }
@@ -637,6 +640,7 @@ export class Footballer {
     if (this.kneel > 0.01) blendPose(out, KNEEL, this.kneel, out);
     // A throw-in: both hands on the ball, above and behind the head; he lets go and the arms swing down.
     if (this.overhead > 0.01) blendPose(out, OVERHEAD, this.overhead, out, ARMS);
+    if (this.card > 0.01) blendPose(out, CARD, this.card, out, RIGHT);
     // Chest control: arms out, chest up, leaning back to cushion the ball.
     if (this.chestW > 0.01) {
       blendPose(out, WINGS_LOW, this.chestW * 0.7, out, ARMS);
@@ -1190,6 +1194,10 @@ function pose(turns: Partial<Record<keyof typeof B, [number, number, number]>>, 
 }
 
 const OVERHEAD = pose({ clavL: [0, 0, 0.3], armL: [-0.15, 0, 1.95], foreL: [-0.5, 0, 0.55], clavR: [0, 0, -0.3], armR: [-0.15, 0, -1.95], foreR: [-0.5, 0, -0.55] });
+/** The right arm straight up. */
+const CARD = pose({ clavR: [0, 0, -0.35], armR: [-0.1, 0, -2.25], foreR: [-0.12, 0, -0.08] });
+const RIGHT = new Float32Array(BONE_COUNT);
+for (const b of [B.clavR, B.armR, B.foreR, B.handR]) RIGHT[b] = 1;
 const WINGS_LOW = pose({ armL: [-0.25, 0, 0.35], foreL: [-0.3, -0.5, 0.1], armR: [-0.25, 0, -0.35], foreR: [-0.3, 0.5, -0.1] });
 const WINGS = pose({ clavL: [0, 0, 0.08], armL: [0, -0.1, 0.72], foreL: [0, -0.25, 0.1], clavR: [0, 0, -0.08], armR: [0, 0.1, -0.72], foreR: [0, 0.25, -0.1] });
 /** Arms out like an aeroplane, tilting a little from side to side. */

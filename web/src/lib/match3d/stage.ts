@@ -27,6 +27,8 @@ export interface Stage {
   /** The player the pictures are about, and the corner flag he celebrates at. */
   readonly hero: Agent | null;
   readonly party: Vec | null;
+  /** The player who is being shown a card (index), or null. */
+  readonly booked?: number | null;
   carrier(): Agent | null;
   /** The foot that meets the ball next (a kick, a touch while running, a first touch), or null: so that the leg is there in time. */
   readonly touch?: Touch | null;
@@ -45,6 +47,7 @@ export type Touch = {
 export type Pointer = {
   /** Index of the player under control. */
   player: number;
-  /** The team-mate a pass would go to right now (−1 when none). */
+  /** The team-mate a pass would go to right now (−1 when none), and whether he is offside. */
   mate: number;
+  offside?: boolean;
 };

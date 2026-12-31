@@ -16,8 +16,8 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { fingerprint, type LiveState } from "@/lib/live/lockstep";
 import type { Room, RoomState } from "@/lib/live/room";
 import { TICK } from "@/lib/play/ball";
-import { Game, PACE } from "@/lib/play/game";
-import { PLAY_VERSION } from "@/lib/play/record";
+import { PACE } from "@/lib/play/game";
+import { gameOf, PLAY_VERSION } from "@/lib/play/record";
 import { cn } from "@/lib/utils";
 
 import { ChatButton, ChatOverlay, VoiceButton, type Talk } from "./chat";
@@ -34,7 +34,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
   const { sync, fixture, id } = match;
   // (A page that comes back into a match plays what has been until then forward.)
   const [game] = useState(() => {
-    const g = new Game({ home: fixture.home, away: fixture.away, seed: fixture.seed, level: fixture.level, half: fixture.minutes * 30 * PACE, two: true, viewer: room.side });
+    const g = gameOf({ ...fixture, two: true }, false, room.side);
     if (sync.turn > 0) g.start();
     for (let i = 0; i < sync.turn; i++) g.step(...sync.past(i));
     g.takeCues();
@@ -103,10 +103,10 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
       setWipe((n) => n + 1);
     }
     if (game.news.id !== was.news) {
-      const { id, text, sub, tone } = game.news;
+      const { id, text, sub, tone, card } = game.news;
       was.news = id;
-      was.left = tone === "goal" ? 2.6 : 1.4;
-      setNews({ id, text, sub, goal: tone === "goal" });
+      was.left = tone === "goal" || card ? 2.6 : 1.4;
+      setNews({ id, text, sub, goal: tone === "goal", card });
     } else if (was.left > 0 && (was.left -= delta) <= 0) setNews(null);
     const next = look(game, view?.crew.face ?? -1);
     if (!same(next, was.scene)) setScene((was.scene = next));
@@ -185,7 +185,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
         {scene.camera === "replay" && <ReplaySign />}
         {live && scene.camera !== "kickoff" && !over && (
           <>
-            {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} touch={device === "touch"} />}
+            {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} booked={scene.booked} touch={device === "touch"} />}
             {hint && <p className="pointer-events-none absolute inset-x-0 top-[14%] mx-auto w-fit max-w-[90%] rounded-md bg-slate-950/75 px-3 py-1 text-center text-xs font-bold text-white sm:text-sm">{hint}</p>}
             {device !== "touch" && scene.steering && <ButtonHints labels={labels} device={device} />}
           </>

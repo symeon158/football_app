@@ -58,13 +58,13 @@ function RulesFields({ rules, onChange }: { rules: LeagueRules; onChange: (rules
             {range(HALF_MINUTES).map((m) => <option key={m} value={m}>2 × {m} {m === 1 ? "minute" : "minutes"}</option>)}
           </select>
         </Rule>
-        <Rule legend="First to" note={whyNot({ firstTo: 1 })}>
+        <Rule legend="First to" note="The match ends when a side has this many goals.">
           <select aria-label="First to this many goals" value={rules.firstTo} disabled={Boolean(whyNot({ firstTo: 1 }))} onChange={(e) => set({ firstTo: Number(e.target.value) })} className={selectClass}>
             {range(FIRST_TO).map((n) => <option key={n} value={n}>{n ? `${n} ${n === 1 ? "goal" : "goals"}` : "Off"}</option>)}
           </select>
         </Rule>
-        {([["offside", "Offside"], ["goldenGoal", "Golden goal"]] as const).map(([rule, label]) => (
-          <Rule key={rule} legend={label} note={whyNot({ [rule]: true })}>
+        {([["offside", "Offside", ""], ["goldenGoal", "Golden goal", "After a draw: extra time, and the next goal wins."]] as const).map(([rule, label, note]) => (
+          <Rule key={rule} legend={label} note={note}>
             <label className={cn(optionClass, "justify-start gap-2")}>
               <input type="checkbox" checked={rules[rule]} disabled={Boolean(whyNot({ [rule]: true }))} onChange={(e) => set({ [rule]: e.target.checked })} className="size-4 accent-primary" />
               {rules[rule] ? "On" : "Off"}

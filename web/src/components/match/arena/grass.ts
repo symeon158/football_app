@@ -153,6 +153,7 @@ export type TurfOptions = {
 };
 
 /** Under the player the user steers, and under the team-mate his pass would go to. */
+const OFFSIDE = new THREE.Color("#ff3b30");
 const RINGS = [{ colour: new THREE.Color("#ffce3d").multiplyScalar(1.25), radius: 0.57, power: 0.95 }, { colour: new THREE.Color("#ffffff"), radius: 0.44, power: 0.7 }];
 
 export class Turf {
@@ -160,11 +161,12 @@ export class Turf {
   private readonly trash: { dispose(): void }[] = [];
   private readonly lawns: Lawn[] = [];
   private readonly rings = RINGS.map(() => new THREE.Vector4());
+  private readonly ringColours = RINGS.map((r) => r.colour.clone());
   private t = 0;
 
   constructor(o: TurfOptions) {
     const noise = noiseTexture(), blades = bladesTexture();
-    const shared = { uNoise: { value: noise }, uBlades: { value: blades }, uLampTo: { value: LAMPS.map((l) => l.to) }, uLampLight: { value: GROUND.lamps }, uAround: { value: GROUND.around }, uRing: { value: this.rings }, uRingColour: { value: RINGS.map((r) => r.colour) }, ...o.shade?.uniforms };
+    const shared = { uNoise: { value: noise }, uBlades: { value: blades }, uLampTo: { value: LAMPS.map((l) => l.to) }, uLampLight: { value: GROUND.lamps }, uAround: { value: GROUND.around }, uRing: { value: this.rings }, uRingColour: { value: this.ringColours }, ...o.shade?.uniforms };
     const defines: Record<string, string> = o.shade ? { SHADED: "" } : {};
     const geometry = new THREE.PlaneGeometry(150, 112).rotateX(-Math.PI / 2);
     const material = new THREE.ShaderMaterial({
@@ -237,10 +239,11 @@ export class Turf {
     for (const l of this.lawns) l.update(dt, camera, px);
   }
 
-  /** In a match played by hand: shows who the user steers, and where his pass would go. */
+  /** In a match played by hand: shows who the user steers, and where his pass would go (red: he is offside). */
   mark(stage: Stage, dt: number) {
     const p = stage.pointer;
     this.t += dt;
+    this.ringColours[1].copy(p?.offside ? OFFSIDE : RINGS[1].colour);
     [p ? stage.agents[p.player] : null, p && p.mate >= 0 ? stage.agents[p.mate] : null].forEach((who, i) => {
       const { radius, power } = RINGS[i];
       if (who) this.rings[i].set(who.pos.x, who.pos.z, radius * (i ? 1 : 1 + 0.05 * Math.sin(this.t * 6)), power);

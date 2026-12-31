@@ -30,13 +30,12 @@ describe("what a rules object looks like", () => {
 });
 
 describe("what the match can keep", () => {
-  it.each([{}, { halfMinutes: 1 }, { halfMinutes: 10 }, { homePitch: "street" }])("accepts %j", (o) => {
+  it.each([{}, { halfMinutes: 1 }, { halfMinutes: 10 }, { homePitch: "street" }, { offside: false }, { goldenGoal: true }, { firstTo: 3 }])("accepts %j", (o) => {
     expect(playableRulesSchema.parse(rules(o))).toEqual(rules(o));
   });
 
   it.each([
     [{ format: "3v3" }, "format", /3v3 can't be played yet/], [{ format: "5v5" }, "format", /5v5 can't be played yet/],
-    [{ offside: true }, "offside", /Offside/], [{ goldenGoal: true }, "goldenGoal", /golden goal/], [{ firstTo: 1 }, "firstTo", /First to/],
   ])("refuses %j and says why", (o, rule, message) => {
     const r = playableRulesSchema.safeParse(rules(o));
     expect(r.error?.issues).toHaveLength(1);
@@ -45,14 +44,14 @@ describe("what the match can keep", () => {
   });
 
   it("names every rule that is in the way", () => {
-    expect(notPlayable(rules({ format: "3v3", offside: true, goldenGoal: true, firstTo: 5 }) as LeagueRules).map((x) => x.rule)).toEqual(["format", "offside", "goldenGoal", "firstTo"]);
+    expect(notPlayable(rules({ format: "3v3", offside: true, goldenGoal: true, firstTo: 5 }) as LeagueRules).map((x) => x.rule)).toEqual(["format"]);
   });
 
   it("is what both forms are checked with", () => {
     const leagueId = "3f2f6f0e-4c1c-4a52-9d6b-0d8a3a1f7c11";
     expect(createLeagueSchema.parse({ name: "  Friday friends ", rules: rules() }).name).toBe("Friday friends");
     expect(createLeagueSchema.safeParse({ name: "ab", rules: rules() }).success).toBe(false);
-    expect(createLeagueSchema.safeParse({ name: "Friday friends", rules: rules({ offside: true }) }).success).toBe(false);
+    expect(createLeagueSchema.safeParse({ name: "Friday friends", rules: rules({ format: "3v3" }) }).success).toBe(false);
     expect(changeRulesSchema.safeParse({ leagueId, rules: rules() }).success).toBe(true);
     expect(changeRulesSchema.safeParse({ leagueId, rules: rules({ format: "5v5" }) }).success).toBe(false);
     expect(changeRulesSchema.safeParse({ leagueId: "1", rules: rules() }).success).toBe(false);

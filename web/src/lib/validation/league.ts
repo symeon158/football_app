@@ -23,19 +23,15 @@ export const leagueRulesSchema = z.strictObject({
 });
 export type LeagueRules = z.infer<typeof leagueRulesSchema>;
 
-export const DEFAULT_RULES: LeagueRules = { format: "11v11", halfMinutes: 3, offside: false, goldenGoal: false, firstTo: 0, homePitch: "grass" };
+export const DEFAULT_RULES: LeagueRules = { format: "11v11", halfMinutes: 3, offside: true, goldenGoal: false, firstTo: 0, homePitch: "grass" };
 
 /**
- * The rules the match (lib/play) can't keep yet. Teams always have eleven players, there is no
- * offside, a match always lasts its full time, and a draw stays a draw. When the match learns one
- * of these, take its line out here and in private.assert_playable_rules.
+ * The rules the match (lib/play) can't keep yet: teams always have eleven players. When the match
+ * learns to play with fewer, take its line out here and in private.assert_playable_rules.
  */
 export function notPlayable(rules: LeagueRules): { rule: keyof LeagueRules; message: string }[] {
   const all: [boolean, keyof LeagueRules, string][] = [
     [rules.format !== "11v11", "format", `${rules.format} can't be played yet: every match is 11 against 11.`],
-    [rules.offside, "offside", "Offside can't be played yet: the match has no offside rule."],
-    [rules.goldenGoal, "goldenGoal", "A golden goal can't be played yet: there is no extra time."],
-    [rules.firstTo !== 0, "firstTo", "“First to” can't be played yet: a match always lasts its full time."],
   ];
   return all.filter(([broken]) => broken).map(([, rule, message]) => ({ rule, message }));
 }

@@ -16,11 +16,12 @@ import {
   type Agent, type Ball, type CameraMode, type KickKind, type Side, type SkillMove, type SoundCue, type Vec,
 } from "../match3d/director";
 import type { Pointer, Stage, Touch } from "../match3d/stage";
-import { arrival, flight, predict, roll, rolling, soon, TICK, type Point } from "./ball";
+import { arrival, flight, flightTo, predict, roll, rolling, soon, TICK, type Point } from "./ball";
 import { attackerFor, carry, choosePass, plan, press, restartBy } from "./brain";
 import { A, B, IDLE, SPRINT, X } from "./controls";
 import { Hands } from "./hands";
 import { finishSave, keepGoal, readCross, readTime } from "./keeper";
+import { beyond, cardFor, EXTRA, FREE_FROM, LAWS, offsideLine, type Booking, type Card, type Laws } from "./laws";
 import { ahead, clamp, Dice, dist, facingOf, len, mix, PI, unit, wrap } from "./maths";
 import { BOX, MATES, MINDS, noDeeds, other, skillOf, type Body, type Deeds, type Level, type Mind, type PlayTeam } from "./team";
 
@@ -50,9 +51,9 @@ const REPLAY = { before: 3.4, after: 0.5, speed: 0.45 };
 
 /** `by` and `mate`: the scorer and the man who set him up (index; −1 = nobody). */
 export type Goal = { side: Side; minute: number; name: string; assist: string | null; own: boolean; penalty: boolean; by: number; mate: number };
-/** What else is worth telling: a save, or a shot that went just wide or hit the woodwork. */
-export type Note = { minute: number; kind: "save" | "chance"; by: number; text: string };
-export type Stats = { shots: number; onTarget: number; passes: number; found: number; won: number; saves: number; corners: number; fouls: number; ball: number };
+/** What else is worth telling: a save, a shot that went just wide or hit the woodwork, a card. */
+export type Note = { minute: number; kind: "save" | "chance" | "yellow_card" | "red_card"; by: number; text: string };
+export type Stats = { shots: number; onTarget: number; passes: number; found: number; won: number; saves: number; corners: number; fouls: number; offsides: number; yellow: number; red: number; ball: number };
 
 export type RestartKind = "kickoff" | "throw" | "corner" | "goalkick" | "free" | "penalty";
 export type Restart = { kind: RestartKind; side: Side; spot: Vec; taker: number };
@@ -61,7 +62,8 @@ type Phase =
   | { kind: "line-up" }
   | { kind: "ceremony"; t: number }
   | { kind: "play" }
-  | { kind: "dead"; t: number; next: Omit<Restart, "taker"> }
+  | { kind: "dead"; t: number; next: Omit<Restart, "taker">; card: Booking | null }
+  | { kind: "card"; t: number; next: Omit<Restart, "taker">; card: Booking }
   | { kind: "restart"; t: number; r: Restart }
   | { kind: "goal"; t: number; side: Side; scorer: number; flag: Vec }
   | { kind: "replay"; at: number; end: number; side: Side; scorer: number }
@@ -75,6 +77,8 @@ export type GameOptions = {
   level: Level;
   /** Seconds of play in each half (match time: see PACE). */
   half: number;
+  /** Offside, golden goal, first to N (left out: `LAWS`). */
+  laws?: Laws;
   /** The computer plays the home side as well (tests). */
   auto?: boolean;
   /** A live match: the visitors have a user, too. Then `level` means nothing, and both sides' team-mates are equally good. */
@@ -90,10 +94,12 @@ export const PACE = 1.15;
 
 /** In a live match this long after losing the ball a team-mate helps to win it back (seconds); and the break ends by itself. */
 const HELP = 3.5, BREAK = 12;
+/** So long the referee holds a card up (seconds). */
+const SHOWN = 2.7;
 /** What the tactic does: metres further up the pitch, or further back. */
 const PUSH = { defensive: -4, balanced: 0, attacking: 4 } as const;
 
-const newStats = (): Stats => ({ shots: 0, onTarget: 0, passes: 0, found: 0, won: 0, saves: 0, corners: 0, fouls: 0, ball: 0 });
+const newStats = (): Stats => ({ shots: 0, onTarget: 0, passes: 0, found: 0, won: 0, saves: 0, corners: 0, fouls: 0, offsides: 0, yellow: 0, red: 0, ball: 0 });
 /** Numbers kept per player and tick for the replay of a goal. */
 const KEPT = 17, TAIL = 11, FRAMES = 60 * 6;
 
@@ -116,7 +122,8 @@ export class Game implements Stage {
   readonly goals: Goal[] = [];
   readonly notes: Note[] = [];
   readonly stats: Record<Side, Stats> = { home: newStats(), away: newStats() };
-  half: 1 | 2 = 1;
+  /** 3 = extra time, until the golden goal. */
+  half: 1 | 2 | 3 = 1;
   /** Steps played so far, seconds of the match so far, and seconds of the current half that count. */
   tick = 0;
   now = 0;
@@ -128,7 +135,7 @@ export class Game implements Stage {
   /** Whose screen this is: `me`, `mate`, `charging` … below are about this user. */
   readonly viewer: Side;
   /** What the last thing that happened was, for the screen. */
-  news: { id: number; text: string; sub: string | null; tone: "goal" | "good" | "plain" } = { id: 0, text: "", sub: null, tone: "plain" };
+  news: { id: number; text: string; sub: string | null; tone: "goal" | "good" | "plain"; card?: Card } = { id: 0, text: "", sub: null, tone: "plain" };
 
   /** The path of a free ball, and who of each side can get to it first (refreshed ten times a second). */
   path: Point[] = [];
@@ -138,6 +145,8 @@ export class Game implements Stage {
   /** Last player to touch the ball, and when he struck it. */
   last = 0;
   private struck = 0;
+  /** Who was offside when the ball was last played by a team-mate: he must not touch it. */
+  private readonly flagged = new Set<number>();
   private struckAt: Vec = { x: 0, z: 0 };
 
   private phase: Phase = { kind: "line-up" };
@@ -163,8 +172,13 @@ export class Game implements Stage {
   private readonly unseen: boolean;
   /** How much further up the pitch each side plays than usual (metres). */
   readonly push: Record<Side, number>;
+  readonly laws: Laws;
+  /** The outfield players of each side who are on the pitch. */
+  private men: Record<Side, Body[]> = { home: [], away: [] };
   private readonly film: Float32Array;
   private filmed = 0;
+  /** Where the last cut in the film is: a replay does not go back beyond it. */
+  private sceneFrom = 0;
   private readonly before = new Float64Array(23 * 3 + 3);
   private readonly after = new Float64Array(23 * 3 + 3);
   private blended = false;
@@ -177,26 +191,33 @@ export class Game implements Stage {
     this.viewer = o.viewer ?? "home";
     this.unseen = Boolean(o.unseen);
     this.film = new Float32Array(o.unseen ? 0 : FRAMES * (22 * KEPT + TAIL));
+    this.laws = o.laws ?? LAWS;
     this.minds = { home: MATES, away: o.two ? MATES : MINDS[o.level] };
     this.push = { home: PUSH[o.home.tactic ?? "balanced"], away: PUSH[o.away.tactic ?? "balanced"] };
     const agent = (side: Side, i: number, name: string, base: Vec): Agent => ({
       side, index: i, number: i + 1, name, isKeeper: i === 0, base, pos: { ...base }, vel: { x: 0, z: 0 }, facing: side === "home" ? 0 : PI,
-      dive: 0, celebrate: false, star: false, kick: 0, kickKind: "pass", aim: null, contactIn: 0, foot: -1, poke: 0, tackle: 0, skill: 0, fall: 0, catching: 0, reachY: 1.1,
+      dive: 0, celebrate: false, star: false, kick: 0, kickKind: "pass", aim: null, contactIn: 0, foot: -1, poke: 0, tackle: 0, skill: 0, fall: 0, catching: 0, reachY: 1.1, off: false, card: null,
       seed: ((i + 1) * 2.399 + (side === "home" ? 0 : 1.3)) % (PI * 2),
     });
     const team = (side: Side, t: PlayTeam) => t.cards.slice(0, 11).map((c, i): Body => ({
       i: (side === "home" ? 0 : 11) + i, side, dir: side === "home" ? 1 : -1, skill: skillOf(c),
       a: agent(side, i, c.name, basePosition(t.slots[i], side)), line: clamp((t.slots[i].y - 20) / 62, 0, 1),
       energy: 1, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 }, spot: { x: 0, z: 0 }, pace: 0, watch: false, job: null, from: -1, touchAt: 0, trap: null, quick: false, duelAt: 0, skillAt: 0, knock: 0, slowTill: 0,
-      thinkAt: 0, heading: { x: side === "home" ? 1 : -1, z: 0 }, waited: 0, goTill: 0, slide: null, save: null, did: noDeeds(),
+      thinkAt: 0, heading: { x: side === "home" ? 1 : -1, z: 0 }, waited: 0, goTill: 0, slide: null, save: null, away: false, card: null, out: false, did: noDeeds(),
     }));
     this.bodies = [...team("home", o.home), ...team("away", o.away)];
     this.agents = this.bodies.map((b) => b.a);
+    this.lineUp();
     this.referee = { ...agent("home", 1, "Referee", { x: 0, z: 0 }), index: 99, number: 0 };
     // Before the match: both teams side by side with the referee, facing the main stand.
     for (const { a, dir } of this.bodies) Object.assign(a, { pos: { x: -dir * (1.5 + a.index * 0.92), z: LINE_UP_Z }, facing: -PI / 2 });
     Object.assign(this.referee, { pos: { x: 0, z: LINE_UP_Z }, facing: -PI / 2 });
     this.ball.pos = { x: 0.32, z: LINE_UP_Z + 0.25 };
+  }
+
+  private lineUp() {
+    const men = (side: Side) => this.bodies.filter((b) => b.side === side && !b.a.isKeeper && !b.out);
+    this.men = { home: men("home"), away: men("away") };
   }
 
   /** The same two teams once more, from the line-up on (another level, another length, a new seed …). The 3D view stays as it is. */
@@ -208,6 +229,7 @@ export class Game implements Stage {
     Object.assign(referee, fresh.referee);
     Object.assign(ball, fresh.ball);
     Object.assign(this, fresh, { agents, bodies, referee, ball, cuts: cuts + 1, news: { ...fresh.news, id: news.id } });
+    this.lineUp();
   }
 
   /* ----------------------------------------------- what the 3D view reads */
@@ -227,14 +249,17 @@ export class Game implements Stage {
   }
   get hero() {
     const p = this.phase;
-    return p.kind === "goal" || p.kind === "replay" ? this.agents[p.scorer] : this.carrier();
+    return p.kind === "goal" || p.kind === "replay" ? this.agents[p.scorer] : p.kind === "card" ? this.agents[p.card.by] : this.carrier();
   }
   get party() {
     return this.phase.kind === "goal" ? this.phase.flag : null;
   }
+  get booked() {
+    return this.phase.kind === "card" ? this.phase.card.by : null;
+  }
   get pointer(): Pointer | null {
-    const k = this.phase.kind;
-    return !this.hands[this.viewer] || (k !== "play" && k !== "restart") ? null : { player: this.me, mate: this.mate };
+    const k = this.phase.kind, { mate } = this;
+    return !this.hands[this.viewer] || (k !== "play" && k !== "restart") ? null : { player: this.me, mate, offside: mate >= 0 && this.offside(this.bodies[mate]) };
   }
 
   /* -------------------------------------------------- what the page reads */
@@ -258,7 +283,7 @@ export class Game implements Stage {
     return this.phase.kind === "restart" ? this.phase.r : null;
   }
   get minute() {
-    return Math.min(45, Math.floor((this.played / this.half0) * 45)) + (this.half === 2 ? 45 : 0);
+    return Math.min(this.half === 3 ? 30 : 45, Math.floor((this.played / this.half0) * 45)) + (this.half - 1) * 45;
   }
   /** How far the shot or the long pass is charged (0–1), and which button. */
   get charging() {
@@ -289,7 +314,7 @@ export class Game implements Stage {
   }
   /** The minute for the record: the first one of a half is the 1st or the 46th. */
   private minuteOf() {
-    return Math.max(this.half === 2 ? 46 : 1, this.minute);
+    return Math.max((this.half - 1) * 45 + 1, this.minute);
   }
 
   /* --------------------------------------------- facts for the computer */
@@ -311,18 +336,27 @@ export class Game implements Stage {
   unread(side: Side): Vec | null {
     return this.ball.owner === null && this.bodies[this.last].side !== side && this.now - this.struck < this.minds[side].react ? this.struckAt : null;
   }
-  /** The side's outfield players. */
-  outfield(side: Side) {
-    return side === "home" ? this.bodies.slice(1, 11) : this.bodies.slice(12, 22);
+  /** The side's outfield players on the pitch. */
+  outfield(side: Side): readonly Body[] {
+    return this.men[side];
   }
   keeper(side: Side) {
     return this.bodies[side === "home" ? 0 : 11];
+  }
+  /** He must not get the ball from a team-mate where he is standing now. */
+  offside(b: Body, line = this.offsideAt(b.side)) {
+    return beyond(b, line);
+  }
+  /** How far forward this side may stand (see `offsideLine`); Infinity when nobody can be offside. */
+  offsideAt(side: Side) {
+    if (!this.laws.offside || (this.phase.kind === "restart" && FREE_FROM.includes(this.phase.r.kind))) return Infinity;
+    return offsideLine(this, side);
   }
   /** This player is moved by a user's hands right now. */
   byHand(b: Body) {
     return this.hands[b.side]?.me === b.i;
   }
-  nearest(list: Body[], p: Vec): Body | null {
+  nearest(list: readonly Body[], p: Vec): Body | null {
     let best: Body | null = null, bd = Infinity;
     for (const b of list) {
       const d = dist(b.a.pos, p);
@@ -364,12 +398,12 @@ export class Game implements Stage {
     if (this.phase.kind === "line-up") this.kickOffCeremony();
   }
 
-  /** On with it after the break; now the visitors kick off. */
+  /** On with it after the break; now the visitors kick off (and the home side in extra time). */
   secondHalf() {
     if (this.phase.kind !== "half") return;
-    this.half = 2;
+    this.half = this.half === 1 ? 2 : 3;
     this.played = 0;
-    this.place({ kind: "kickoff", side: "away", spot: { x: 0, z: 0 } });
+    this.place({ kind: "kickoff", side: this.half === 2 ? "away" : "home", spot: { x: 0, z: 0 } });
   }
 
   /** One tick with the input of the home user, and of the visitors' user if there is one (see `controls.ts`). */
@@ -401,7 +435,20 @@ export class Game implements Stage {
         this.runAll(0.5);
         this.landings();
         this.rollBall();
-        if (ph.t > 0.75) this.place(ph.next);
+        if (ph.t > 0.75) {
+          if (ph.card) this.book(ph.card, ph.next);
+          else this.place(ph.next);
+        }
+        break;
+      case "card":
+        ph.t += TICK;
+        this.letGo();
+        this.referee.card = ph.t > 0.45 && ph.t < SHOWN - 0.35 ? ph.card.card : null;
+        if (ph.t > SHOWN || (any && ph.t > 0.7)) {
+          this.referee.card = null;
+          if (ph.card.card === "red") this.sendOff(this.bodies[ph.card.by]);
+          this.place(ph.next);
+        }
         break;
       case "restart":
         this.restartStep(ph);
@@ -423,7 +470,7 @@ export class Game implements Stage {
         this.landings();
         break;
     }
-    this.moveReferee();
+    if (this.phase.kind !== "card") this.moveReferee();
     this.record();
   }
 
@@ -434,7 +481,7 @@ export class Game implements Stage {
   private agreed() {
     const { home, away } = this.hands;
     if (!home || !away) return (home ?? this.onlooker).tapped;
-    const waiting = this.phase.kind === "goal" || this.phase.kind === "replay" || this.phase.kind === "half";
+    const waiting = this.phase.kind === "goal" || this.phase.kind === "replay" || this.phase.kind === "half" || this.phase.kind === "card";
     for (const h of [home, away]) h.onward = waiting && (h.onward || h.tapped);
     return home.onward && away.onward;
   }
@@ -505,7 +552,9 @@ export class Game implements Stage {
       this.first[side] = null;
       if (b.owner !== null) continue;
       let best: { i: number; at: Point } | null = null;
-      for (const p of side === "home" ? this.bodies.slice(0, 11) : this.bodies.slice(11)) {
+      for (const p of [this.keeper(side), ...this.men[side]]) {
+        // (Who is offside leaves the ball alone, unless it was meant for him.)
+        if (this.flagged.has(p.i) && p.i !== this.receiver) continue;
         if (p.a.isKeeper && (b.shot || Math.abs(b.pos.x + p.dir * L) > 26)) continue;
         const at = this.earliest(p, p.i === this.receiver ? 1.3 : 1.0);
         if (at && (!best || at.t < best.at.t)) best = { i: p.i, at };
@@ -715,6 +764,9 @@ export class Game implements Stage {
     const penalty = this.phase.kind === "restart" && this.phase.r.kind === "penalty";
     this.shot = shot ? { by: by.i, penalty, read: this.now + (penalty ? 0 : readTime(this, this.keeper(other(by.side)))) } : null;
     for (const h of this.users()) h.queued = null;
+    this.flagged.clear();
+    const line = this.offsideAt(by.side);
+    for (const m of this.men[by.side]) if (m !== by && this.offside(m, line)) this.flagged.add(m.i);
     this.path = predict(b, 3.4);
     this.cues.push("kick");
     if (this.phase.kind === "restart") {
@@ -728,11 +780,12 @@ export class Game implements Stage {
     this.begin(from, kind, to.a.pos, windup ?? SWING[high ? "chip" : "pass"], () => {
       const b = this.ball, a = to.a;
       const err = this.dice.error() * (0.055 - 0.045 * from.skill.pass) * (1 + this.pressure(from) * 0.6) * (this.hands[from.side] ? 0.6 : this.mind(from).error);
+      const run = this.onward(to);
       let t = 0.6, at = { ...a.pos }, speed = 12;
       for (let i = 0; i < 4; i++) {
         // Where he will be when the ball gets there (he runs on for a moment, then comes to meet it).
-        const on = Math.min(t, 1.1) * 0.85;
-        at = { x: clamp(a.pos.x + a.vel.x * on, -L + 1.5, L - 1.5), z: clamp(a.pos.z + a.vel.z * on, -W + 2, W - 2) };
+        const on = to.away ? Math.min(t, 1.5) : Math.min(t, 1.1) * 0.85;
+        at = { x: clamp(a.pos.x + run.x * on, -L + 1.5, L - 1.5), z: clamp(a.pos.z + run.z * on, -W + 2, W - 2) };
         const d = dist(b.pos, at);
         if (high) t = 0.85 + d / 34;
         // (Softer towards the touchline, so that it stays on the pitch.)
@@ -747,6 +800,11 @@ export class Game implements Stage {
     });
   }
 
+  /** How a team-mate runs on when the ball is played to him. Who waits level with the defence starts now, into the space behind it. */
+  onward(m: Body): Vec {
+    return m.away ? { x: m.dir * Math.max(m.a.vel.x * m.dir, 0.7 * m.skill.sprint), z: m.a.vel.z } : m.a.vel;
+  }
+
   /** A ball in the air in front of goal, to be met with the head. */
   aerial = false;
   cross(from: Body, to: Body) {
@@ -757,7 +815,7 @@ export class Game implements Stage {
       const e = (1.1 - from.skill.pass) * 1.5 * (this.byHand(from) ? 0.7 : this.mind(from).error);
       at.x += this.dice.error() * e;
       at.z += this.dice.error() * e;
-      const t = clamp(dist(b.pos, at) / 17, 0.9, 1.7), f = flight(b, at, 1.9, t);
+      const t = clamp(dist(b.pos, at) / 17, 0.9, 1.7), f = flightTo(b, at, 1.9, t);
       this.strike(from, f.vel, f.vy);
       this.sendTo(from, to, t);
       this.aerial = true;
@@ -976,6 +1034,7 @@ export class Game implements Stage {
       const k = this.bodies[s.by];
       const near = b.held ? b.owner === s.by : dist(k.a.pos, b.pos) < (b.y > 1.2 ? 0.8 : 1.1) && b.y < 2.4;
       if (near && (b.owner === null || b.owner === s.by)) {
+        if (b.owner === null && this.caught(k)) return;
         s.go();
         return;
       }
@@ -1098,7 +1157,8 @@ export class Game implements Stage {
     }
     let best: Body | null = null, bg = Infinity;
     for (const p of this.bodies) {
-      if (p.a.fall > 0 || p.a.tackle > 0 || this.now < p.touchAt || (p.a.isKeeper && p.save)) continue;
+      if (p.out || p.a.fall > 0 || p.a.tackle > 0 || this.now < p.touchAt || (p.a.isKeeper && p.save)) continue;
+      if (this.flagged.has(p.i) && p.i !== this.receiver && !this.byHand(p)) continue; // offside, and he knows it
       const near = dist(p.a.pos, b.pos);
       if (near > 1.1) continue;
       if (b.shot) {
@@ -1189,7 +1249,7 @@ export class Game implements Stage {
       let bs = -9;
       for (const q of this.bodies) {
         const { pos, vel, fall, tackle, isKeeper } = q.a, d = dist({ x: pos.x + vel.x * left, z: pos.z + vel.z * left }, this.meeting);
-        if (isKeeper || fall > 0 || tackle > 0 || d > 1 || this.now < q.touchAt - left) continue;
+        if (q.out || isKeeper || (this.flagged.has(q.i) && q.i !== this.receiver) || fall > 0 || tackle > 0 || d > 1 || this.now < q.touchAt - left) continue;
         const s = 0.6 * q.skill.strength - d * 0.9 + (q.i === this.receiver ? 0.35 : 0) + this.dice.next() * 0.5;
         if (s > bs) [bs, this.leaper] = [s, q.i];
       }
@@ -1218,6 +1278,7 @@ export class Game implements Stage {
   private onChest(p: Body, near: number) {
     const b = this.ball;
     if (b.y > 1.7 || b.vy > 0.5 || near > 0.75 || p.a.isKeeper || this.swing) return false;
+    if (this.caught(p)) return true;
     this.aerial = false;
     Object.assign(b, { vel: { x: p.a.vel.x * 0.6, z: p.a.vel.z * 0.6 }, vy: -1.5 });
     this.last = p.i;
@@ -1228,6 +1289,8 @@ export class Game implements Stage {
 
   /** He brings the ball under control. */
   take(p: Body) {
+    if (this.caught(p)) return;
+    this.flagged.clear();
     const b = this.ball, prev = this.bodies[this.last], stolen = b.owner !== null;
     const hard = len(b.vel.x - p.a.vel.x, b.vel.z - p.a.vel.z);
     if (this.swing) this.bodies[this.swing.by].a.kick = 0; // too late: it is gone
@@ -1266,6 +1329,7 @@ export class Game implements Stage {
 
   /** The goalkeeper has it in his hands. */
   hold(k: Body) {
+    this.flagged.clear();
     Object.assign(this.ball, { owner: k.i, held: true, shot: false, vy: 0, vel: { x: 0, z: 0 }, netted: false });
     this.shot = null;
     this.receiver = -1;
@@ -1311,7 +1375,7 @@ export class Game implements Stage {
           // From behind, through the man's legs.
           s.hit = true;
           o.a.fall = FALL_TIME;
-          this.foul(b, o);
+          this.foul(b, o, true);
           return;
         }
         // Skipped over? A good dribbler in the middle of a skill move often is.
@@ -1322,6 +1386,7 @@ export class Game implements Stage {
         Object.assign(ball, { owner: null, vel: { x: (v.x - v.z * w) * speed, z: (v.z + v.x * w) * speed }, vy: 0.8, shot: false });
         if (o) o.touchAt = this.now + 0.5;
         this.last = b.i;
+        this.flagged.clear();
         this.possession = b.side;
         this.swing = null;
         this.receiver = -1;
@@ -1347,13 +1412,61 @@ export class Game implements Stage {
     return along > 0.2 && along < dist(from, ball) && Math.abs(x * u.z - z * u.x) < 0.38;
   }
 
-  private foul(by: Body, on: Body) {
+  private foul(by: Body, on: Body, behind = false) {
     this.stats[by.side].fouls++;
     const spot = { x: clamp(on.a.pos.x, -L + 1, L - 1), z: clamp(on.a.pos.z, -W + 1, W - 1) };
     const box = spot.x * on.dir > L - BOX.deep && Math.abs(spot.z) < BOX.half;
     this.cues.push("whistle");
     this.tell(box ? "Penalty!" : "Free kick", box ? `Foul on ${on.a.name}` : null, box && on.side === this.viewer ? "good" : "plain");
-    this.stop(box ? { kind: "penalty", side: on.side, spot: { x: on.dir * PITCH.penaltySpot, z: 0 } } : { kind: "free", side: on.side, spot });
+    const card = cardFor(this, by, on, behind, box, this.dice.next());
+    this.stop(box ? { kind: "penalty", side: on.side, spot: { x: on.dir * PITCH.penaltySpot, z: 0 } } : { kind: "free", side: on.side, spot }, card);
+  }
+
+  /** Offside: he was beyond the last defender when the ball was played to him, and now he touches it. */
+  private caught(p: Body) {
+    if (!this.flagged.has(p.i)) return false;
+    this.stats[p.side].offsides++;
+    this.cues.push("whistle");
+    this.tell("Offside", p.a.name, "plain");
+    this.stop({ kind: "free", side: other(p.side), spot: { x: clamp(p.a.pos.x, -L + 1, L - 1), z: clamp(p.a.pos.z, -W + 1, W - 1) } });
+    return true;
+  }
+
+  /** The referee calls the man over and shows him the card (behind a cut of the picture). */
+  private book(card: Booking, next: Omit<Restart, "taker">) {
+    const man = this.bodies[card.by], a = man.a, r = this.referee, red = card.card === "red";
+    this.stats[man.side][card.card]++;
+    man.card = card.card;
+    this.note(red ? "red_card" : "yellow_card", card.by, card.why);
+    this.tell(red ? "Red card" : "Yellow card", `${a.name} · ${card.why}`, "plain", card.card);
+    if (red) this.cues.push(man.side === this.viewer ? "groan" : "roar");
+    const at = { x: clamp(a.pos.x, -L + 5, L - 5), z: clamp(a.pos.z, -W + 5, W - 5) };
+    for (const p of this.bodies) {
+      this.calm(p);
+      p.spot = { ...p.a.pos };
+      // Nobody else in the way.
+      const x = p.a.pos.x - at.x, z = p.a.pos.z - at.z, d = len(x, z);
+      if (p !== man && !p.out && d < 5) p.a.pos = { x: at.x + (d > 0.1 ? x / d : 1) * 5, z: Math.min(at.z + (d > 0.1 ? z / d : 0) * 5, at.z - 1.5) };
+    }
+    Object.assign(a, { pos: { x: at.x + 0.72, z: at.z }, facing: PI });
+    Object.assign(r, { pos: { x: at.x - 0.72, z: at.z }, vel: { x: 0, z: 0 }, facing: 0 });
+    this.phase = { kind: "card", t: 0, next, card };
+    this.camera = "card";
+    this.cuts++;
+    this.remember();
+  }
+
+  /** He leaves the pitch, and a forward fills the gap if it is at the back. */
+  private sendOff(b: Body) {
+    b.out = true;
+    b.a.off = true;
+    this.lineUp();
+    b.a.pos = b.spot = { x: -b.dir * (8 + b.a.index), z: -W - 2.4 };
+    const help = [...this.men[b.side]].sort((p, q) => q.line - p.line || p.i - q.i)[0];
+    if (b.line < 0.5 && help && help.line > b.line + 0.2) {
+      help.line = b.line;
+      help.a.base = { ...b.a.base };
+    }
   }
 
   /* ------------------------------------------------------------ movement */
@@ -1362,6 +1475,7 @@ export class Game implements Stage {
   private runAll(effort: number) {
     const b = this.ball;
     for (const p of this.bodies) {
+      if (p.out) continue;
       const h = this.byHand(p) ? this.hands[p.side] : null;
       if (this.swing?.by === p.i) {
         this.stepIn(p, this.swing);
@@ -1445,7 +1559,7 @@ export class Game implements Stage {
     const all = this.bodies, b = this.ball;
     for (const p of all) {
       const a = p.a;
-      if (p.save) continue; // diving: see keeper.ts
+      if (p.save || p.out) continue; // (diving: see keeper.ts)
       if (a.tackle > 0 || a.fall > 0 || a.catching > 0) {
         const drag = a.tackle > TACKLE_TIME - SLIDE ? 1.5 : 6;
         a.vel.x *= 1 - TICK * drag;
@@ -1471,7 +1585,7 @@ export class Game implements Stage {
       if (s.a.fall < 0.3 && s.a.tackle < 0.3) continue;
       const f = ahead(s.a.facing), [back, front] = s.a.tackle > 0 ? [-0.5, 0.8] : [-0.5, 0.5];
       for (const p of all) {
-        if (p === s || p.save || p.a.fall > 0 || p.a.tackle > 0) continue;
+        if (p === s || p.out || p.save || p.a.fall > 0 || p.a.tackle > 0) continue;
         const x = p.a.pos.x - s.a.pos.x, z = p.a.pos.z - s.a.pos.z, on = clamp(x * f.x + z * f.z, back, front), dx = x - f.x * on, dz = z - f.z * on, d = len(dx, dz);
         if (d >= 0.45 || d < 1e-5) continue;
         p.a.pos.x += (dx / d) * (0.45 - d) * 0.3;
@@ -1481,7 +1595,7 @@ export class Game implements Stage {
     // Nobody runs through anybody: the stronger man gives way less.
     for (let i = 0; i < all.length; i++) {
       const p = all[i].a;
-      if (p.fall > 0 || p.tackle > 0 || all[i].save) continue;
+      if (p.fall > 0 || p.tackle > 0 || all[i].save || all[i].out) continue;
       for (let j = i + 1; j < all.length; j++) {
         const q = all[j].a;
         const dx = p.pos.x - q.pos.x, dz = p.pos.z - q.pos.z;
@@ -1555,20 +1669,36 @@ export class Game implements Stage {
 
   /** The whistle comes when time is up and nobody is about to score (but not much later). */
   private time() {
-    const late = this.played - this.half0;
+    const late = this.played - this.half0 * (this.half === 3 ? EXTRA : 1);
     if (late < 0) return;
     const hot = this.ball.shot || (this.ball.owner !== null && !this.ball.held && this.ball.pos.x * this.bodies[this.ball.owner].dir > 24);
     if (hot && late < 7) return;
+    const level = this.score.home === this.score.away;
+    this.whistleOff(this.half === 1 || (this.half === 2 && this.laws.golden && level) ? "half" : "over");
+  }
+  private whistleOff(kind: "half" | "over") {
     this.cues.push("whistle-long");
     this.swing = null;
     this.drop();
     this.receiver = -1;
-    for (const p of this.bodies) p.spot = { x: p.a.pos.x * 0.8, z: p.a.pos.z * 0.8 + 3 };
-    this.phase = this.half === 1 ? { kind: "half", t: 0 } : { kind: "over", t: 0 };
+    for (const p of this.bodies) if (!p.out) p.spot = { x: p.a.pos.x * 0.8, z: p.a.pos.z * 0.8 + 3 };
+    this.phase = { kind, t: 0 };
   }
 
-  private tell(text: string, sub: string | null, tone: Game["news"]["tone"]) {
-    this.news = { id: this.news.id + 1, text, sub, tone };
+  /** After a goal: the kick-off, unless it has decided the match. */
+  private goesOn(side: Side) {
+    const { home, away } = this.score, { first } = this.laws;
+    if (this.half !== 3 && (first === 0 || Math.max(home, away) < first)) return this.place({ kind: "kickoff", side: other(side), spot: { x: 0, z: 0 } });
+    for (const p of this.bodies) this.calm(p);
+    Object.assign(this.ball, restingBall({ x: 0, z: 0 }));
+    this.camera = "broadcast";
+    this.cuts++;
+    this.whistleOff("over");
+    this.remember();
+  }
+
+  private tell(text: string, sub: string | null, tone: Game["news"]["tone"], card?: Card) {
+    this.news = { id: this.news.id + 1, text, sub, tone, card };
   }
 
   private goal(side: Side) {
@@ -1599,6 +1729,7 @@ export class Game implements Stage {
     const hero = this.bodies[ph.scorer], d = hero.dir, run = ph.t > 0.7;
     if (run) this.camera = "celebrate";
     for (const p of this.bodies) {
+      if (p.out) continue;
       const a = p.a, ours = p.side === ph.side;
       p.watch = false;
       a.celebrate = ours && ph.t > 0.35 && ph.t < 3.1;
@@ -1613,9 +1744,9 @@ export class Game implements Stage {
     this.landings();
     this.rollBall();
     if (ph.t > 3.3 || (skip && ph.t > 0.8)) {
-      const end = this.filmed - Math.round((ph.t - REPLAY.after) * 60), start = Math.max(end - Math.round((REPLAY.before + REPLAY.after) * 60), this.filmed - FRAMES + 2, 0);
+      const end = this.filmed - Math.round((ph.t - REPLAY.after) * 60), start = Math.max(end - Math.round((REPLAY.before + REPLAY.after) * 60), this.filmed - FRAMES + 2, this.sceneFrom);
       for (const p of this.bodies) this.calm(p);
-      if (skip || end - start < 60) return this.place({ kind: "kickoff", side: other(ph.side), spot: { x: 0, z: 0 } });
+      if (skip || end - start < 60) return this.goesOn(ph.side);
       this.phase = { kind: "replay", at: start, end, side: ph.side, scorer: ph.scorer };
       this.camera = "replay";
       this.cuts++;
@@ -1626,8 +1757,9 @@ export class Game implements Stage {
 
   /* --------------------------------------------------------------- restarts */
 
-  private stop(next: Omit<Restart, "taker">) {
-    this.phase = { kind: "dead", t: 0, next };
+  private stop(next: Omit<Restart, "taker">, card: Booking | null = null) {
+    this.phase = { kind: "dead", t: 0, next, card };
+    this.flagged.clear();
     this.swing = null;
     this.drop();
     this.shot = null;
@@ -1649,6 +1781,7 @@ export class Game implements Stage {
     this.phase = { kind: "restart", t: 0, r: { ...next, taker } };
     this.camera = next.kind === "penalty" ? "penalty" : "broadcast";
     this.cuts++;
+    this.sceneFrom = this.filmed;
     for (const h of this.users()) this.control(h, next.side === h.side ? this.bodies[taker] : next.kind === "penalty" ? this.keeper(h.side) : (this.defender(h.side) ?? this.bodies[h.me]));
     if (next.kind === "kickoff") this.cues.push("whistle");
     this.remember();
@@ -1662,7 +1795,7 @@ export class Game implements Stage {
     this.first = { home: null, away: null };
     this.path = [];
     for (const p of this.bodies) this.calm(p);
-    const d = side === "home" ? 1 : -1, mates = this.outfield(side), taking = this.bodies.slice(side === "home" ? 0 : 11, side === "home" ? 11 : 22);
+    const d = side === "home" ? 1 : -1, mates = this.outfield(side), all = this.bodies.filter((p) => !p.out);
     let taker: Body;
     if (kind === "goalkick") taker = this.keeper(side);
     else if (kind === "penalty") taker = [...mates].sort((p, q) => q.skill.shot - p.skill.shot || p.i - q.i)[0];
@@ -1674,20 +1807,20 @@ export class Game implements Stage {
       taker = [...list].sort((p, q) => dist(home(p), spot) - dist(home(q), spot) || p.i - q.i)[0];
     }
     if (kind === "kickoff") {
-      for (const p of this.bodies) p.a.pos = { x: p.dir * Math.min(p.a.base.x * p.dir, -1.5), z: p.a.base.z };
+      for (const p of all) p.a.pos = { x: p.dir * Math.min(p.a.base.x * p.dir, -1.5), z: p.a.base.z };
       taker.a.pos = { x: -d * 0.55, z: 0 };
       const near = mates.filter((p) => p !== taker).sort((p, q) => q.line - p.line || p.i - q.i)[0];
       near.a.pos = { x: -d * 4, z: 6 };
     } else {
       plan(this);
-      for (const p of this.bodies) p.a.pos = { ...p.spot };
+      for (const p of all) p.a.pos = { ...p.spot };
       restartBy(this, kind, side, spot, taker);
       const run = kind === "penalty" ? 1.9 : kind === "goalkick" ? 0.75 : 0.5;
       if (kind === "throw") taker.a.pos = { x: spot.x, z: spot.z + Math.sign(spot.z) * 0.1 };
       else if (kind === "corner") taker.a.pos = { x: spot.x + d * 0.35, z: spot.z + Math.sign(spot.z) * 0.35 };
       else taker.a.pos = { x: spot.x - d * run, z: spot.z - (kind === "penalty" ? 0.4 * d : 0) };
     }
-    for (const p of this.bodies) {
+    for (const p of all) {
       p.spot = { ...p.a.pos };
       p.a.facing = facingOf(b.pos.x - p.a.pos.x, b.pos.z - p.a.pos.z);
       p.watch = true;
@@ -1698,7 +1831,7 @@ export class Game implements Stage {
     b.held = kind === "throw";
     this.last = taker.i;
     Object.assign(this.referee, { pos: { x: clamp(spot.x - d * 9, -L + 6, L - 6), z: clamp(spot.z * 0.6 - 7, -W + 5, W - 5) }, vel: { x: 0, z: 0 } });
-    return taking.indexOf(taker) + (side === "home" ? 0 : 11);
+    return taker.i;
   }
 
   private restartStep(ph: Extract<Phase, { kind: "restart" }>) {
@@ -1706,6 +1839,7 @@ export class Game implements Stage {
     const { r } = ph, taker = this.bodies[r.taker], h = this.hands[r.side];
     const inwards: Vec = r.kind === "throw" ? unit(taker.dir * 0.8, -r.spot.z) : r.kind === "kickoff" ? { x: -taker.dir, z: 0 } : { x: taker.dir, z: 0 };
     for (const p of this.bodies) {
+      if (p.out) continue;
       // The taker runs up to the ball; everybody else waits for it.
       if (this.swing?.by === p.i) this.stepIn(p, this.swing);
       else this.go(p, p.spot, p.pace);
@@ -1852,7 +1986,7 @@ export class Game implements Stage {
     ph.at += REPLAY.speed;
     if (!skip && ph.at < ph.end) return this.showFrame(ph.at);
     this.timeScale = 1;
-    this.place({ kind: "kickoff", side: other(ph.side), spot: { x: 0, z: 0 } });
+    this.goesOn(ph.side);
   }
 
   private remember() {

@@ -49,8 +49,8 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
       return <EmptyState icon={<Hourglass className="size-5" />} title="This match is being played right now" body="Check back in a minute for the result." />;
     }
     if (match.fixture) {
-      const { home, away, seed, minutes, level } = match.fixture;
-      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} counts={{ id: match.id, level }} />;
+      const { home, away, seed, minutes, level, laws } = match.fixture;
+      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} counts={{ id: match.id, level, laws }} />;
     }
     return (
       <LiveMatch

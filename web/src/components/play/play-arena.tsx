@@ -16,6 +16,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { TICK } from "@/lib/play/ball";
 import { A, IDLE, pack, Tape } from "@/lib/play/controls";
 import { Game, PACE } from "@/lib/play/game";
+import { LAWS, type Laws } from "@/lib/play/laws";
 import { gameOf, PLAY_VERSION, replay, type Fixture } from "@/lib/play/record";
 import { LENGTHS, type Level, type PlayTeam } from "@/lib/play/team";
 import { cn } from "@/lib/utils";
@@ -34,7 +35,7 @@ export type PlayArenaProps = {
   /** Real minutes a match takes; the user can choose another length before kick-off. */
   minutes: number;
   /** The match counts: its level and length are settled, and at full time the server checks what was played (`settle`) and pays. */
-  counts?: { id: string; level: Level };
+  counts?: { id: string; level: Level; laws?: Laws };
   settle?: (played: Played) => Promise<Settled>;
 };
 
@@ -52,12 +53,13 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
   const router = useRouter();
   const [level, setLevel] = useState<Level>("easy");
   const [length, setLength] = useState(minutes);
-  const options = (l: Level, m: number) => ({ level: l, away: away[l], half: m * 30 * PACE });
+  const [offside, setOffside] = useState(true);
+  const options = (l: Level, m: number) => ({ level: l, away: away[l], half: m * 30 * PACE, laws: { ...LAWS, offside } });
   // The match lives outside the picture: a rebuilt 3D view carries on where it was. One that counts
   // is written down (`tape`) and goes on where it was even after the page has been loaded again.
   const [{ game, tape, updated }] = useState(() => {
     if (!counts) return { game: new Game({ home, seed, ...options("easy", minutes) }), tape: null, updated: false };
-    const fixture: Fixture = { play: 1, seed, level: counts.level, minutes, home, away: away[counts.level] }, old = kept(counts.id);
+    const fixture: Fixture = { play: 1, seed, level: counts.level, minutes, home, away: away[counts.level], ...(counts.laws && { laws: counts.laws }) }, old = kept(counts.id);
     return old.tape ? { game: replay(fixture, old.tape), tape: old.tape, updated: false } : { game: gameOf(fixture), tape: new Tape(), updated: old.updated };
   });
   const [devices] = useState(() => new Devices(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys"));
@@ -123,11 +125,11 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
         setWipe((n) => n + 1);
       }
       if (game.news.id !== was.news) {
-        const { id, text, sub, tone } = game.news;
+        const { id, text, sub, tone, card } = game.news;
         was.news = id;
-        was.left = tone === "goal" ? 2.6 : 1.4;
+        was.left = tone === "goal" || card ? 2.6 : 1.4;
         was.goal = tone === "goal";
-        setNews({ id, text, sub, goal: tone === "goal" });
+        setNews({ id, text, sub, goal: tone === "goal", card });
       } else if (was.left > 0) {
         was.left = was.goal && game.state === "restart" ? 0 : was.left - delta; // (the celebration was skipped)
         if (was.left <= 0) setNews(null);
@@ -252,10 +254,10 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
 
         {live && !panel && scene.camera !== "kickoff" && (
           <>
-            {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} touch={device === "touch"} />}
+            {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} booked={scene.booked} touch={device === "touch"} />}
             {hint && <p className="pointer-events-none absolute inset-x-0 top-[14%] mx-auto w-fit max-w-[90%] rounded-md bg-slate-950/75 px-3 py-1 text-center text-xs font-bold text-white sm:text-sm">{hint}</p>}
             {device !== "touch" && scene.steering && <ButtonHints labels={labels} device={device} />}
-            {(scene.state === "goal" || scene.state === "replay") && <p className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/60 px-2 py-0.5 text-xs font-bold text-white">A: skip</p>}
+            {(scene.state === "goal" || scene.state === "replay" || scene.state === "card") && <p className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/60 px-2 py-0.5 text-xs font-bold text-white">A: skip</p>}
           </>
         )}
         <Banner news={panel ? null : news} />
@@ -291,6 +293,7 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
               <>
                 <Choice name="level" legend="Level" value={level} onChange={(v) => setLevel(v as Level)} options={LEVELS} />
                 <Choice name="length" legend="Length" value={String(length)} onChange={(v) => setLength(Number(v))} options={[...new Set([...LENGTHS, minutes])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: `${m} min` }))} />
+                <Choice name="offside" legend="Offside" value={offside ? "on" : "off"} onChange={(v) => setOffside(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
               </>
             )}
             <Help device={device} />
@@ -306,12 +309,13 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-3">
           <div role="dialog" aria-labelledby="panel-h" className={cn(PANEL, "max-h-full max-w-md space-y-3 bg-slate-950/95 motion-safe:animate-in motion-safe:zoom-in-95")}>
             <div className="text-center">
-              <h2 id="panel-h" className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">{paused ? "Paused" : half ? "Half-time" : "Full time"}</h2>
+              <h2 id="panel-h" className="text-xs font-semibold uppercase tracking-[0.2em] text-gold">{paused ? "Paused" : half ? (scene.half === 1 ? "Half-time" : "Extra time") : "Full time"}</h2>
               <p className="mt-1 flex items-center justify-center gap-3 text-sm font-bold sm:text-base">
                 <span className="min-w-0 flex-1 truncate text-right">{home.name}</span>
                 <span className="text-4xl font-black tabular-nums">{scene.home}–{scene.away}</span>
                 <span className="min-w-0 flex-1 truncate text-left">{away.normal.name}</span>
               </p>
+              {half && scene.half === 2 && <p className="mt-1 text-sm font-semibold text-gold">The next goal wins!</p>}
               {over && <p className="mt-1 text-lg font-black uppercase italic text-gold">{scene.home > scene.away ? "You win!" : scene.home < scene.away ? "You lose" : "A draw"}</p>}
             </div>
             {game.goals.length > 0 && (
@@ -329,7 +333,7 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
               ) : over ? (
                 <Button autoFocus className="flex-1 gap-2" onClick={again}><RotateCcw className="size-4" /> Play again</Button>
               ) : (
-                <Button autoFocus className="flex-1 gap-2" onClick={go}><Play className="size-4" /> {half && !paused ? "Second half" : "Go on"}</Button>
+                <Button autoFocus className="flex-1 gap-2" onClick={go}><Play className="size-4" /> {half && !paused ? (scene.half === 1 ? "Second half" : "Extra time") : "Go on"}</Button>
               )}
               <Link href="/matches" className={cn(buttonVariants({ variant: "outline" }), "flex-1")}>{over ? "Match Centre" : "Leave the match"}</Link>
             </div>

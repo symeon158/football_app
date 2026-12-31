@@ -47,6 +47,18 @@ export function flight(b: Ball, to: Vec, y: number, t: number): { vel: Vec; vy: 
   };
 }
 
+/** The same kick, corrected until the ball really is at that height and place then: `flight` is a little high over long distances. */
+export function flightTo(b: Ball, to: Vec, y: number, t: number): { vel: Vec; vy: number } {
+  const f = flight(b, to, y, t), n = Math.round(t / TICK);
+  for (let i = 0; i < 2; i++) {
+    const q: Ball = { ...b, pos: { ...b.pos }, vel: { ...f.vel }, vy: f.vy, owner: null, held: false };
+    for (let k = 0; k < n; k++) stepBall(q, TICK);
+    f.vel = { x: f.vel.x + (to.x - q.pos.x) / t, z: f.vel.z + (to.z - q.pos.z) / t };
+    f.vy += (y - q.y) / t;
+  }
+  return f;
+}
+
 /** Where the ball will be a moment (`t` seconds, well under one) from now. */
 export function soon(b: Ball, t: number): Vec {
   const v = len(b.vel.x, b.vel.z), slow = b.y > 0.2 || b.held ? 0 : BALL_PHYSICS.rollFriction + BALL_PHYSICS.rollDrag * v;

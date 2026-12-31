@@ -9,6 +9,7 @@ import type { Side } from "../match3d/director";
 import { TICK } from "./ball";
 import { Tape } from "./controls";
 import { Game, PACE } from "./game";
+import { LAWS, type Laws } from "./laws";
 import { clamp } from "./maths";
 import { other, type Body, type Level, type PlayTeam } from "./team";
 
@@ -17,17 +18,18 @@ import { other, type Body, type Level, type PlayTeam } from "./team";
  * with. The number is a fingerprint of how the match behaves; `record.test.ts` works it out and says
  * so when it has to be changed here.
  */
-export const PLAY_VERSION = "play-338670a6";
+export const PLAY_VERSION = "play-a0cd4b83";
 
 /** A match that has been arranged. Together with a tape (two in a live match, `two`) it is all there is to know about it. */
-export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam };
+export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws };
 
 export const isFixture = (s: unknown): s is Fixture => typeof s === "object" && s !== null && (s as Fixture).play === 1;
 
-export const gameOf = (f: Fixture, unseen = false) => new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, two: f.two, unseen });
+export const gameOf = (f: Fixture, unseen = false, viewer: Side = "home") =>
+  new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, laws: f.laws ?? LAWS, two: f.two, unseen, viewer });
 
 /** Nobody needs longer than this for it: goals, restarts and somebody who takes their time included (ticks). */
-export const longest = (f: Fixture) => Math.round((f.minutes * 4 + 4) * 60 * PACE / TICK);
+export const longest = (f: Fixture) => Math.round((f.minutes * (f.laws?.golden ? 5.4 : 4) + 4) * 60 * PACE / TICK);
 /** The time a tape took at least (seconds): nobody can play faster than the clock on the wall. */
 export const secondsOf = (tape: Tape) => (tape.ticks * TICK) / PACE;
 
@@ -41,7 +43,7 @@ export function replay(f: Fixture, tape: Tape, unseen = false, visitors = new Ta
 
 /* ------------------------------------------------------------ the report */
 
-export type PlayedStats = { possession: number; shots: number; shotsOnTarget: number; saves: number; passes: number; passesFound: number; won: number; corners: number; fouls: number };
+export type PlayedStats = { possession: number; shots: number; shotsOnTarget: number; saves: number; passes: number; passesFound: number; won: number; corners: number; fouls: number; offsides: number; yellowCards: number; redCards: number };
 export type PlayedRating = { side: Side; id: string | null; name: string; position: string; rating: number; goals: number; assists: number };
 export type Report = {
   score: Record<Side, number>;
@@ -65,21 +67,23 @@ export function reportOf(g: Game, f: Fixture): Report {
   };
   const after = (some: typeof goals) => `${some.filter((x) => x.side === "home").length}–${some.filter((x) => x.side === "away").length}`;
   const played = [
-    ...g.notes.slice(0, 200).map((x) => event(x.minute, x.kind, g.bodies[x.by].side, x.by, -1, x.kind === "save" ? null : x.text)),
+    ...g.notes.slice(0, 200).map((x) => event(x.minute, x.kind, g.bodies[x.by].side, x.by, -1, x.kind === "save" || x.kind === "yellow_card" ? null : x.text)),
     ...goals.map((x, i) => event(x.minute, "goal", x.side, x.by, x.mate, after(goals.slice(0, i + 1)) + (x.own ? " (own goal)" : x.penalty ? " (pen)" : ""))),
   ].sort((a, b) => a.minute - b.minute);
+  // (A match that was decided early may never have got to the break.)
+  const first = g.half === 1 ? 90 : 45;
   const events = [
     event(0, "kickoff", null, -1, -1, `${f.home.name} vs ${f.away.name}`),
-    ...played.filter((e) => e.minute <= 45),
-    event(45, "half_time", null, -1, -1, after(goals.filter((x) => x.minute <= 45))),
-    ...played.filter((e) => e.minute > 45),
-    event(90, "full_time", null, -1, -1, after(goals)),
+    ...played.filter((e) => e.minute <= first),
+    ...(g.half === 1 ? [] : [event(45, "half_time", null, -1, -1, after(goals.filter((x) => x.minute <= 45)))]),
+    ...played.filter((e) => e.minute > first),
+    event(Math.max(g.minute, played.at(-1)?.minute ?? 0), "full_time", null, -1, -1, after(goals)),
   ];
 
   const total = g.stats.home.ball + g.stats.away.ball || 1, share = Math.round((100 * g.stats.home.ball) / total);
   const stats = (side: Side): PlayedStats => {
     const s = g.stats[side];
-    return { possession: side === "home" ? share : 100 - share, shots: s.shots, shotsOnTarget: s.onTarget, saves: s.saves, passes: s.passes, passesFound: s.found, won: s.won, corners: s.corners, fouls: s.fouls };
+    return { possession: side === "home" ? share : 100 - share, shots: s.shots, shotsOnTarget: s.onTarget, saves: s.saves, passes: s.passes, passesFound: s.found, won: s.won, corners: s.corners, fouls: s.fouls, offsides: s.offsides, yellowCards: s.yellow, redCards: s.red };
   };
   const ratings = g.bodies.map((b): PlayedRating => ({
     side: b.side, id: cards[b.i].id ?? null, name: cards[b.i].name, position: cards[b.i].position ?? "", rating: markOf(b, g),
@@ -132,6 +136,7 @@ function markOf(b: Body, g: Game) {
   let r = 6.3 + goals + 0.7 * g.goals.filter((x) => x.mate === b.i).length - 0.8 * g.goals.filter((x) => x.by === b.i && x.own).length;
   r += 0.15 * Math.max(0, did.onTarget - goals) + 0.1 * did.won + 0.4 * did.saves;
   if (did.passes > 0) r += clamp((did.found / did.passes - 0.7) * 1.5, -0.5, 0.5) * Math.min(1, did.passes / 5);
+  if (b.card) r -= b.card === "red" ? 1.5 : 0.3;
   // The back row answers for what went in.
   if (b.a.isKeeper) r += against === 0 ? 0.7 : -0.25 * against;
   else if (b.line < 0.3) r += against === 0 ? 0.4 : -0.12 * against;

@@ -55,6 +55,10 @@ export type Agent = {
   catching: number;
   /** Height at which the goalkeeper meets the shot (metres). */
   reachY: number;
+  /** Sent off: no longer in the picture. */
+  off?: boolean;
+  /** The referee holds this card up. */
+  card?: "yellow" | "red" | null;
   /** Personal rhythm so 22 players never move in lock-step. */
   seed: number;
 };
@@ -90,9 +94,10 @@ const LOST: Record<string, string> = { "Pass intercepted": "Intercepted!", Tackl
 
 /**
  * "line-up": the teams side by side before the match; "kickoff": the first whistle, seen from the
- * centre circle; "penalty": from behind the taker (only in a match played by hand).
+ * centre circle; "penalty": from behind the taker, "card": the referee and the man he books (only in a
+ * match played by hand).
  */
-export type CameraMode = "broadcast" | "shot" | "celebrate" | "replay" | "line-up" | "kickoff" | "penalty";
+export type CameraMode = "broadcast" | "shot" | "celebrate" | "replay" | "line-up" | "kickoff" | "penalty" | "card";
 export type SoundCue = "kick" | "whistle" | "whistle-long" | "roar" | "groan" | "save" | "net" | "post";
 
 export const PITCH = { halfLength: 52.5, halfWidth: 34, goalHalf: 3.66, goalHeight: 2.44, penaltySpot: 41.5 } as const;

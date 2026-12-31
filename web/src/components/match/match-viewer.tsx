@@ -20,7 +20,7 @@ export type ViewerEvent = {
 /** What was counted differs: cards and expected goals in a managed match, passes and balls won in one played by hand. */
 const NUMBERS = [
   ["Possession", "possession", "%"], ["Shots", "shots", ""], ["On target", "shotsOnTarget", ""], ["Expected goals (xG)", "xg", ""], ["Passes", "passes", ""],
-  ["Passes that arrived", "passesFound", ""], ["Balls won", "won", ""], ["Saves", "saves", ""], ["Corners", "corners", ""], ["Fouls", "fouls", ""],
+  ["Passes that arrived", "passesFound", ""], ["Balls won", "won", ""], ["Saves", "saves", ""], ["Corners", "corners", ""], ["Fouls", "fouls", ""], ["Offsides", "offsides", ""],
   ["Yellow cards", "yellowCards", ""], ["Red cards", "redCards", ""],
 ] as const;
 type Stats = Partial<Record<(typeof NUMBERS)[number][1], number>>;

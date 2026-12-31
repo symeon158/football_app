@@ -72,8 +72,8 @@ export type Body = {
   readonly dir: 1 | -1;
   readonly a: Agent;
   readonly skill: Skill;
-  /** 0 = the back line … 1 = the forwards. */
-  readonly line: number;
+  /** 0 = the back line … 1 = the forwards. (Changes when somebody has to fill the place of a man sent off.) */
+  line: number;
   /** 1 = fresh … 0 = exhausted (sprinting costs, running rests). */
   energy: number;
   /** The velocity he wants, set afresh every tick. */
@@ -109,6 +109,11 @@ export type Body = {
   goTill: number;
   slide: { won: boolean; hit: boolean } | null;
   save: Save | null;
+  /** Wants the ball behind the defence: he waits level with it and goes when the pass is played. */
+  away: boolean;
+  /** The card he has been shown; and whether he is off the pitch for good. */
+  card: "yellow" | "red" | null;
+  out: boolean;
   did: Deeds;
 };
 

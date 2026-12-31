@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PITCH, type Side, type Slot } from "../match3d/director";
 import { A, B, IDLE, pack, SPRINT, Tape, X } from "./controls";
 import { Game, type GameOptions, type Restart } from "./game";
+import { LAWS } from "./laws";
 import { gameOf, replay, type Fixture } from "./record";
 import { other, type PlayTeam } from "./team";
 
@@ -67,7 +68,7 @@ describe.each(SIDES)("the user of the %s side", (side) => {
   });
 
   it("passes to a team-mate and then has him; the other user's man stays his own", () => {
-    const g = make(), me = alone(g, side, 45), mate = g.bodies[me.i - 1], foe = g.hands[other(side)]!;
+    const g = make({ laws: { ...LAWS, offside: false } }), me = alone(g, side, 45), mate = g.bodies[me.i - 1], foe = g.hands[other(side)]!;
     mate.a.pos = { x: me.a.pos.x + me.dir * 12, z: me.a.pos.z };
     const theirs = foe.me;
     for (let i = 0; i < 6; i++) only(g, side, pack(me.dir, 0, B));

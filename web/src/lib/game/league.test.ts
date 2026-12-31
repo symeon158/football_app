@@ -34,7 +34,8 @@ describe("the league's rules in a match", () => {
 
   it("are copied in at kick-off, with the length they ask for", () => {
     const f = withRules(old(6), rules);
-    expect(f).toEqual({ ...old(6), minutes: 2, rules });
+    expect(f).toEqual({ ...old(6), minutes: 2, laws: { offside: true, golden: false, first: 0 }, rules });
+    expect(withRules(old(), { ...rules, offside: false, goldenGoal: true, firstTo: 3 }).laws).toEqual({ offside: false, golden: true, first: 3 });
     expect(isFixture(stored(f))).toBe(true);
     expect(rulesOf(stored(f))).toEqual(rules);
     for (let halfMinutes = 1; halfMinutes <= 10; halfMinutes++) expect(withRules(old(), { ...rules, halfMinutes }).minutes).toBe(2 * halfMinutes);

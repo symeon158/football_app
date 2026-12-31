@@ -88,7 +88,7 @@ export function figure(squad: Squad, head: Head, solved: Skeleton, body: THREE.M
   return { root, skeleton };
 }
 
-export type Person = { agent: Agent; body: Footballer; root: THREE.Group; skeleton: PoseSkeleton; head: Head; size: number; detail: number; look: BodyControls; face: FaceControls };
+export type Person = { agent: Agent; body: Footballer; root: THREE.Group; skeleton: PoseSkeleton; head: Head; size: number; detail: number; /** Sent off. */ gone: boolean; look: BodyControls; face: FaceControls };
 
 /** Pixels per metre in the picture above which a person needs the full model, and the first simpler one: with all effects, and on weaker devices. */
 const DETAIL = { rich: [140, 46], plain: [330, 60] };
@@ -106,6 +106,8 @@ export class People {
   private readonly prints: Record<"home" | "away", THREE.CanvasTexture>;
   private readonly px: number;
   private shaded: boolean;
+  /** The card in the referee's hand. */
+  private readonly card: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
 
   constructor(
     private readonly squad: Squad,
@@ -139,7 +141,7 @@ export class People {
       for (const m of root.children) m.castShadow = m.receiveShadow = o.shadows;
       keep(skeleton);
       this.group.add(root);
-      this.persons.push({ agent, body, root, skeleton, head, size, detail: 0, look: material.userData as BodyControls, face: looks[0].userData as FaceControls });
+      this.persons.push({ agent, body, root, skeleton, head, size, detail: 0, gone: false, look: material.userData as BodyControls, face: looks[0].userData as FaceControls });
     };
     for (const side of ["home", "away"] as const)
       team(side).forEach((a, i) => add(a, a.isKeeper ? `${side}Keeper` : side, faces[side][i], prints[side], i));
@@ -154,6 +156,9 @@ export class People {
     this.blobs.frustumCulled = false;
     this.blobs.renderOrder = 1;
     this.group.add(this.blobs);
+    this.card = new THREE.Mesh(keep(new THREE.PlaneGeometry(0.1, 0.14)), keep(new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, toneMapped: false })));
+    this.card.visible = false;
+    this.group.add(this.card);
     this.around = { ball: stage.ball, onBall: false, arrivalIn: Infinity, cuts: 0, scene: "play", dejected: false };
   }
 
@@ -224,13 +229,14 @@ export class People {
       s.onBall = owner !== null && d.agents[owner] === a;
       s.arrivalIn = d.receiver >= 0 && d.agents[d.receiver] === a ? d.arrivalIn : Infinity;
       s.touch = touch && d.agents[touch.player] === a ? touch : null;
-      s.dejected = d.camera === "celebrate" && a.side !== d.possession && i < d.agents.length;
+      s.dejected = d.booked === i || (d.camera === "celebrate" && a.side !== d.possession && i < d.agents.length);
       p.body.step(dt, s, shown);
       // The faster somebody runs, the more the wind plays with the kit.
       const wind = Math.min(1, Math.hypot(a.vel.x, a.vel.z) / 8);
       p.look.flow.x += dt * (0.35 + wind * 0.9);
       p.look.flow.y += (0.0012 + wind * wind * 0.0095 - p.look.flow.y) * Math.min(1, dt * 5);
       if (!shown) return;
+      if (Boolean(a.off) !== p.gone) p.root.visible = !(p.gone = Boolean(a.off));
       p.root.position.set(p.body.root.x, 0, p.body.root.z);
       p.root.rotation.y = p.body.root.yaw;
       setFace(p.face, p.body.face);
@@ -242,7 +248,20 @@ export class People {
       if (Array.isArray(looks)) (looks[1].userData.sway as THREE.Vector3).fromArray(sway);
       if (this.blobs.visible) this.shadowsUnder(p, i);
     });
+    if (shown) this.holdCard();
     if (shown && this.blobs.visible) this.blobs.instanceMatrix.needsUpdate = true;
+  }
+
+  /** The card sits between his fingers, and turns towards the man it is for (and the camera behind him). */
+  private holdCard() {
+    const { card } = this, { referee } = this.stage;
+    card.visible = Boolean(referee.card);
+    if (!referee.card) return;
+    const p = this.persons[this.persons.length - 1], [x, y, z] = p.body.skeleton.position(B.handR);
+    p.root.updateMatrix();
+    card.position.set(x, y + 0.17, z).applyMatrix4(p.root.matrix);
+    card.rotation.y = p.body.root.yaw - 0.5;
+    card.material.color.set(referee.card === "red" ? "#e3182d" : "#ffd91a");
   }
 
   /** One soft shadow under each foot and one under the body; they fade as he leaves the ground. */
@@ -264,7 +283,7 @@ export class People {
 
   /** Clears the view from `eye` to `hero` (on his way to `goal`): opponents in between are left out of the picture. `null`: everybody back. */
   clearView(eye: THREE.Vector3 | null, hero?: Agent, goal?: Vec) {
-    for (const p of this.persons) p.root.visible = true;
+    for (const p of this.persons) p.root.visible = !p.gone;
     if (!eye || !hero || !goal) return;
     const between = (a: Vec, b: Vec, q: Vec) => {
       // Distance of q from the line a–b, and how far along it he stands (0–1).

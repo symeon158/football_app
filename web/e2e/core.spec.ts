@@ -320,7 +320,7 @@ test.describe("Football Legends — core journeys", () => {
     await op.goto("/leagues");
     await expect(op.getByRole("radio", { name: "3 v 3" })).toBeDisabled();
     await expect(op.getByRole("radio", { name: "11 v 11" })).toBeChecked();
-    await expect(op.getByText("Offside can't be played yet")).toBeVisible();
+    await expect(op.getByRole("group", { name: "Offside" }).getByRole("checkbox")).toBeChecked();
     await op.getByLabel("Name").fill("Friday friends");
     await op.getByRole("button", { name: "Create league" }).click();
     await op.waitForURL(/\/leagues\/[0-9a-f-]{36}$/);
@@ -328,9 +328,12 @@ test.describe("Football Legends — core journeys", () => {
     // (Next keeps the page before this one, with the same fields, hidden in the background.)
     await op.getByRole("combobox", { name: "Minutes in each half" }).selectOption("2");
     await op.locator("label:has(input[value=street])").filter({ visible: true }).click();
+    await op.getByRole("combobox", { name: "First to this many goals" }).selectOption("4");
+    await op.getByRole("group", { name: "Golden goal" }).getByRole("checkbox").check();
     await op.getByRole("button", { name: "Save rules" }).click();
     await expect(op.getByText("Rules saved.")).toBeVisible();
     await expect(rules(op).getByText("2 × 2 min")).toBeVisible();
+    await expect(rules(op).getByText("4 goals")).toBeVisible();
 
     // Nobody sees it without an invitation.
     await page.goto(path);

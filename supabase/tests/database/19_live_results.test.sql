@@ -93,7 +93,7 @@ select is((select count(*)::int from public.matches where live_id = (select extr
 
 -- ------------------------------------------------- paid as often as any match against a friend
 do $$ begin for i in 1..5 loop perform pg_temp.play((select room from t), 1, 0); end loop; end $$;
-select is((select array_agg(n order by u) from (select user_id u, count(*) filter (where rewarded)::int n from public.matches where live_id is not null group by 1) x), array[5, 5], 'five a day against the same friend are paid, for both');
+select is((select array_agg(n order by u) from (select user_id u, count(*) filter (where rewarded)::int n from public.matches where live_id is not null and user_id in (pg_temp.who(1), pg_temp.who(2)) group by 1) x), array[5, 5], 'five a day against the same friend are paid, for both');
 
 -- ---------------------------------------------------------------- in a league
 set local role authenticated;

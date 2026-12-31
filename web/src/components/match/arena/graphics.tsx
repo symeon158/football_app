@@ -42,17 +42,24 @@ export function Waiting({ status, onRetry, onFail, className }: { status: ShowSt
 }
 
 /** Teams, score and clock in the corner. */
-export function ScoreGraphic({ teams, score, clock, className }: { teams: Teams; score: { home: number; away: number }; clock: string; className?: string }) {
+/** One red mark for every man a side is short. */
+function Reds({ n = 0 }: { n?: number }) {
+  return Array.from({ length: n }, (_, i) => <i key={i} className="h-3 w-1.5 rounded-[1px] bg-red-600" />);
+}
+
+export function ScoreGraphic({ teams, score, clock, className }: { teams: Teams; score: { home: number; away: number; homeReds?: number; awayReds?: number }; clock: string; className?: string }) {
   return (
     <div className={cn("pointer-events-none absolute left-2 top-2 flex items-stretch overflow-hidden rounded-md text-[11px] font-bold uppercase text-white shadow-lg sm:left-3 sm:top-3 sm:text-sm", className)} aria-hidden>
       <span className="flex items-center gap-1.5 bg-slate-950/85 px-2 py-1">
         <i className="h-3 w-1 rounded-sm" style={{ background: teams.homeColor }} />
         {code(teams.homeTeam)}
+        <Reds n={score.homeReds} />
       </span>
       <span key={`${score.home}-${score.away}`} className="bg-white px-2 py-1 tabular-nums text-slate-900 motion-safe:animate-in motion-safe:fade-in">
         {score.home}–{score.away}
       </span>
       <span className="flex items-center gap-1.5 bg-slate-950/85 px-2 py-1">
+        <Reds n={score.awayReds} />
         {code(teams.awayTeam)}
         <i className="h-3 w-1 rounded-sm" style={{ background: teams.awayColor }} />
       </span>
@@ -114,13 +121,18 @@ export function ReplaySign() {
   );
 }
 
-export type Headline = { id: number; text: string; sub: string | null; goal: boolean };
+export type Headline = { id: number; text: string; sub: string | null; goal: boolean; card?: "yellow" | "red" };
+
+/** A little card. */
+export function CardSign({ card, className }: { card: "yellow" | "red"; className?: string }) {
+  return <i className={cn("inline-block h-[1.1em] w-[0.75em] shrink-0 rounded-[0.12em]", card === "red" ? "bg-red-600" : "bg-yellow-400", className)} />;
+}
 
 /** What has just happened. A goal is announced at the bottom, from the first moment to the last: above it is the scorer's face. */
 export function Banner({ news }: { news: Headline | null }) {
   if (!news) return null;
   return (
-    <div className={cn("pointer-events-none absolute inset-x-0 flex flex-col items-center gap-2", news.goal ? "bottom-[6%]" : "top-[28%]")}>
+    <div className={cn("pointer-events-none absolute inset-x-0 flex flex-col items-center gap-2", news.goal || news.card ? "bottom-[6%]" : "top-[28%]")}>
       <span
         key={news.id}
         className={
@@ -129,6 +141,7 @@ export function Banner({ news }: { news: Headline | null }) {
             : "rounded-xl bg-black/65 px-6 py-1.5 text-2xl font-black uppercase italic tracking-widest text-white motion-safe:animate-in motion-safe:zoom-in-75 sm:text-4xl"
         }
       >
+        {news.card && <CardSign card={news.card} className="mr-3 translate-y-[0.15em]" />}
         {news.text}
       </span>
       {news.sub && (

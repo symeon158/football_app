@@ -11,6 +11,7 @@
  *
  * World: x along the length (−52.5 … 52.5, home attacks +x), z across (−34 … 34), metres.
  */
+import { PITCH, type Pitch } from "./pitch";
 
 export type Side = "home" | "away";
 export type Vec = { x: number; z: number };
@@ -98,13 +99,13 @@ const LOST: Record<string, string> = { "Pass intercepted": "Intercepted!", Tackl
  * match played by hand).
  */
 export type CameraMode = "broadcast" | "shot" | "celebrate" | "replay" | "line-up" | "kickoff" | "penalty" | "card";
-export type SoundCue = "kick" | "whistle" | "whistle-long" | "roar" | "groan" | "save" | "net" | "post";
+export type SoundCue = "kick" | "whistle" | "whistle-long" | "roar" | "groan" | "save" | "net" | "post" | "wall";
 
-export const PITCH = { halfLength: 52.5, halfWidth: 34, goalHalf: 3.66, goalHeight: 2.44, penaltySpot: 41.5 } as const;
+export { PITCH };
 export const BALL_REST = 0.11;
 const BALL_RADIUS = 0.11;
 /** Ball physics (SI units). */
-export const BALL_PHYSICS = { gravity: 9.81, airDrag: 0.05, rollFriction: 1.8, rollDrag: 0.3, bounce: 0.45, grip: 0.82, goalDepth: 2.0, boards: 4.6 } as const;
+export const BALL_PHYSICS = { gravity: 9.81, airDrag: 0.05, rollFriction: 1.8, rollDrag: 0.3, bounce: 0.45, grip: 0.82, boards: 4.6, wall: 0.62, fence: 0.4, wallHeight: 1.1 } as const;
 /** Follow-through after the ball is struck (seconds). */
 export const KICK_TIME = 0.32;
 /** A sliding tackle: the slide itself, then getting back up. */
@@ -144,10 +145,10 @@ const unit = (x: number, z: number): Vec => {
 };
 
 /** Formation spot on the pitch (kick-off shape), mirrored for the away side. */
-export function basePosition(slot: Slot, side: Side): Vec {
+export function basePosition(slot: Slot, side: Side, pitch: Pitch = PITCH): Vec {
   const depth = slot.y / 100; // 0 = own goal … 1 = opponent goal
-  const x = -PITCH.halfLength + 3 + depth * 49; // keeper ≈ −46.5, striker ≈ −8
-  const z = ((slot.x - 50) / 50) * (PITCH.halfWidth - 6);
+  const x = -pitch.halfLength + 3 + depth * (pitch.halfLength - 3.5); // keeper ≈ −46.5, striker ≈ −8
+  const z = ((slot.x - 50) / 50) * (pitch.halfWidth - 6);
   return side === "home" ? { x, z } : { x: -x, z: -z };
 }
 
@@ -169,10 +170,11 @@ export const restingBall = (pos: Vec, owner: number | null = null): Ball => ({
 
 /**
  * Advances the ball by `dt` seconds with physics only — nothing else ever moves it. A ball in the
- * goalkeeper's hands goes where the hands go (handled by the director).
+ * goalkeeper's hands goes where the hands go (handled by the director). Returns true when it came off
+ * the boards of a small pitch.
  */
-export function stepBall(b: Ball, dt: number) {
-  if (b.held || dt <= 0) return;
+export function stepBall(b: Ball, dt: number, pitch: Pitch = PITCH): boolean {
+  if (b.held || dt <= 0) return false;
   const P = BALL_PHYSICS;
   const px = b.pos.x, pz = b.pos.z;
   const airborne = b.y > BALL_REST + 1e-4 || b.vy > 0;
@@ -203,12 +205,12 @@ export function stepBall(b: Ball, dt: number) {
     b.pos.z += b.vel.z * dt;
   }
   // The goal mouth: in between the posts and under the bar, the net holds it.
-  const L = PITCH.halfLength, G = PITCH.goalHalf, H = PITCH.goalHeight;
+  const L = pitch.halfLength, W = pitch.halfWidth, G = pitch.goalHalf, H = pitch.goalHeight;
   const ax = Math.abs(b.pos.x), s = Math.sign(b.pos.x) || 1;
   if (!b.netted && Math.abs(px) <= L && ax > L && Math.abs(b.pos.z) < G && b.y < H) b.netted = true;
   if (b.netted) {
-    if (ax > L + P.goalDepth) {
-      b.pos.x = s * (L + P.goalDepth);
+    if (ax > L + pitch.goalDepth) {
+      b.pos.x = s * (L + pitch.goalDepth);
       b.vel.x *= -0.1;
       b.vel.z *= 0.5;
       b.vy *= 0.5;
@@ -226,16 +228,40 @@ export function stepBall(b: Ball, dt: number) {
       b.vy = -Math.abs(b.vy) * 0.2;
     }
   }
+  let off = false;
+  if (pitch.cage && !b.netted) {
+    // Boards along the lines, a fence above them: whatever comes there comes back.
+    const back = b.y < P.wallHeight ? P.wall : P.fence;
+    if (Math.abs(b.pos.x) > L - BALL_RADIUS && !(Math.abs(b.pos.z) < G && b.y < H)) {
+      const side = Math.sign(b.pos.x);
+      b.pos.x = side * (L - BALL_RADIUS);
+      if (b.vel.x * side > 0) {
+        off = true;
+        b.vel.x *= -back;
+        b.vel.z *= 0.9;
+      }
+    }
+    if (Math.abs(b.pos.z) > W - BALL_RADIUS) {
+      const side = Math.sign(b.pos.z);
+      b.pos.z = side * (W - BALL_RADIUS);
+      if (b.vel.z * side > 0) {
+        off = true;
+        b.vel.z *= -back;
+        b.vel.x *= 0.9;
+      }
+    }
+  }
   // The advertising boards stop anything that goes out.
   if (Math.abs(b.pos.x) > L + P.boards) {
     b.pos.x = Math.sign(b.pos.x) * (L + P.boards);
     b.vel.x *= -0.3;
   }
-  if (Math.abs(b.pos.z) > PITCH.halfWidth + P.boards) {
-    b.pos.z = Math.sign(b.pos.z) * (PITCH.halfWidth + P.boards);
+  if (Math.abs(b.pos.z) > W + P.boards) {
+    b.pos.z = Math.sign(b.pos.z) * (W + P.boards);
     b.vel.z *= -0.3;
   }
   b.spin += len(b.pos.x - px, b.pos.z - pz) / BALL_RADIUS;
+  return off;
 }
 
 /** Distance a rolling ball travels while slowing from `v0` to `v1` (grass friction + drag). */
@@ -288,6 +314,7 @@ export type Focus = { side: Side; player?: string; mate?: string; defender?: str
 const T = { penaltyWalk: 1.0, touches: 0.4, sinkGoal: 0.45, sinkOther: 0.65, blocked: 0.8, celebrate: 2.2, celebrateEnd: 2.6, reset: 1.2, whistle: 3.1, kickoff: 3.7 };
 
 export class Director {
+  readonly pitch = PITCH;
   agents: Agent[] = [];
   /** The referee: follows the play, never touches the ball. */
   readonly referee: Agent;

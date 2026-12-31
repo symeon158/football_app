@@ -49,8 +49,8 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
       return <EmptyState icon={<Hourglass className="size-5" />} title="This match is being played right now" body="Check back in a minute for the result." />;
     }
     if (match.fixture) {
-      const { home, away, seed, minutes, level, laws } = match.fixture;
-      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} counts={{ id: match.id, level, laws }} />;
+      const { home, away, seed, minutes, level, laws, format } = match.fixture;
+      return <PlayMatch home={home} away={{ easy: away, normal: away, hard: away }} seed={seed} minutes={minutes} counts={{ id: match.id, level, laws, format }} />;
     }
     return (
       <LiveMatch
@@ -97,13 +97,14 @@ async function MatchContent({ params, searchParams }: Pick<PageProps<"/matches/[
         <span className="capitalize">
           {match.live_id ? `Live match against ${defending ? challenger : (opponentUsername ?? "a friend")}` : defending ? `Challenge from ${challenger}` : opponentUsername ? `Challenge vs ${opponentUsername}` : match.difficulty} · {match.tactic}
         </span>
+        {!match.rules && match.fixture?.format && <span>{formatLabel(match.fixture.format)}</span>}
         {match.rules && (
           <span>
             {match.league ? <Link href={`/leagues/${match.league.id}`} className="text-primary hover:underline">{match.league.name}</Link> : "League match"}
             {" "}· {formatLabel(match.rules.format)} · 2 × {match.rules.halfMinutes} min · {PITCH_LABELS[match.rules.homePitch]} pitch
           </span>
         )}
-        <span>{match.stats.homeFormation} vs {match.stats.awayFormation}</span>
+        {!match.fixture?.format && <span>{match.stats.homeFormation} vs {match.stats.awayFormation}</span>}
         {defending ? (
           <span>Their rating {match.stats.homeOverall} · your club {match.opponent_rating}</span>
         ) : (

@@ -32,8 +32,9 @@ export class Hands {
   onward = false;
   readonly foe: Side;
 
-  constructor(readonly side: Side) {
-    this.me = side === "home" ? 0 : 11;
+  /** `first`: the index of this side's first man. */
+  constructor(readonly side: Side, first: number) {
+    this.me = first;
     this.foe = other(side);
   }
 

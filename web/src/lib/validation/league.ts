@@ -1,15 +1,16 @@
 import { z } from "zod";
 
+import type { Format } from "@/lib/match3d/pitch";
+
 /**
- * House rules of a league. The forms and the server actions share this file; the database checks
- * the same things once more and has the last word (private.assert_playable_rules).
+ * House rules of a league: the match can keep all of them. The forms and the server actions share this
+ * file; the database checks the same things once more and has the last word (private.assert_playable_rules).
  */
-export const LEAGUE_FORMATS = ["3v3", "5v5", "11v11"] as const;
+export const LEAGUE_FORMATS = ["3v3", "5v5", "11v11"] as const satisfies Format[];
 export const HOME_PITCHES = ["grass", "street"] as const;
 export const HALF_MINUTES = { min: 1, max: 10 } as const;
 export const FIRST_TO = { min: 0, max: 20 } as const;
 
-/** What a rules object looks like, whether the match can already be played that way or not. */
 export const leagueRulesSchema = z.strictObject({
   format: z.enum(LEAGUE_FORMATS, "Choose 3v3, 5v5 or 11v11."),
   /** Real minutes in each half. */
@@ -25,27 +26,12 @@ export type LeagueRules = z.infer<typeof leagueRulesSchema>;
 
 export const DEFAULT_RULES: LeagueRules = { format: "11v11", halfMinutes: 3, offside: true, goldenGoal: false, firstTo: 0, homePitch: "grass" };
 
-/**
- * The rules the match (lib/play) can't keep yet: teams always have eleven players. When the match
- * learns to play with fewer, take its line out here and in private.assert_playable_rules.
- */
-export function notPlayable(rules: LeagueRules): { rule: keyof LeagueRules; message: string }[] {
-  const all: [boolean, keyof LeagueRules, string][] = [
-    [rules.format !== "11v11", "format", `${rules.format} can't be played yet: every match is 11 against 11.`],
-  ];
-  return all.filter(([broken]) => broken).map(([, rule, message]) => ({ rule, message }));
-}
-
-/** Rules a league may really have: the right shape, and only what the match can keep. */
-export const playableRulesSchema = leagueRulesSchema.superRefine((rules, ctx) => {
-  for (const { rule, message } of notPlayable(rules)) ctx.addIssue({ code: "custom", path: [rule], message });
-});
 
 /** Must match the CHECK constraint on leagues.name. */
 export const leagueNameSchema = z.string().trim().min(3, "Use at least 3 characters.").max(30, "Use at most 30 characters.");
 
-export const createLeagueSchema = z.object({ name: leagueNameSchema, rules: playableRulesSchema });
-export const changeRulesSchema = z.object({ leagueId: z.uuid(), rules: playableRulesSchema });
+export const createLeagueSchema = z.object({ name: leagueNameSchema, rules: leagueRulesSchema });
+export const changeRulesSchema = z.object({ leagueId: z.uuid(), rules: leagueRulesSchema });
 
-export const formatLabel = (f: LeagueRules["format"]) => f.replace("v", " v ");
+export const formatLabel = (f: Format) => f.replace("v", " v ");
 export const PITCH_LABELS: Record<LeagueRules["homePitch"], string> = { grass: "Grass", street: "Street" };

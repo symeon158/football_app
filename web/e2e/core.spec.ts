@@ -212,6 +212,11 @@ test.describe("Football Legends — core journeys", () => {
     await page.goto("/matches/play?minutes=0.3"); // the shortest of matches
     const match = page.getByRole("region", { name: "Match", exact: true });
     const state = (name: string) => expect(match).toHaveAttribute("data-state", name, { timeout: 90_000 });
+    await expect(match.getByRole("button", { name: "Kick off" })).toBeEnabled({ timeout: 90_000 });
+    // Another number of players: another pitch is built, and the keyboard is still where it was.
+    await match.locator("label:has(input[value='3v3'])").click();
+    await expect(match.getByRole("radio", { name: "3 v 3" })).toBeFocused();
+    await expect(match.getByRole("group", { name: "Offside" }).getByRole("radio", { name: "Off" })).toBeChecked();
     await match.getByRole("button", { name: "Kick off" }).click({ timeout: 90_000 }); // the stadium is ready
     await state("ceremony");
     await state("restart");
@@ -316,11 +321,12 @@ test.describe("Football Legends — core journeys", () => {
     const { username: owner } = await signUp(op, "own");
     const { username: me } = await signUp(page, "mem");
 
-    // The owner makes the league; what the match can't do yet can't be chosen.
+    // The owner makes the league: five against five, where nobody is offside unless they want it.
     await op.goto("/leagues");
-    await expect(op.getByRole("radio", { name: "3 v 3" })).toBeDisabled();
     await expect(op.getByRole("radio", { name: "11 v 11" })).toBeChecked();
     await expect(op.getByRole("group", { name: "Offside" }).getByRole("checkbox")).toBeChecked();
+    await op.locator("label:has(input[value='5v5'])").click();
+    await expect(op.getByRole("group", { name: "Offside" }).getByRole("checkbox")).not.toBeChecked();
     await op.getByLabel("Name").fill("Friday friends");
     await op.getByRole("button", { name: "Create league" }).click();
     await op.waitForURL(/\/leagues\/[0-9a-f-]{36}$/);
@@ -333,6 +339,7 @@ test.describe("Football Legends — core journeys", () => {
     await op.getByRole("button", { name: "Save rules" }).click();
     await expect(op.getByText("Rules saved.")).toBeVisible();
     await expect(rules(op).getByText("2 × 2 min")).toBeVisible();
+    await expect(rules(op).getByText("5 v 5")).toBeVisible();
     await expect(rules(op).getByText("4 goals")).toBeVisible();
 
     // Nobody sees it without an invitation.
@@ -354,7 +361,7 @@ test.describe("Football Legends — core journeys", () => {
     await page.getByRole("button", { name: /^Challenge / }).click();
     await page.waitForURL(/\/matches\/[0-9a-f-]{36}$/);
     const id = new URL(page.url()).pathname.split("/").at(-1)!, match = page.getByRole("region", { name: "Match", exact: true });
-    await expect(match.getByText(/4 minutes/)).toBeVisible({ timeout: 90_000 });
+    await expect(match.getByText(/5 v 5 · 4 minutes/)).toBeVisible({ timeout: 90_000 });
     await match.getByRole("button", { name: "Kick off" }).click({ timeout: 90_000 });
     await expect(match).toHaveAttribute("data-state", "restart", { timeout: 90_000 });
     await page.keyboard.press("p");
@@ -372,7 +379,7 @@ test.describe("Football Legends — core journeys", () => {
     const result = match.getByRole("dialog", { name: "Full time" });
     await expect(result.getByText(/^\+\d+ XP$/)).toBeVisible({ timeout: 90_000 });
     await result.getByRole("button", { name: "Match report" }).click();
-    await expect(page.getByLabel("Match details").getByText(/11 v 11 · 2 × 2 min · Street pitch/)).toBeVisible();
+    await expect(page.getByLabel("Match details").getByText(/5 v 5 · 2 × 2 min · Street pitch/)).toBeVisible();
 
     // The result is in the table, for both; a second home match would be an extra.
     const [home, away] = (await page.getByLabel("Scoreboard").getByText(/^\d+ – \d+$/).first().innerText()).split(" – ").map(Number);

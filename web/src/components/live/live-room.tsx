@@ -13,6 +13,7 @@ import type { Way } from "@/lib/live/link";
 import { Room, type Ending, type RoomState } from "@/lib/live/room";
 import { Voice, type VoiceView } from "@/lib/live/voice";
 import { cn } from "@/lib/utils";
+import { formatLabel } from "@/lib/validation/league";
 
 import { ChatPanel, type Line, type Talk } from "./chat";
 
@@ -133,7 +134,7 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
       )}
       {fixture && <ChatPanel talk={talk} />}
       <p className="border-t pt-4 text-xs text-muted-foreground">
-        {data.minutes} minutes{data.league ? ` · ${data.league.name}` : ""} · You play towards the {side === "home" ? "right" : "left"}. {COUNTS}{data.league ? ` In the league it is ${side === "home" ? "your" : `${other}'s`} home match, if that has not been played yet.` : ""}
+        {formatLabel(data.format)} · {data.minutes} minutes{data.league ? ` · ${data.league.name}` : ""} · You play towards the {side === "home" ? "right" : "left"}. {COUNTS}{data.league ? ` In the league it is ${side === "home" ? "your" : `${other}'s`} home match, if that has not been played yet.` : ""}
         {" "}For a fast match, and to talk, your two devices connect directly, which lets each see the other&apos;s internet (IP) address, so play with people you know.
       </p>
     </div>

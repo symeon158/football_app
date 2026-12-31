@@ -9,6 +9,7 @@
 import * as THREE from "three";
 
 import { BONES } from "@/lib/match3d/motion";
+import type { Pitch } from "@/lib/match3d/pitch";
 
 import { LAMPS } from "./light";
 import type { Person } from "./people";
@@ -16,8 +17,6 @@ import type { Squad } from "./squad";
 
 /** The floodlights, and straight from above for the darkness under the feet. */
 const FROM = [...LAMPS.map((l) => l.to), new THREE.Vector3(0, 1, 0)];
-/** Where shadows can be needed: the pitch and a little around it (half-length, half-width, metres). */
-const AREA = { x: 58, z: 40 };
 /** Half the width of the shaded square for cameras close to the grass, which see all the way to the stands. */
 const NEAR = 24;
 
@@ -98,10 +97,13 @@ export class Shade {
   private readonly bones: THREE.DataTexture;
   private readonly ball: THREE.Mesh;
   private readonly trash: { dispose(): void }[] = [];
+  /** Where shadows can be needed: the pitch and a little around it (half-length, half-width, metres). */
+  private readonly area: { x: number; z: number };
   private readonly ray = new THREE.Vector3();
   private readonly box = new THREE.Box2();
 
-  constructor(squad: Squad, private readonly persons: Person[], size: number, solids: { mesh: THREE.Mesh; dark: number }[]) {
+  constructor(squad: Squad, private readonly persons: Person[], size: number, solids: { mesh: THREE.Mesh; dark: number }[], pitch: Pitch) {
+    this.area = { x: pitch.halfLength + 5.5, z: pitch.halfWidth + 6 };
     this.map = new THREE.WebGLRenderTarget(size, size, { depthBuffer: false, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter, magFilter: THREE.LinearFilter });
     this.map.texture.anisotropy = 2;
     this.uniforms = { uShade: { value: this.map.texture }, uShadeAt: { value: new THREE.Vector3(0, 0, 0.02) } };
@@ -152,12 +154,12 @@ export class Shade {
 
   /** The square of grass that needs shadows: what the camera sees of the pitch, or for a camera close to the grass what is around `at`. */
   private frame(camera: THREE.PerspectiveCamera, at: THREE.Vector3) {
-    const { ray, box } = this, eye = camera.position;
+    const { ray, box, area } = this, eye = camera.position;
     box.makeEmpty();
     for (const [x, y] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
       ray.set(x, y, 0.5).unproject(camera).sub(eye).normalize();
       const far = ray.y < -0.01 ? Math.min(200, eye.y / -ray.y) : 200;
-      box.expandByPoint({ x: THREE.MathUtils.clamp(eye.x + ray.x * far, -AREA.x, AREA.x), y: THREE.MathUtils.clamp(eye.z + ray.z * far, -AREA.z, AREA.z) } as THREE.Vector2);
+      box.expandByPoint({ x: THREE.MathUtils.clamp(eye.x + ray.x * far, -area.x, area.x), y: THREE.MathUtils.clamp(eye.z + ray.z * far, -area.z, area.z) } as THREE.Vector2);
     }
     let x = (box.min.x + box.max.x) / 2, z = (box.min.y + box.max.y) / 2, half = Math.max(box.max.x - box.min.x, box.max.y - box.min.y) / 2 + 2;
     if (eye.y < 6 && half > NEAR) {

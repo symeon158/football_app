@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { PITCH, type Slot } from "../match3d/director";
 import { A, B, IDLE, pack, SPRINT, X } from "./controls";
 import { Game, type GameOptions, type Restart, type RestartKind } from "./game";
-import { LAWS, MOST_RED, offsideLine, type Laws } from "./laws";
+import { LAWS, MOST_GOALS, offsideLine, type Laws } from "./laws";
 import { gameOf, reportOf, type Fixture } from "./record";
 import type { Body, PlayTeam } from "./team";
 
@@ -202,8 +202,8 @@ describe("cards", () => {
       until(g, () => g.state === "restart", 400);
       if (g.stats.away.red > before) shown++;
     }
-    expect(shown).toBe(MOST_RED);
-    expect(g.outfield("away").length).toBe(10 - MOST_RED);
+    expect(shown).toBe(PITCH.mostRed);
+    expect(g.outfield("away").length).toBe(10 - PITCH.mostRed);
   });
 });
 
@@ -260,6 +260,17 @@ describe("golden goal and first to N", { timeout: 30_000 }, () => {
     inside(g).goesOn("home");
     expect(g.state).toBe("restart");
     g.score.home = 3;
+    inside(g).goesOn("home");
+    expect(until(g, () => g.state === "over", 300)).toBe(true);
+  });
+
+  it("is over at twenty goals, whatever the laws say", () => {
+    const g = make({ laws: { ...LAWS, golden: true } });
+    g.start();
+    g.score.home = MOST_GOALS - 1;
+    inside(g).goesOn("home");
+    expect(g.state).toBe("restart");
+    g.score.home = MOST_GOALS;
     inside(g).goesOn("home");
     expect(until(g, () => g.state === "over", 300)).toBe(true);
   });

@@ -5,6 +5,7 @@ import { A, B, IDLE, pack, SPRINT, Tape, X } from "./controls";
 import { Game, type GameOptions, type Restart } from "./game";
 import { LAWS } from "./laws";
 import { gameOf, replay, type Fixture } from "./record";
+import { smaller } from "./small";
 import { other, type PlayTeam } from "./team";
 
 /** A live match: a user on each side. */
@@ -183,5 +184,27 @@ describe("a match between two people", { timeout: 20_000 }, () => {
     }
     expect(tally.away / tally.home).toBeGreaterThan(0.75);
     expect(tally.away / tally.home).toBeLessThan(1.33);
+  });
+});
+
+describe.each(["5v5", "3v3"] as const)("a live match of %s", { timeout: 20_000 }, (format) => {
+  const f = smaller({ play: 1, two: true, seed: 5, level: "normal", minutes: 1, home: team("Home"), away: team("Away") }, format);
+
+  it("gives both users a player of their own from the first picture on, and is the same on both screens", () => {
+    const home = gameOf(f, false, "home"), away = gameOf(f, false, "away"), left = fidget(3), right = fidget(4), tapes = [new Tape(), new Tape()];
+    for (const g of [home, away]) {
+      expect(g.bodies[g.me]?.side).toBe(g.viewer); // (before the match, too: the page shows who it is)
+      g.start();
+    }
+    while (home.state !== "over") {
+      const t = home.tick, codes = [left(t), right(t)] as const;
+      codes.forEach((c, i) => tapes[i].record(t, c));
+      for (const g of [home, away]) {
+        g.step(...codes);
+        if (g.bodies[g.me]?.side !== g.viewer) throw new Error(`the ${g.viewer} user has nobody of theirs`);
+      }
+    }
+    expect(print(away)).toBe(print(home));
+    expect(print(replay(f, tapes[0], true, tapes[1]))).toBe(print(home));
   });
 });

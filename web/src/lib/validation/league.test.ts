@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { changeRulesSchema, createLeagueSchema, DEFAULT_RULES, leagueRulesSchema, notPlayable, playableRulesSchema, type LeagueRules } from "./league";
+import { changeRulesSchema, createLeagueSchema, DEFAULT_RULES, leagueRulesSchema } from "./league";
 
 const rules = (o: object = {}) => ({ ...DEFAULT_RULES, ...o });
 
@@ -29,31 +29,16 @@ describe("what a rules object looks like", () => {
   });
 });
 
-describe("what the match can keep", () => {
-  it.each([{}, { halfMinutes: 1 }, { halfMinutes: 10 }, { homePitch: "street" }, { offside: false }, { goldenGoal: true }, { firstTo: 3 }])("accepts %j", (o) => {
-    expect(playableRulesSchema.parse(rules(o))).toEqual(rules(o));
-  });
-
-  it.each([
-    [{ format: "3v3" }, "format", /3v3 can't be played yet/], [{ format: "5v5" }, "format", /5v5 can't be played yet/],
-  ])("refuses %j and says why", (o, rule, message) => {
-    const r = playableRulesSchema.safeParse(rules(o));
-    expect(r.error?.issues).toHaveLength(1);
-    expect(r.error?.issues[0].path).toEqual([rule]);
-    expect(r.error?.issues[0].message).toMatch(message);
-  });
-
-  it("names every rule that is in the way", () => {
-    expect(notPlayable(rules({ format: "3v3", offside: true, goldenGoal: true, firstTo: 5 }) as LeagueRules).map((x) => x.rule)).toEqual(["format"]);
-  });
-
-  it("is what both forms are checked with", () => {
+describe("the forms", () => {
+  it("are checked with the same rules", () => {
     const leagueId = "3f2f6f0e-4c1c-4a52-9d6b-0d8a3a1f7c11";
     expect(createLeagueSchema.parse({ name: "  Friday friends ", rules: rules() }).name).toBe("Friday friends");
     expect(createLeagueSchema.safeParse({ name: "ab", rules: rules() }).success).toBe(false);
-    expect(createLeagueSchema.safeParse({ name: "Friday friends", rules: rules({ format: "3v3" }) }).success).toBe(false);
+    expect(createLeagueSchema.safeParse({ name: "Friday friends", rules: rules({ format: "3v3" }) }).success).toBe(true);
+    expect(createLeagueSchema.safeParse({ name: "Friday friends", rules: rules({ format: "4v4" }) }).success).toBe(false);
     expect(changeRulesSchema.safeParse({ leagueId, rules: rules() }).success).toBe(true);
-    expect(changeRulesSchema.safeParse({ leagueId, rules: rules({ format: "5v5" }) }).success).toBe(false);
+    expect(changeRulesSchema.safeParse({ leagueId, rules: rules({ format: "5v5" }) }).success).toBe(true);
+    expect(changeRulesSchema.safeParse({ leagueId, rules: rules({ halfMinutes: 0 }) }).success).toBe(false);
     expect(changeRulesSchema.safeParse({ leagueId: "1", rules: rules() }).success).toBe(false);
   });
 });

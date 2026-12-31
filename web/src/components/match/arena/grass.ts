@@ -9,13 +9,14 @@
  */
 import * as THREE from "three";
 
-import { PITCH } from "@/lib/match3d/director";
+import type { Pitch } from "@/lib/match3d/pitch";
 import type { Stage } from "@/lib/match3d/stage";
 
 import { GROUND, LAMPS } from "./light";
 import { SHADE, type Shade } from "./shade";
 
-const L = PITCH.halfLength.toFixed(1), W = PITCH.halfWidth.toFixed(1);
+/** A number as the shader language wants it. */
+const num = (v: number) => v.toFixed(3);
 
 /** Smooth random noise that repeats without seams (r, g, b, a = four sizes: 8, 24, 64 and 128 spots across). */
 function noiseTexture(size = 256) {
@@ -73,23 +74,23 @@ function bladesTexture(size = 512) {
  * Colour of the turf at a place on the pitch, shared by the ground and by the blades that stand on
  * it. `far`: metres that one pixel covers there. `eye`: the way to the camera (length 1).
  */
-const TURF = `
+const turfOf = ({ halfLength: L, halfWidth: W, penaltySpot, box, circle, goalHalf, cage }: Pitch) => `
   uniform sampler2D uNoise, uBlades;
   float rectLine(vec2 p, vec2 b) { vec2 d = abs(p) - b; return abs(length(max(d, 0.)) + min(max(d.x, d.y), 0.)); }
   /** Distance to the nearest marking, in metres. */
   float markings(vec2 p) {
     vec2 a = abs(p);
-    float d = rectLine(p, vec2(${L}, ${W}));
-    if (a.y < ${W}) d = min(d, a.x);
-    d = min(d, abs(length(p) - 9.15));
+    float d = rectLine(p, vec2(${num(L)}, ${num(W)}));
+    if (a.y < ${num(W)}) d = min(d, a.x);
+    d = min(d, abs(length(p) - ${num(circle)}));
     d = min(d, length(p) - .06);
-    vec2 q = vec2(${L} - a.x, p.y); // from the goal line inwards
-    d = min(d, rectLine(q - vec2(8.25, 0.), vec2(8.25, 20.16)));
+    vec2 q = vec2(${num(L)} - a.x, p.y); // from the goal line inwards
+    d = min(d, rectLine(q - vec2(${num(box.deep / 2)}, 0.), vec2(${num(box.deep / 2)}, ${num(box.half)})));
+    d = min(d, length(q - vec2(${num(L - penaltySpot)}, 0.)) - .06);${cage ? "" : `
     d = min(d, rectLine(q - vec2(2.75, 0.), vec2(2.75, 9.16)));
-    d = min(d, length(q - vec2(11., 0.)) - .06);
-    if (q.x > 16.5) d = min(d, abs(length(q - vec2(11., 0.)) - 9.15));
-    vec2 k = vec2(${L} - a.x, ${W} - a.y);
-    if (k.x > 0. && k.y > 0.) d = min(d, abs(length(k) - 1.));
+    if (q.x > ${num(box.deep)}) d = min(d, abs(length(q - vec2(${num(L - penaltySpot)}, 0.)) - ${num(circle)}));
+    vec2 k = vec2(${num(L)} - a.x, ${num(W)} - a.y);
+    if (k.x > 0. && k.y > 0.) d = min(d, abs(length(k) - 1.));`}
     return d;
   }
   /** Bands w metres wide: −1 and 1 by turns, softened where a pixel covers a good part of one. */
@@ -103,7 +104,7 @@ const TURF = `
     // Mown up and down in one direction, then faintly across: a band is light when its blades lean away from the camera.
     vec2 from = eye.xz / max(length(eye.xz), .001);
     float edge = (big.b - .5) * .06; // no mower drives like a ruler
-    float lie = bands(P.x - 2.9167 + edge, ${(105 / 18).toFixed(4)}, far) * (.3 + .7 * abs(from.y)) + bands(P.y - 5.667 + edge, 11.334, far) * (.12 + .4 * abs(from.x));
+    float lie = bands(P.x - ${num(bandOf(L) / 2)} + edge, ${num(bandOf(L))}, far) * (.3 + .7 * abs(from.y)) + bands(P.y - ${num(W / 6)} + edge, ${num(W / 3)}, far) * (.12 + .4 * abs(from.x));
     float patchy = (big.r - .5) * .5 + (big.g - .5) * .36 + (big.b - .5) * .18 + (fine.r - .5) * .12;
     vec3 grass = mix(vec3(.061, .127, .036), vec3(.107, .187, .055), clamp(.5 + lie * .34 + patchy * .5, 0., 1.));
     // Never one flat colour: tufts, whatever size the camera can still see.
@@ -111,7 +112,8 @@ const TURF = `
     grass *= 1. + grain;
     // Thinner, drier turf where most of the running is done: goalmouths, penalty spots, the centre.
     float a = abs(P.x);
-    float worn = exp(-dot(vec2((49.8 - a) / 2.9, P.y / 4.4), vec2((49.8 - a) / 2.9, P.y / 4.4))) + .5 * exp(-dot(vec2(a - 41.5, P.y), vec2(a - 41.5, P.y)) / 1.6) + .55 * exp(-dot(P, P) / 5.);
+    vec2 mouth = vec2((${num(L - (cage ? 1.6 : 2.7))} - a) / ${cage ? "1.8" : "2.9"}, P.y / ${num(goalHalf * 1.2)});
+    float worn = exp(-dot(mouth, mouth)) + .5 * exp(-dot(vec2(a - ${num(penaltySpot)}, P.y), vec2(a - ${num(penaltySpot)}, P.y)) / 1.6) + .55 * exp(-dot(P, P) / 5.);
     grass = mix(grass, vec3(.135, .152, .055) * (1. + grain), smoothstep(.5, 1.25, worn + (big.g + fine.r + fine.g) * .5 - .4) * .42);
     return grass;
   }
@@ -136,6 +138,11 @@ const TURF = `
     return c;
   }`;
 
+/** How wide a mown band is: about 6 m, and a whole number of them fits. */
+const bandOf = (L: number) => (2 * L) / (2 * Math.round(L / 5.8333));
+/** Where the grass ends (half-length, half-width): a little outside the lines, or at the boards of a small pitch. */
+const edgeOf = ({ halfLength: L, halfWidth: W, cage }: Pitch): [number, number] => (cage ? [L + 0.1, W + 0.1] : [L + 4.1, W + 4]);
+
 /** Light on the ground: the floodlights, each with its own shadows, and what comes from the sky and the stands. */
 const LIGHT = `
   uniform vec3 uLampTo[3], uLampLight[3], uAround;
@@ -146,6 +153,7 @@ const LIGHT = `
   }`;
 
 export type TurfOptions = {
+  pitch: Pitch;
   /** The shadows on it (null: none). */
   shade: Shade | null;
   /** Blades of grass for low cameras (0 = none). */
@@ -167,7 +175,7 @@ export class Turf {
   constructor(o: TurfOptions) {
     const noise = noiseTexture(), blades = bladesTexture();
     const shared = { uNoise: { value: noise }, uBlades: { value: blades }, uLampTo: { value: LAMPS.map((l) => l.to) }, uLampLight: { value: GROUND.lamps }, uAround: { value: GROUND.around }, uRing: { value: this.rings }, uRingColour: { value: this.ringColours }, ...o.shade?.uniforms };
-    const defines: Record<string, string> = o.shade ? { SHADED: "" } : {};
+    const defines: Record<string, string> = o.shade ? { SHADED: "" } : {}, turf = turfOf(o.pitch), [ex, ez] = edgeOf(o.pitch);
     const geometry = new THREE.PlaneGeometry(150, 112).rotateX(-Math.PI / 2);
     const material = new THREE.ShaderMaterial({
       uniforms: { ...THREE.UniformsUtils.clone(THREE.UniformsLib.fog), ...shared },
@@ -187,7 +195,7 @@ export class Turf {
         #include <common>
         #include <fog_pars_fragment>
         varying vec2 vPitch;
-        ${TURF}
+        ${turf}
         ${LIGHT}
         ${SHADE}
         void main() {
@@ -202,9 +210,9 @@ export class Turf {
           col *= mix(1., .42 + 1.25 * smoothstep(.12, .78, blade), near);
           float paint = painted(P, far) * (.8 + .2 * smoothstep(.12, .4, blade));
           col = mix(col, PAINT, paint * .92);
-          // Outside the lines: a dark strip of artificial turf up to the boards.
-          float inPlay = (1. - smoothstep(56.6 - far, 56.6 + far, abs(P.x))) * (1. - smoothstep(38. - far, 38. + far, abs(P.y)));
-          if (inPlay < 1.) col = mix(vec3(.021, .05, .026) * (.86 + .28 * texture2D(uNoise, P / 2.3).b), col, inPlay);
+          // Outside the lines: a dark strip of artificial turf up to the boards (tarmac around a small pitch).
+          float inPlay = (1. - smoothstep(${num(ex)} - far, ${num(ex)} + far, abs(P.x))) * (1. - smoothstep(${num(ez)} - far, ${num(ez)} + far, abs(P.y)));
+          if (inPlay < 1.) col = mix(${o.pitch.cage ? "vec3(.034, .036, .041)" : "vec3(.021, .05, .026)"} * (.86 + .28 * texture2D(uNoise, P / 2.3).b), col, inPlay);
           vec4 dark = vec4(0.);
           #ifdef SHADED
             // The main lamp's shadows are the sharpest; the darkness around the feet is soft.
@@ -226,7 +234,7 @@ export class Turf {
     if (o.blades > 0) {
       // Thick close to the camera, thinner further out (where every blade hides more of the ground).
       for (const [part, size, near] of [[0.55, 7, 0], [0.45, 22, 3.1]] as const) {
-        const lawn = new Lawn(Math.round(o.blades * part), size, near, shared, defines);
+        const lawn = new Lawn(Math.round(o.blades * part), size, near, shared, defines, turf, o.pitch);
         this.lawns.push(lawn);
         this.group.add(lawn.mesh);
         this.trash.push(lawn);
@@ -276,7 +284,8 @@ class Lawn {
   private readonly grown = { value: 1 };
   private readonly ahead = new THREE.Vector3();
 
-  constructor(private readonly count: number, private readonly size: number, near: number, shared: Record<string, THREE.IUniform>, defines: Record<string, string>) {
+  constructor(private readonly count: number, private readonly size: number, near: number, shared: Record<string, THREE.IUniform>, defines: Record<string, string>, turf: string, pitch: Pitch) {
+    const [ex, ez] = edgeOf(pitch), band = bandOf(pitch.halfLength);
     const g = new THREE.InstancedBufferGeometry();
     // x: side of the blade, y: 0 at the root and 1 at the tip, z: which blade of the tuft.
     g.setAttribute("position", new THREE.Float32BufferAttribute(Array.from({ length: TUFT }, (_, k) => [-1, 0, k, 1, 0, k, 0, 1, k]).flat(), 3));
@@ -303,7 +312,7 @@ class Lawn {
         uniform vec2 uAt;
         uniform float uPx, uTime, uGrown;
         varying vec3 vCol;
-        ${TURF}
+        ${turf}
         ${LIGHT}
         ${SHADE}
         void main() {
@@ -313,7 +322,7 @@ class Lawn {
           P += (dice.xy - .5) * ${((1.7 * size) / n).toFixed(4)};
           vec3 eye = cameraPosition - vec3(P.x, 0., P.y);
           float dist = length(eye), px = dist * uPx;
-          float here = smoothstep(.5, .36, max(off.x, off.y)) * smoothstep(${(near - 0.6).toFixed(1)}, ${near.toFixed(1)}, max(off.x, off.y) * SIZE + .001) * uGrown * step(abs(P.x), 56.6) * step(abs(P.y), 38.);
+          float here = smoothstep(.5, .36, max(off.x, off.y)) * smoothstep(${(near - 0.6).toFixed(1)}, ${near.toFixed(1)}, max(off.x, off.y) * SIZE + .001) * uGrown * step(abs(P.x), ${num(ex)}) * step(abs(P.y), ${num(ez)});
           // Further away single blades cannot be seen: there they would only hide the lines.
           float tall = ${TALL} * (.6 + .65 * dice.z) * here * smoothstep(.0085, .0035, px);
           eye /= dist;
@@ -325,7 +334,7 @@ class Lawn {
           vec2 side = vec2(eye.z, -eye.x) / max(length(eye.xz), .001);
           side = vec2(side.x * cos(a) - side.y * sin(a), side.x * sin(a) + side.y * cos(a));
           float wide = max(.0017, px * .55) * (.8 + .5 * dice.x);
-          vec2 lean = (dice.yz - .5) * 1.5 + vec2(0., bands(P.x - 2.9167, ${(105 / 18).toFixed(4)}, .01) * -.4);
+          vec2 lean = (dice.yz - .5) * 1.5 + vec2(0., bands(P.x - ${num(band / 2)}, ${num(band)}, .01) * -.4);
           lean += sin(uTime * 1.7 + P.x * .9 + P.y * .6 + dice.w * 2.) * .05;
           vec3 transformed = vec3(P.x + side.x * position.x * wide + lean.x * position.y * tall, position.y * tall, P.y + side.y * position.x * wide + lean.y * position.y * tall);
           // Darker between the stems, light at the tips; the light shines through some of them.

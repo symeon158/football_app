@@ -113,25 +113,23 @@ export async function photographCrowd(gl: THREE.WebGLRenderer, squad: Squad, hom
   return rt;
 }
 
-/** How many flags wave in each half of the ground. */
-const FLAGS = 22;
-
 /** Big flags in the lower rows behind the goals, in the colours of the supporters around them. */
 export class Flags {
   readonly mesh: THREE.InstancedMesh<THREE.BufferGeometry, THREE.ShaderMaterial>;
   private readonly uniforms: Record<string, THREE.IUniform>;
   private joy = { home: 0, away: 0 };
 
-  constructor(blocks: Seat[][], home: string, away: string, seed = 11) {
+  /** `where`: the first row behind the goals (x), half the pitch's width, and how high its floor is. `many`: flags in each half of the ground. */
+  constructor(blocks: Seat[][], home: string, away: string, where: { x: number; z: number; y: number }, many: number, seed = 11) {
     let a = seed;
     const r = () => {
       a = (a * 16807) % 2147483647;
       return a / 2147483647;
     };
-    const ends = blocks.flat().filter((s) => Math.abs(s.x) > 60 && Math.abs(s.z) < 34 && s.y > 3 && s.y < 9);
+    const ends = blocks.flat().filter((s) => Math.abs(s.x) > where.x - 1.5 && Math.abs(s.z) < where.z && s.y > where.y + 1.8 && s.y < where.y + 7.8);
     const some = [-1, 1].flatMap((end) => {
       const seats = ends.filter((s) => Math.sign(s.x) === end);
-      return seats.length ? Array.from({ length: FLAGS }, () => seats[Math.floor(r() * seats.length)]) : [];
+      return seats.length ? Array.from({ length: many }, () => seats[Math.floor(r() * seats.length)]) : [];
     });
     // The cloth hangs from the upper part of a pole; `uv.x` runs away from the pole.
     const g = new THREE.PlaneGeometry(1, 1, 12, 5).translate(0.5, -0.5, 0);

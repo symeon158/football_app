@@ -18,14 +18,16 @@ import { toUserMessage } from "@/lib/errors";
 import { withRules } from "@/lib/game/league";
 import { levelForXp } from "@/lib/game/progression";
 import { homeBonus } from "@/lib/game/stadium";
+import { FORMATS } from "@/lib/match3d/pitch";
 import { Tape } from "@/lib/play/controls";
 import { playTeam } from "@/lib/play/from-sheet";
 import { isFixture, longest, PLAY_VERSION, replay, reportOf, resultPayload, secondsOf, type Fixture } from "@/lib/play/record";
+import { smaller } from "@/lib/play/small";
 import { LENGTHS } from "@/lib/play/team";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient, getUserId } from "@/lib/supabase/server";
 import { usernameSchema } from "@/lib/validation/auth";
-import { playableRulesSchema, type LeagueRules } from "@/lib/validation/league";
+import { leagueRulesSchema, type LeagueRules } from "@/lib/validation/league";
 import { idempotencyKeySchema } from "@/lib/validation/market";
 
 export type KickoffState = { ok: boolean; message?: string };
@@ -40,6 +42,7 @@ const kickoffSchema = z.object({
   // "play": the user moves the footballers. "manage": the server plays, the user decides from the touchline.
   mode: z.enum(["play", "manage"]).default("play"),
   minutes: z.coerce.number().refine((m) => (LENGTHS as readonly number[]).includes(m)).default(6),
+  format: z.enum(FORMATS).default("11v11"), // (a managed match always has eleven)
 });
 
 /**
@@ -65,11 +68,12 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     league: form.get("league") || undefined,
     mode: form.get("mode") || undefined,
     minutes: form.get("minutes") || undefined,
+    format: form.get("format") || undefined,
   });
   if (!parsed.success) return { ok: false, message: "Choose a tactic and difficulty, then try again." };
   const userId = await getUserId();
   if (!userId) return { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
-  const { teamId, tactic, key, opponent, league, mode, minutes } = parsed.data;
+  const { teamId, tactic, key, opponent, league, mode, minutes, format } = parsed.data;
   const difficulty = opponent ? "normal" : parsed.data.difficulty;
 
   let rules: LeagueRules | null = null;
@@ -78,7 +82,7 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     if (mode !== "play" || !opponent) return { ok: false, message: "League matches are played by hand, against another member." };
     const found = await getLeagueRules(league);
     if (!found) return { ok: false, message: toUserMessage({ message: "LEAGUE_NOT_FOUND" }) };
-    const checked = playableRulesSchema.safeParse(found.rules);
+    const checked = leagueRulesSchema.safeParse(found.rules);
     if (!checked.success) return { ok: false, message: `This league can't play yet. ${checked.error.issues[0].message}` };
     rules = checked.data;
   }
@@ -118,7 +122,7 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     home: playTeam(built.sheet, formations[squad.formation] ?? [], homeBonusPct), away: playTeam(away, formations[away.formation] ?? []),
   });
   const input: MatchInput | Fixture =
-    mode === "manage" ? { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true } : rules ? withRules(byHand(), rules) : byHand();
+    mode === "manage" ? { seed, home: built.sheet, away, homeBonusPct, matchday: true, duels: true } : rules ? withRules(byHand(), rules) : smaller(byHand(), format);
 
   const admin = createAdminClient();
   const { data: matchId, error } = await admin.rpc("start_match", {

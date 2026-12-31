@@ -237,14 +237,14 @@ isOneToOne: false
                   ]
                 },"live_rooms": {
                   Row: {
-                    "about": NonNullable<Json>,"closed_at": string | null,"created_at": string,"fixture": Json | null,"guest_id": string | null,"host_id": string,"id": string,"invited_id": string | null,"joined_at": string | null,"league_id": string | null,"minutes": number,"version": string | null
+                    "about": NonNullable<Json>,"closed_at": string | null,"created_at": string,"fixture": Json | null,"format": string,"guest_id": string | null,"host_id": string,"id": string,"invited_id": string | null,"joined_at": string | null,"league_id": string | null,"minutes": number,"version": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "about"?: NonNullable<Json>,"closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"guest_id"?: string | null,"host_id": string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes": number,"version"?: string | null
+                    "about"?: NonNullable<Json>,"closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"format"?: string,"guest_id"?: string | null,"host_id": string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes": number,"version"?: string | null
                   }
                   Update: {
-                    "about"?: NonNullable<Json>,"closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"guest_id"?: string | null,"host_id"?: string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes"?: number,"version"?: string | null
+                    "about"?: NonNullable<Json>,"closed_at"?: string | null,"created_at"?: string,"fixture"?: Json | null,"format"?: string,"guest_id"?: string | null,"host_id"?: string,"id"?: string,"invited_id"?: string | null,"joined_at"?: string | null,"league_id"?: string | null,"minutes"?: number,"version"?: string | null
                   }
                   Relationships: [
                     {
@@ -777,7 +777,7 @@ isOneToOne: false
                            },
 "live_invitation":
 { Args: { "p_room": string }; Returns: {
-              "host_id": string,"host_username": string,"league_name": string,"minutes": number
+              "format": string,"host_id": string,"host_username": string,"league_name": string,"minutes": number
             }[]
                            },
 "match_limits":
@@ -791,7 +791,7 @@ isOneToOne: false
             }[]
                            },
 "open_live_room":
-{ Args: { "p_invited"?: string,"p_league"?: string,"p_minutes"?: number }; Returns: string
+{ Args: { "p_format"?: string,"p_invited"?: string,"p_league"?: string,"p_minutes"?: number }; Returns: string
                            },
 "open_pack":
 { Args: { "p_idempotency_key": string,"p_pack_id": string }; Returns: string

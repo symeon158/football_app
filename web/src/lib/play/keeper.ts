@@ -3,13 +3,12 @@
  * drawn by lot beforehand: he needs a moment to read a shot, moves only so fast, and his arms are
  * only so long. What he reaches he holds or pushes away; what he does not reach goes in.
  */
-import { PITCH, type Vec } from "../match3d/director";
+import type { Vec } from "../match3d/director";
 import { predict, TICK } from "./ball";
 import type { Game } from "./game";
 import { clamp, dist, len, mix, unit } from "./maths";
-import { BOX, other, type Body } from "./team";
+import { other, type Body } from "./team";
 
-const L = PITCH.halfLength, G = PITCH.goalHalf, H = PITCH.goalHeight;
 /** A diving goalkeeper's hands are this far from his feet (metres). */
 const ARMS = 1.2;
 
@@ -28,22 +27,22 @@ export type Save = {
   down: number;
 };
 
-const inBox = (k: Body, p: Vec) => p.x * -k.dir > L - BOX.deep && Math.abs(p.x) <= L && Math.abs(p.z) < BOX.half;
+const inBox = ({ L, pitch: { box } }: Game, k: Body, p: Vec) => p.x * -k.dir > L - box.deep && Math.abs(p.x) <= L && Math.abs(p.z) < box.half;
 
 /** Seconds until he has read a shot: a good goalkeeper is quicker, and nobody is always equally quick. */
 export function readTime(g: Game, k: Body) {
-  return (0.3 - 0.11 * k.skill.keep) * (0.75 + 0.5 * g.dice.next()) / g.mind(k).keep;
+  return ((0.3 - 0.11 * k.skill.keep) * (0.75 + 0.5 * g.dice.next()) / g.mind(k).keep) * g.pitch.reading;
 }
 
 /** A cross comes in: does he come for it? */
 export function readCross(g: Game, k: Body, at: Vec, t: number) {
-  const far = len(at.x + k.dir * L, at.z);
+  const far = len(at.x + k.dir * g.L, at.z);
   k.goTill = far < 8.5 && g.timeTo(k, at) < t - 0.15 && g.dice.next() < 0.3 + 0.5 * k.skill.keep ? g.now + t + 0.35 : 0;
 }
 
 /** His place: halfway between the ways to both posts, further out the further the ball is away. */
 export function guard(g: Game, k: Body) {
-  const b = g.ball, gx = -k.dir * L, far = len(b.pos.x - gx, b.pos.z);
+  const { L, G } = g, b = g.ball, gx = -k.dir * L, far = len(b.pos.x - gx, b.pos.z);
   const dx = Math.max(0.6, (b.pos.x - gx) * k.dir) * k.dir, near = unit(dx, b.pos.z - G), wide = unit(dx, b.pos.z + G);
   const to = unit(near.x + wide.x, near.z + wide.z), middle = clamp(b.pos.z - (to.z / Math.abs(to.x)) * Math.abs(dx), -G + 0.5, G - 0.5);
   if (g.aerial && g.now < k.goTill) {
@@ -52,9 +51,9 @@ export function guard(g: Game, k: Body) {
     k.watch = true;
     return;
   }
-  let out = far > 45 ? 8 : far > 20 ? mix(2.7, 8, (far - 20) / 25) : clamp(0.8 + (far - 5) * 0.13, 0.7, 2.7), hurry = false;
+  let out = g.pitch.cage ? clamp(0.8 + (far - 5) * 0.13, 0.7, 3.2) : far > 45 ? 8 : far > 20 ? mix(2.7, 8, (far - 20) / 25) : clamp(0.8 + (far - 5) * 0.13, 0.7, 2.7), hurry = false;
   const o = b.owner !== null ? g.bodies[b.owner] : null;
-  if (o && o.side !== k.side && !b.held && far < 24 && Math.abs(b.pos.z) < 16) {
+  if (o && o.side !== k.side && !b.held && far < Math.min(24, 0.55 * L) && Math.abs(b.pos.z) < 16) {
     // Through on goal with nobody left to beat? Then he comes out and makes the goal small.
     const cover = g.outfield(k.side).some((p) => {
       const rx = p.a.pos.x - b.pos.x, rz = p.a.pos.z - b.pos.z, along = -(rx * to.x + rz * to.z);
@@ -79,7 +78,7 @@ export function keepGoal(g: Game, k: Body) {
       // Out to a free man, or a long kick when nobody is free.
       const free = g.outfield(k.side).filter((m) => {
         const foe = g.nearest(g.outfield(other(k.side)), m.a.pos);
-        return dist(m.a.pos, a.pos) < 30 && foe !== null && dist(foe.a.pos, m.a.pos) > 5;
+        return dist(m.a.pos, a.pos) < 30 && foe !== null && dist(foe.a.pos, m.a.pos) > 5 * Math.max(0.6, g.k);
       });
       const m = free[Math.floor(g.dice.next() * free.length)];
       if (m && g.dice.next() < 0.7) g.fromTheHands(k, false, unit(m.a.pos.x - a.pos.x, m.a.pos.z - a.pos.z));
@@ -93,7 +92,7 @@ export function keepGoal(g: Game, k: Body) {
     if (g.now >= shot.read) goFor(g, k);
     return;
   }
-  if (!inBox(k, b.pos) || g.now < k.touchAt || g.now < k.slowTill) return;
+  if (!inBox(g, k, b.pos) || g.now < k.touchAt || g.now < k.slowTill) return;
   const near = dist(a.pos, b.pos);
   if (b.owner === null) {
     if (g.aerial && b.y > 1.5) {
@@ -135,8 +134,8 @@ function parry(g: Game, k: Body, way: Vec, speed: number, up: number) {
 
 /** He has read the shot: how far can he get before the ball is there? */
 function goFor(g: Game, k: Body) {
-  const b = g.ball, a = k.a, gx = -k.dir * L, shot = g.shot!, keep = k.skill.keep * g.mind(k).keep;
-  const path = predict(b, 2.2);
+  const { L, G } = g, H = g.pitch.goalHeight, b = g.ball, a = k.a, gx = -k.dir * L, shot = g.shot!, keep = k.skill.keep * g.mind(k).keep;
+  const path = predict(b, 2.2, g.pitch);
   /** Where the ball crosses a line in front of the goal. */
   const crossing = (x: number) => {
     const i = path.findIndex((q) => (q.x - x) * k.dir <= 0);
@@ -206,7 +205,7 @@ export function finishSave(g: Game, k: Body) {
     }
     g.saved(k, "What a save!");
     // Pushed away to the side: often behind for a corner, sometimes back to somebody's feet.
-    const out = s.side || (g.dice.next() < 0.5 ? 1 : -1), behind = Math.abs(b.pos.z) > 2.1 && g.dice.next() < 0.55;
+    const out = s.side || (g.dice.next() < 0.5 ? 1 : -1), behind = Math.abs(b.pos.z) > 2.1 * (g.G / 3.66) && g.dice.next() < 0.55;
     parry(g, k, unit(behind ? -k.dir * 0.9 : k.dir * (0.4 + g.dice.next()), out * 1.5), 6 + 4 * g.dice.next(), 1.5 + 2 * g.dice.next());
     return;
   }

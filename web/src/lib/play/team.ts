@@ -18,7 +18,7 @@ export type PlayCard = {
   position?: string;
 };
 
-/** Eleven cards and their formation spots, in the same order; the goalkeeper comes first. The tactic says how far up the pitch they play. */
+/** The cards (eleven, five or three) and their formation spots, in the same order; the goalkeeper comes first. The tactic says how far up the pitch they play. */
 export type PlayTeam = { name: string; slots: Slot[]; cards: PlayCard[]; tactic?: Tactic };
 
 export type Level = "easy" | "normal" | "hard";
@@ -26,8 +26,6 @@ export type Level = "easy" | "normal" | "hard";
 export const LENGTHS = [3, 6, 10] as const;
 
 export const other = (s: Side): Side => (s === "home" ? "away" : "home");
-/** The penalty area: metres from the goal line, and to each side of the middle. */
-export const BOX = { deep: 16.5, half: 20.16 } as const;
 
 /** What a card gives a player on the pitch: speeds in m/s, the rest from 0 (poor) to 1 (world class). */
 export type Skill = {

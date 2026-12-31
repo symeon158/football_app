@@ -138,16 +138,18 @@ export async function manager(browser: Browser, errors: string[]) {
 }
 
 /** Two managers who have met in a waiting room. */
-export async function meet(browser: Browser, errors: string[]) {
+export async function meet(browser: Browser, errors: string[], format = "11 v 11") {
   const { page: host, username: hostName } = await manager(browser, errors), { page: guest, username } = await manager(browser, errors);
 
   await host.goto("/matches/live");
   await host.getByText("3 min", { exact: true }).click();
+  await host.getByText(format, { exact: true }).click();
   await host.getByRole("button", { name: "Invite a friend" }).click();
   await host.waitForURL(/\/matches\/live\/[0-9a-f-]{36}$/);
   await expect(host.getByText("Keep this page open.")).toBeVisible();
 
   await guest.goto(host.url());
+  await expect(guest.getByText(`${format}, 3 minutes`)).toBeVisible();
   await guest.getByRole("button", { name: "Accept and play" }).click();
   // The host's page notices by itself.
   await expect(host.getByRole("listitem").filter({ hasText: username })).toContainText("Here", { timeout: 30_000 });

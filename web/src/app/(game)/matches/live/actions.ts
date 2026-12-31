@@ -14,20 +14,22 @@ import { toUserMessage } from "@/lib/errors";
 import { withRules } from "@/lib/game/league";
 import { levelForXp } from "@/lib/game/progression";
 import { fingerprint } from "@/lib/live/lockstep";
+import { FORMATS } from "@/lib/match3d/pitch";
 import { Tape } from "@/lib/play/controls";
 import { playTeam } from "@/lib/play/from-sheet";
 import { isFixture, longest, mirrored, PLAY_VERSION, replay, reportOf, resultPayload, secondsOf, type Fixture } from "@/lib/play/record";
+import { smaller } from "@/lib/play/small";
 import { LENGTHS } from "@/lib/play/team";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { createClient, getUserId } from "@/lib/supabase/server";
-import { playableRulesSchema } from "@/lib/validation/league";
+import { leagueRulesSchema } from "@/lib/validation/league";
 
 export type LiveResult = { ok: boolean; message?: string };
 
 const SIGNED_OUT: LiveResult = { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
 
 const openSchema = z.union([
-  z.object({ minutes: z.number().refine((m) => (LENGTHS as readonly number[]).includes(m)) }),
+  z.object({ minutes: z.number().refine((m) => (LENGTHS as readonly number[]).includes(m)), format: z.enum(FORMATS) }),
   z.object({ league: z.uuid(), invited: z.uuid() }),
 ]);
 
@@ -45,7 +47,7 @@ export async function openLive(input: z.input<typeof openSchema>): Promise<LiveR
 
   const { data: id, error } = await (await createClient()).rpc("open_live_room", "league" in parsed.data
     ? { p_league: parsed.data.league, p_invited: parsed.data.invited }
-    : { p_minutes: parsed.data.minutes });
+    : { p_minutes: parsed.data.minutes, p_format: parsed.data.format });
   if (error) return { ok: false, message: toUserMessage(error) };
   redirect(`/matches/live/${id}`);
 }
@@ -79,9 +81,9 @@ export async function joinLive(roomId: string): Promise<LiveResult> {
     play: 1, two: true, seed: randomSeed(), level: "normal", minutes: invitation.minutes,
     home: playTeam(theirs.sheet, formations[theirs.sheet.formation] ?? []), away: playTeam(mine.sheet, formations[mine.sheet.formation] ?? []),
   };
-  let fixture = free;
+  let fixture = smaller(free, invitation.format);
   if (invitation.leagueId) {
-    const rules = playableRulesSchema.safeParse((await getLeagueRules(invitation.leagueId))?.rules);
+    const rules = leagueRulesSchema.safeParse((await getLeagueRules(invitation.leagueId))?.rules);
     if (!rules.success) return { ok: false, message: toUserMessage({ message: "LEAGUE_NOT_FOUND" }) };
     fixture = withRules(free, rules.data);
   }

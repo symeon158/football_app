@@ -4,6 +4,7 @@ import type { Slot } from "../match3d/director";
 import { A, B, IDLE, pack, SPRINT, Tape, unpack, X } from "./controls";
 import type { Game } from "./game";
 import { gameOf, isFixture, mirrored, longest, PLAY_VERSION, replay, reportOf, type Fixture } from "./record";
+import { smaller } from "./small";
 import type { PlayTeam } from "./team";
 
 const SLOTS: Slot[] = [[50, 6], [15, 28], [37, 24], [63, 24], [85, 28], [30, 50], [50, 46], [70, 50], [18, 76], [50, 84], [82, 76]].map(([x, y]) => ({ x, y }));
@@ -72,6 +73,13 @@ describe("a match that counts", { timeout: 20_000 }, () => {
     expect(tape.ticks).toBeLessThan(longest(f));
   });
 
+  it.each(["5v5", "3v3"] as const)("comes out the same with fewer players (%s), too", (format) => {
+    const f = smaller(fixture(), format), { g, tape } = play(f, 7), again = replay(JSON.parse(JSON.stringify(f)) as Fixture, Tape.from(tape.toString())!, true);
+    expect(again.state).toBe("over");
+    expect(print(again)).toBe(print(g));
+    expect(reportOf(again, f)).toEqual(reportOf(g, f));
+  });
+
   it("can be interrupted anywhere and goes on where it stopped", () => {
     const { g, tape } = play(fixture(), 2), part = new Tape(), input = tape.player();
     const stop = Math.floor(tape.ticks * 0.6);
@@ -102,7 +110,7 @@ describe("a match that counts", { timeout: 20_000 }, () => {
 
   it("has a version that changes whenever the match behaves differently", () => {
     let h = 0x811c9dc5;
-    const all = [aMatch().g, play(fixture({ seed: 9, level: "hard", home: { ...team("Home", 74), tactic: "attacking" } }), 4).g].map(print).join();
+    const all = [aMatch().g, play(fixture({ seed: 9, level: "hard", home: { ...team("Home", 74), tactic: "attacking" } }), 4).g, play(smaller(fixture(), "5v5"), 5).g, play(smaller(fixture({ seed: 6 }), "3v3"), 6).g].map(print).join();
     for (let i = 0; i < all.length; i++) h = Math.imul(h ^ all.charCodeAt(i), 0x01000193) >>> 0;
     // Changed the match on purpose? Then write the new version into record.ts: tapes of the old one mean nothing any more.
     expect(PLAY_VERSION).toBe(`play-${h.toString(16).padStart(8, "0")}`);

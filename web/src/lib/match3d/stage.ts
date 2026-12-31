@@ -1,11 +1,13 @@
 import type { Agent, Ball, CameraMode, Side, Vec } from "./director";
+import type { Pitch } from "./pitch";
 
 /**
  * What the 3D view needs to know to show a match, whoever is behind it: the `Director`, who acts out
  * results from the server, or a `Game` that the user plays by hand (lib/play).
  */
 export interface Stage {
-  /** 22 players: the home side first, each side in formation order (the goalkeeper is number 0). */
+  readonly pitch: Pitch;
+  /** All players: the home side first, each side in formation order (the goalkeeper is number 0). */
   readonly agents: Agent[];
   readonly referee: Agent;
   readonly ball: Ball;

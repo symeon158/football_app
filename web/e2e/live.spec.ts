@@ -13,9 +13,9 @@ async function playOn(pages: Page[], steps = 180) {
   for (const page of pages) expect((await measured(page))!.apart).toBe(false);
 }
 
-test("live: invite a friend by link, both get ready, play the same match, and one leaves", async ({ browser }) => {
+test("live: invite a friend by link to five against five, both get ready, play the same match, and one leaves", async ({ browser }) => {
   test.setTimeout(300_000); // two matches in 3D at once, and GitHub's machines have no graphics card
-  const errors: string[] = [], { host, guest, username } = await meet(browser, errors);
+  const errors: string[] = [], { host, guest, username } = await meet(browser, errors, "5 v 5");
   await kickOff(host, guest, username);
 
   await host.keyboard.down("ArrowRight");
@@ -108,11 +108,12 @@ test("live: they talk, one pauses, one loads the page again, the line breaks, an
   await Promise.all([host.context().close(), guest.context().close()]);
 });
 
-test("live: a league match to full time is checked, pays both, and is in the table", async ({ browser }) => {
+test("live: a league match of three against three to full time is checked, pays both, and is in the table", async ({ browser }) => {
   test.setTimeout(420_000);
   const errors: string[] = [], host = await manager(browser, errors), guest = await manager(browser, errors);
   await host.page.goto("/leagues");
   await host.page.fill("#league-name", "Live points");
+  await host.page.locator("label:has(input[value='3v3'])").click();
   await host.page.getByRole("button", { name: "Create league" }).click();
   await host.page.waitForURL(/\/leagues\/[0-9a-f-]{36}$/);
   const league = host.page.url();
@@ -156,6 +157,7 @@ test("live: a league match to full time is checked, pays both, and is in the tab
     await page.getByRole("link", { name: "Match report" }).click();
     await expect(page.getByText(`Live match against ${username}`)).toBeVisible();
     await expect(page.getByText("Played live · result checked")).toBeVisible();
+    await expect(page.getByLabel("Match details").getByText(/3 v 3 · 2 × 3 min/)).toBeVisible();
   }
   await guest.page.goto(league);
   await expect(guest.page.getByText("1 of 2 matches played.")).toBeVisible();

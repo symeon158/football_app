@@ -2,7 +2,7 @@
  * The laws of the game that a match can be played with: offside, cards, a golden goal and
  * "first to N goals". What a referee sees and decides is here; what happens then is in `game.ts`.
  */
-import { PITCH, type Side } from "../match3d/director";
+import type { Side } from "../match3d/director";
 import type { Game, RestartKind } from "./game";
 import type { Body } from "./team";
 
@@ -10,18 +10,17 @@ export type Laws = {
   offside: boolean;
   /** Level at full time: extra time, and the next goal wins. */
   golden: boolean;
-  /** The match is over when a side has this many goals (0 = off). */
+  /** The match is over when a side has this many goals (0 = off: then at `MOST_GOALS`). */
   first: number;
 };
 /** Every match that says nothing else. (Cards are always shown.) */
 export const LAWS: Laws = { offside: true, golden: false, first: 0 };
 
+/** With this many goals the match is decided, whatever the clock says (the records take no more, either). */
+export const MOST_GOALS = 20;
+
 /** Extra time lasts this part of a half: 30 minutes instead of 45. */
 export const EXTRA = 2 / 3;
-/** With fewer than seven men a side could not go on: nobody is sent off after that many. */
-export const MOST_RED = 4;
-
-const L = PITCH.halfLength;
 
 /* --------------------------------------------------------------- offside */
 
@@ -36,7 +35,7 @@ export const FREE_FROM: readonly RestartKind[] = ["throw", "corner", "goalkick"]
  * goalkeeper is usually the last), with the ball, or on the halfway line, whichever is furthest.
  */
 export function offsideLine(g: Game, side: Side): number {
-  let last = -L, second = -L;
+  let last = -g.L, second = -g.L;
   const d = side === "home" ? 1 : -1;
   for (const o of g.bodies) {
     if (o.side === side || o.out) continue;
@@ -63,19 +62,19 @@ export type Booking = { by: number; card: Card; why: string };
 export function cardFor(g: Game, by: Body, on: Body, behind: boolean, box: boolean, dice: number): Booking | null {
   if (by.a.isKeeper) return null;
   let card: Card | null = null, why = "";
-  if (lastMan(g, by, on)) [card, why] = box ? ["yellow", "Stopped a clear chance"] : ["red", "Last man"];
+  if (lastMan(g, by, on)) [card, why] = box || g.pitch.cage ? ["yellow", "Stopped a clear chance"] : ["red", "Last man"]; // (on a small pitch nearly everybody is the last man)
   else if (behind) [card, why] = dice < 0.08 ? ["red", "Dangerous tackle"] : dice < 0.8 ? ["yellow", "Tackle from behind"] : [null, ""];
   else if (dice < 0.4) [card, why] = ["yellow", "Late tackle"];
   if (!card) return null;
   if (card === "yellow" && by.card === "yellow") [card, why] = ["red", "Second yellow"];
   // (A side is never left with too few men.)
-  if (card === "red" && g.bodies.filter((b) => b.side === by.side && b.out).length >= MOST_RED) return by.card ? null : { by: by.i, card: "yellow", why };
+  if (card === "red" && g.bodies.filter((b) => b.side === by.side && b.out).length >= g.pitch.mostRed) return by.card ? null : { by: by.i, card: "yellow", why };
   return { by: by.i, card, why };
 }
 
 /** The man brought down had the ball and only the goalkeeper before him. */
 function lastMan(g: Game, by: Body, on: Body) {
-  const u = on.a.pos.x * on.dir;
-  if (g.ball.owner !== on.i || u < 12 || Math.abs(on.a.pos.z) > 17) return false;
-  return !g.outfield(by.side).some((o) => o !== by && o.a.pos.x * on.dir > u - 0.5 && Math.abs(o.a.pos.z - on.a.pos.z) < 14);
+  const u = on.a.pos.x * on.dir, { k } = g;
+  if (g.ball.owner !== on.i || u < 12 * k || Math.abs(on.a.pos.z) > 17 * k) return false;
+  return !g.outfield(by.side).some((o) => o !== by && o.a.pos.x * on.dir > u - 0.5 && Math.abs(o.a.pos.z - on.a.pos.z) < 14 * k);
 }

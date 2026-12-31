@@ -12,7 +12,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getLiveInvitation, getLiveRoom } from "@/lib/data/live";
 import { getViewer } from "@/lib/data/viewer";
 import { publicEnv } from "@/lib/env";
+import { PITCHES } from "@/lib/match3d/pitch";
 import { uuidSchema } from "@/lib/validation/collection";
+import { formatLabel } from "@/lib/validation/league";
 
 export const metadata: Metadata = { title: "Live match" };
 
@@ -50,7 +52,7 @@ async function Content({ params, searchParams }: PageProps<"/matches/live/[id]">
     <Panel title="Live match" className="mx-auto max-w-2xl">
       <h1 className="text-xl font-bold">{invitation.host} invites you</h1>
       <p className="mb-4 mt-1 text-sm text-muted-foreground">
-        {invitation.minutes} minutes{invitation.league ? `, by the rules of ${invitation.league}` : ""}. You play with your saved team, and both of you move your players yourselves.
+        {formatLabel(invitation.format)}, {invitation.minutes} minutes{invitation.league ? `, by the rules of ${invitation.league}` : ""}. {invitation.format === "11v11" ? "You play with your saved team" : `The best ${PITCHES[invitation.format].men} of your saved team play`}, and both of you move your players yourselves.
       </p>
       <JoinLive room={id} />
     </Panel>

@@ -212,14 +212,15 @@ export function drawGauges(g: Game, gauges: Gauges, colours: Record<Side, string
     (power.firstElementChild as HTMLElement).style.width = `${Math.round((now?.part ?? 0) * 100)}%`;
   }
   if (!c) return;
-  const x = (v: number) => ((v + 56) / 112) * MAP.w, y = (v: number) => ((v + 37) / 74) * MAP.h;
+  // (A small pitch fills the map as well as it can.)
+  const { L, W } = g, k = Math.min(MAP.w / (2 * L + 7), MAP.h / (2 * W + 6)), x = (v: number) => MAP.w / 2 + v * k, y = (v: number) => MAP.h / 2 + v * k;
   c.clearRect(0, 0, MAP.w, MAP.h);
   c.strokeStyle = "rgba(255,255,255,.35)";
   c.lineWidth = 2;
-  c.strokeRect(x(-52.5), y(-34), x(52.5) - x(-52.5), y(34) - y(-34));
+  c.strokeRect(x(-L), y(-W), 2 * L * k, 2 * W * k);
   c.beginPath();
-  c.moveTo(x(0), y(-34));
-  c.lineTo(x(0), y(34));
+  c.moveTo(x(0), y(-W));
+  c.lineTo(x(0), y(W));
   c.stroke();
   const dot = (px: number, pz: number, r: number, colour: string) => {
     c.fillStyle = colour;

@@ -2,13 +2,12 @@
  * How the ball travels: the hardness of a pass, the arc of a cross, where a loose ball will be, and
  * the posts and the bar. The physics itself (`stepBall`) is shared with the matches that are shown.
  */
-import { BALL_PHYSICS, PITCH, stepBall, type Ball, type Vec } from "../match3d/director";
+import { BALL_PHYSICS, stepBall, type Ball, type Vec } from "../match3d/director";
+import type { Pitch } from "../match3d/pitch";
 import { len } from "./maths";
 
 /** One step of the match (seconds). Always the same, so that a match can be repeated exactly. */
 export const TICK = 1 / 60;
-
-const L = PITCH.halfLength, G = PITCH.goalHalf, H = PITCH.goalHeight;
 
 /** A ball struck along the grass at 34 m/s, tick by tick until it stops: its speed and the metres covered. */
 const SPEED: number[] = [], WAY: number[] = [];
@@ -48,11 +47,11 @@ export function flight(b: Ball, to: Vec, y: number, t: number): { vel: Vec; vy: 
 }
 
 /** The same kick, corrected until the ball really is at that height and place then: `flight` is a little high over long distances. */
-export function flightTo(b: Ball, to: Vec, y: number, t: number): { vel: Vec; vy: number } {
+export function flightTo(b: Ball, to: Vec, y: number, t: number, pitch: Pitch): { vel: Vec; vy: number } {
   const f = flight(b, to, y, t), n = Math.round(t / TICK);
   for (let i = 0; i < 2; i++) {
     const q: Ball = { ...b, pos: { ...b.pos }, vel: { ...f.vel }, vy: f.vy, owner: null, held: false };
-    for (let k = 0; k < n; k++) stepBall(q, TICK);
+    for (let k = 0; k < n; k++) stepBall(q, TICK, pitch);
     f.vel = { x: f.vel.x + (to.x - q.pos.x) / t, z: f.vel.z + (to.z - q.pos.z) / t };
     f.vy += (y - q.y) / t;
   }
@@ -69,12 +68,12 @@ export function soon(b: Ball, t: number): Vec {
 export type Point = { t: number; x: number; z: number; y: number; v: number };
 
 /** Where the ball will be over the next seconds if nobody touches it. */
-export function predict(ball: Ball, seconds: number): Point[] {
+export function predict(ball: Ball, seconds: number, pitch: Pitch): Point[] {
   const b: Ball = { ...ball, pos: { ...ball.pos }, vel: { ...ball.vel }, owner: null, held: false };
   const path: Point[] = [];
   for (let i = 0, n = Math.ceil(seconds * 30); i <= n; i++) {
     path.push({ t: i / 30, x: b.pos.x, z: b.pos.z, y: b.y, v: len(b.vel.x, b.vel.z) });
-    stepBall(b, 1 / 30);
+    stepBall(b, 1 / 30, pitch);
   }
   return path;
 }
@@ -82,11 +81,11 @@ export function predict(ball: Ball, seconds: number): Point[] {
 /** Radius of the posts and the bar plus the ball's own: how near its centre can come. */
 const WOOD = 0.06 + 0.11;
 
-/** Moves the ball on by one tick. Returns true when it hit a post or the bar. */
-export function roll(b: Ball): boolean {
-  const x0 = b.pos.x, z0 = b.pos.z, y0 = b.y, wasIn = b.netted;
-  stepBall(b, TICK);
-  if (b.held || wasIn || Math.abs(b.pos.x) < L - 0.6 || Math.abs(x0) > L + 0.4 || Math.abs(b.pos.z) > G + 1.2) return false;
+/** Moves the ball on by one tick. Says when it hit a post or the bar, or came off the boards. */
+export function roll(b: Ball, pitch: Pitch): "wood" | "wall" | null {
+  const x0 = b.pos.x, z0 = b.pos.z, y0 = b.y, wasIn = b.netted, L = pitch.halfLength, G = pitch.goalHalf, H = pitch.goalHeight;
+  const wall = stepBall(b, TICK, pitch) ? "wall" : null;
+  if (b.held || wasIn || Math.abs(b.pos.x) < L - 0.6 || Math.abs(x0) > L + 0.4 || Math.abs(b.pos.z) > G + 1.2) return wall;
   const gx = b.pos.x > 0 ? L : -L;
   // A few points along this tick's way: fast balls cover half a metre.
   for (let i = 1; i <= 4; i++) {
@@ -114,7 +113,7 @@ export function roll(b: Ball): boolean {
     b.pos.z = z + nz * 0.03;
     b.y = Math.max(0.11, y + ny * 0.03);
     b.netted = false;
-    return true;
+    return "wood";
   }
-  return false;
+  return wall;
 }

@@ -7,6 +7,7 @@ import { Footballer } from "../match3d/footballer";
 import { B, BONE_COUNT, type Clip } from "../match3d/motion";
 import { IDLE } from "./controls";
 import { Game } from "./game";
+import { sideFor } from "./small";
 import type { PlayTeam } from "./team";
 
 /** The real movement library that ships with the game. */
@@ -36,8 +37,8 @@ function away(p: Point, a: Point, b: Point, beyond = 1) {
 
 describe("foot and ball", () => {
   // The user's own words: "pressing the shoot button seems to kick the air and after that the ball is moving".
-  it("nobody kicks the air: whenever the ball changes its way, a boot, a head or a body is there", () => {
-    const g = new Game({ home: team("Home"), away: team("Away"), seed: 5, level: "normal", half: 26, auto: true });
+  it.each([["11v11", 5, 26], ["5v5", 2, 30], ["3v3", 3, 40]] as const)("nobody kicks the air in %s: whenever the ball changes its way, a boot, a head or a body is there", (format, seed, half) => {
+    const g = new Game({ home: sideFor(team("Home"), format), away: sideFor(team("Away"), format), seed, level: "normal", half, format, auto: true });
     const men = g.agents.map((a) => new Footballer(a, clips, squad.joints));
     /** From the middle of the ball to the surface of the nearest part of this player (0 = they touch). */
     const gap = (i: number, ball: Point) => {
@@ -56,15 +57,17 @@ describe("foot and ball", () => {
       const T = g.touch;
       men.forEach((m, k) => m.step(1 / 60, { ball, onBall: ball.owner === k, arrivalIn: g.receiver === k ? g.arrivalIn : Infinity, cuts: g.cuts, scene: "play", dejected: false, touch: T?.player === k ? T : null }, true));
       if (!before || g.state !== "play" || g.cuts !== was.cuts || was.held || ball.held || Math.hypot(ball.vel.x - was.x, ball.vel.z - was.z) < 1.2) continue;
-      // Off the grass it goes on the same way, only slower; and near the goal there are the posts.
+      // Off the grass it goes on the same way, only slower; and near the goal there are the posts, on a small pitch the boards all around.
       const bounced = was.y < 0 && ball.vy >= 0 && Math.abs(was.x * ball.vel.z - was.z * ball.vel.x) < 0.01;
-      if (bounced || Math.abs(ball.pos.x) > 51 || g.agents[g.last].isKeeper) continue;
+      if (bounced || Math.abs(ball.pos.x) > g.L - 1.5 || (g.pitch.cage && Math.abs(ball.pos.z) > g.W - 0.7) || g.agents[g.last].isKeeper) continue;
       gaps.push(Math.min(before[g.last], gap(g.last, at)));
     }
     gaps.sort((a, b) => a - b);
     expect(gaps.length).toBeGreaterThan(60);
     expect(gaps[Math.floor(gaps.length / 2)]).toBeLessThan(0);
     expect(gaps[Math.floor(gaps.length * 0.9)]).toBeLessThan(0.05);
-    expect(gaps.at(-1)).toBeLessThan(0.25);
+    // (Rarely a sprinting man's touch is a moment early: he covers 12 cm in every step of the match.)
+    expect(gaps[Math.floor(gaps.length * 0.99)]).toBeLessThan(0.3);
+    expect(gaps.at(-1)).toBeLessThan(format === "11v11" ? 0.25 : 0.4);
   }, 30_000);
 });

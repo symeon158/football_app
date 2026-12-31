@@ -11,10 +11,11 @@ import { Crest } from "@/components/game/crest";
 import { RulesList } from "@/components/league/rules-list";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { graphicsCard } from "@/lib/match3d/device";
+import type { Format } from "@/lib/match3d/pitch";
 import { LENGTHS } from "@/lib/play/team";
 import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
-import type { LeagueRules } from "@/lib/validation/league";
+import { formatLabel, type LeagueRules } from "@/lib/validation/league";
 
 type SquadOption = {
   id: string;
@@ -76,6 +77,12 @@ const DIFFICULTIES = [
   { value: "hard", label: "Hard", hint: "Opponent ≈ 5 above you" },
 ] as const;
 
+const FORMATS: { value: Format; hint: string }[] = [
+  { value: "11v11", hint: "Your whole team on the full pitch" },
+  { value: "5v5", hint: "Your best five on a small pitch with boards" },
+  { value: "3v3", hint: "Your best three, a tiny pitch, goals all the time" },
+];
+
 const optionClass =
   "flex cursor-pointer flex-col gap-1 rounded-xl border p-3 transition has-[:checked]:border-primary has-[:checked]:bg-primary/10 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring";
 
@@ -134,6 +141,7 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
   const [wish, setMode] = useState<(typeof MODES)[number]["value"]>("play");
   const mode = league ? "play" : webgl ? wish : "manage";
   const [minutes, setMinutes] = useState<number>(6);
+  const [format, setFormat] = useState<Format>("11v11");
   // With the browser's back button this page is as it was at the last kick-off, and its key would lead to that match again.
   const router = useRouter();
   const [renewing, renew] = useTransition();
@@ -245,7 +253,21 @@ export function KickoffForm({ squads, idempotencyKey, rewards, goalBonus, goalBo
         </div>
       </fieldset>
 
-      {/* Length (played by hand only) */}
+      {/* How many play, and how long (played by hand only) */}
+      {mode === "play" && !league && (
+        <fieldset className="space-y-2">
+          <legend className="text-sm font-semibold">Players</legend>
+          <div className="grid grid-cols-3 gap-2">
+            {FORMATS.map(({ value, hint }) => (
+              <label key={value} className={optionClass}>
+                <input type="radio" name="format" value={value} checked={format === value} onChange={() => setFormat(value)} className="sr-only" />
+                <span className="text-sm font-medium">{formatLabel(value)}</span>
+                <span className="text-[11px] text-muted-foreground">{hint}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
       {mode === "play" && !league && (
         <fieldset className="space-y-2">
           <legend className="text-sm font-semibold">Length</legend>

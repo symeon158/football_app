@@ -68,6 +68,9 @@ export class MatchSound {
       case "post":
         this.ring(now);
         break;
+      case "wall": // a dull knock on the boards
+        this.burst(now, 0.1, 240, 0.4, "lowpass");
+        break;
       case "save":
         this.burst(now, 0.12, 200, 0.6, "lowpass");
         this.swell(now + 0.05, 1.2, 700, 0.3);

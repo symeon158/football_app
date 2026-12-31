@@ -6,9 +6,10 @@ import { useState, useTransition, type ReactNode } from "react";
 import { changeRules, createLeague, joinLeague, type LeagueResult } from "@/app/(game)/leagues/actions";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { PITCHES } from "@/lib/match3d/pitch";
 import { useHydrated } from "@/lib/use-hydrated";
 import { cn } from "@/lib/utils";
-import { DEFAULT_RULES, FIRST_TO, formatLabel, HALF_MINUTES, HOME_PITCHES, LEAGUE_FORMATS, notPlayable, PITCH_LABELS, type LeagueRules } from "@/lib/validation/league";
+import { DEFAULT_RULES, FIRST_TO, formatLabel, HALF_MINUTES, HOME_PITCHES, LEAGUE_FORMATS, PITCH_LABELS, type LeagueRules } from "@/lib/validation/league";
 
 function Status({ r }: { r: LeagueResult | null }) {
   if (!r?.message) return null;
@@ -24,9 +25,6 @@ const optionClass =
 const selectClass = "h-10 w-full rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50";
 const range = ({ min, max }: { min: number; max: number }) => Array.from({ length: max - min + 1 }, (_, i) => min + i);
 
-/** Why this one rule can't be chosen yet (the same check the server makes), or undefined when it can. */
-const whyNot = (change: Partial<LeagueRules>) => notPlayable({ ...DEFAULT_RULES, ...change })[0]?.message;
-
 function Rule({ legend, note, children }: { legend: string; note?: string; children: ReactNode }) {
   return (
     <fieldset className="space-y-2">
@@ -39,14 +37,13 @@ function Rule({ legend, note, children }: { legend: string; note?: string; child
 
 function RulesFields({ rules, onChange }: { rules: LeagueRules; onChange: (rules: LeagueRules) => void }) {
   const set = (change: Partial<LeagueRules>) => onChange({ ...rules, ...change });
-  const later = LEAGUE_FORMATS.filter((format) => whyNot({ format })).map(formatLabel);
   return (
     <div className="space-y-5">
-      <Rule legend="Format" note={later.length ? `${later.join(" and ")} can't be played yet: every match is 11 against 11.` : undefined}>
+      <Rule legend="Format" note={rules.format === "11v11" ? undefined : `A small pitch with boards: the ball never goes out. The best ${PITCHES[rules.format].men} of each team play.`}>
         <div className="grid grid-cols-3 gap-2">
           {LEAGUE_FORMATS.map((format) => (
             <label key={format} className={optionClass}>
-              <input type="radio" name="format" value={format} checked={rules.format === format} disabled={Boolean(whyNot({ format }))} onChange={() => set({ format })} className="sr-only" />
+              <input type="radio" name="format" value={format} checked={rules.format === format} onChange={() => set({ format, offside: format === "11v11" })} className="sr-only" />
               {formatLabel(format)}
             </label>
           ))}
@@ -58,15 +55,15 @@ function RulesFields({ rules, onChange }: { rules: LeagueRules; onChange: (rules
             {range(HALF_MINUTES).map((m) => <option key={m} value={m}>2 × {m} {m === 1 ? "minute" : "minutes"}</option>)}
           </select>
         </Rule>
-        <Rule legend="First to" note="The match ends when a side has this many goals.">
-          <select aria-label="First to this many goals" value={rules.firstTo} disabled={Boolean(whyNot({ firstTo: 1 }))} onChange={(e) => set({ firstTo: Number(e.target.value) })} className={selectClass}>
+        <Rule legend="First to" note="The match ends when a side has this many goals (at 20 in any case).">
+          <select aria-label="First to this many goals" value={rules.firstTo} onChange={(e) => set({ firstTo: Number(e.target.value) })} className={selectClass}>
             {range(FIRST_TO).map((n) => <option key={n} value={n}>{n ? `${n} ${n === 1 ? "goal" : "goals"}` : "Off"}</option>)}
           </select>
         </Rule>
         {([["offside", "Offside", ""], ["goldenGoal", "Golden goal", "After a draw: extra time, and the next goal wins."]] as const).map(([rule, label, note]) => (
           <Rule key={rule} legend={label} note={note}>
             <label className={cn(optionClass, "justify-start gap-2")}>
-              <input type="checkbox" checked={rules[rule]} disabled={Boolean(whyNot({ [rule]: true }))} onChange={(e) => set({ [rule]: e.target.checked })} className="size-4 accent-primary" />
+              <input type="checkbox" checked={rules[rule]} onChange={(e) => set({ [rule]: e.target.checked })} className="size-4 accent-primary" />
               {rules[rule] ? "On" : "Off"}
             </label>
           </Rule>

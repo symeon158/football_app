@@ -18,7 +18,7 @@ import { Floodlights, Picture } from "./light";
 import { People } from "./people";
 import { Shade } from "./shade";
 import type { Squad } from "./squad";
-import { seats, Stadium } from "./stadium";
+import { planFor, seats, Stadium } from "./stadium";
 
 /**
  * `shade`: size of the picture with everybody's shadows on the grass (0 = round spots instead).
@@ -104,23 +104,23 @@ export class Show {
       if (!wanted()) throw new Gone();
     };
     try {
-      const s = SETTINGS[show.level];
+      const s = SETTINGS[show.level], { pitch } = stage, plan = planFor(pitch);
       const look = { homeTeam: o.homeTeam, awayTeam: o.awayTeam, homeColor: o.homeColor, awayColor: o.awayColor, shadows: s.shadows };
       await go();
       const people = (show.people = new People(squad, stage, { ...look, cloth: s.cloth }));
       show.scene.add(people.group);
       await go();
-      show.stadium = new Stadium(look);
-      if (s.shade) show.shade = new Shade(squad, people.persons, s.shade, show.stadium.casters);
+      show.stadium = new Stadium(look, plan);
+      if (s.shade) show.shade = new Shade(squad, people.persons, s.shade, show.stadium.casters, pitch);
       people.setSpots(!show.shade);
       show.ball.setSpot(!show.shade);
-      show.turf = new Turf({ shade: show.shade, blades: s.blades });
+      show.turf = new Turf({ pitch, shade: show.shade, blades: s.blades });
       show.scene.add(show.turf.group, show.stadium.group);
       await go();
       show.photo = await photographCrowd(gl, squad, people.kits.home, people.kits.away, go);
-      const taken = seats(s.crowd);
+      const taken = seats(plan, s.crowd);
       show.crowd = new Crowd(taken, show.photo.texture);
-      show.flags = new Flags(taken, o.homeColor, o.awayColor);
+      show.flags = new Flags(taken, o.homeColor, o.awayColor, { x: plan.front.x, z: pitch.halfWidth, y: plan.tiers[0].base }, pitch.cage ? 7 : 22);
       show.scene.add(show.crowd.group, show.flags.mesh);
       await go();
       show.resize(canvas.clientWidth || 1280, canvas.clientHeight || 720);
@@ -185,7 +185,7 @@ export class Show {
     this.tag.update(delta, d, live, (i, out) => people.headOf(i, out), (p) => crew.heightAt(p), Math.max(0.05, Math.min(0.13, 34 / this.height)) * (d.pointer === undefined ? 1 : 0.8));
     this.confetti.update(d, this.camera.position);
     // The crowd: up when their side scores, restless when a goal is near, on their feet at kick-off.
-    const danger = Math.max(0, (Math.abs(d.ball.pos.x) - 30) / 22) * 0.25;
+    const danger = Math.max(0, (Math.abs(d.ball.pos.x) / d.pitch.halfLength - 0.57) / 0.42) * 0.25;
     const party = d.sinceGoal < 7 ? 1 : 0;
     const base = waiting || d.camera === "kickoff" ? 0.4 : 0.05;
     const joy = (side: "home" | "away") => (party ? (d.possession === side ? 1 : 0) : Math.max(base, d.possession === side ? danger : 0));

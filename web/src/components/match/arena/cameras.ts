@@ -3,14 +3,13 @@
  * stand with a long lens, panning ahead of the ball and zooming in near goal. Around it: a walk
  * along the faces of the two teams before the match, a swoop down to the centre circle at
  * kick-off, a camera by the corner flag for celebrations and two replay angles. A match played by
- * hand has a higher, wider and calmer main camera, and one behind the taker of a penalty.
+ * hand has a higher, wider and calmer main camera, and one behind the taker of a penalty. On a small
+ * pitch every camera is nearer, and those down at the grass stay inside the fence.
  */
 import * as THREE from "three";
 
-import { LINE_UP_Z, PITCH } from "@/lib/match3d/director";
 import type { Stage } from "@/lib/match3d/stage";
 
-const L = PITCH.halfLength, W = PITCH.halfWidth;
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 const smooth = (t: number) => {
   const k = clamp(t, 0, 1);
@@ -125,7 +124,7 @@ export class CameraCrew {
   /* --------------------------------------------------------- open play */
 
   private main(dt: number, cut: boolean, f: Frame) {
-    const d = this.stage, b = d.ball, dir = d.possession === "home" ? 1 : -1;
+    const d = this.stage, { halfLength: L, halfWidth: W } = d.pitch, b = d.ball, dir = d.possession === "home" ? 1 : -1;
     // Follow the player and the ball together, so that touches on the ball do not shake the picture.
     const man = d.carrier();
     const bx = man ? (b.pos.x + man.pos.x) / 2 : b.pos.x, bz = man ? (b.pos.z + man.pos.z) / 2 : b.pos.z;
@@ -178,7 +177,7 @@ export class CameraCrew {
    * team-mates?), and calm, so that a direction on the stick always means the same on the pitch.
    */
   private play(dt: number, cut: boolean, f: Frame) {
-    const d = this.stage, b = d.ball, man = d.carrier(), me = d.pointer ? d.agents[d.pointer.player] : null;
+    const d = this.stage, { halfLength: L, halfWidth: W, cage } = d.pitch, b = d.ball, man = d.carrier(), me = d.pointer ? d.agents[d.pointer.player] : null;
     // A ball on its way is followed to where it is going, not from behind.
     const bx = man ? (b.pos.x + man.pos.x) / 2 : clamp(b.pos.x + clamp(b.vel.x * 0.4, -7, 7), -L, L);
     const bz = man ? (b.pos.z + man.pos.z) / 2 : clamp(b.pos.z + clamp(b.vel.z * 0.5, -7, 7), -W, W);
@@ -188,10 +187,10 @@ export class CameraCrew {
     // The player under control belongs in the picture too, as far as that is possible.
     const mx = me ? clamp(me.pos.x - bx, -14, 14) : 0, mz = me ? clamp(me.pos.z - bz, -14, 14) : 0;
     // A corner is about what happens in front of goal, not about the man who takes it.
-    const corner = Math.abs(b.pos.x) > L - 3 && Math.abs(b.pos.z) > W - 6;
-    const size = this.tall((f.small ? 14.5 : 17.5) + (corner ? 3.5 : Math.max(0, Math.abs(mx) - 9) * 0.5 + Math.max(0, Math.abs(mz) - 8) * 0.3), corner ? 26 : 21);
-    const tx = corner ? Math.sign(bx) * (L - 11) : clamp(bx + this.lead.x + mx * 0.3, -L + 9, L - 9);
-    const tz = corner ? bz * 0.4 : clamp((bz + mz * 0.3) * 0.9 - 1.5, -W + 9, W - 9);
+    const corner = !cage && Math.abs(b.pos.x) > L - 3 && Math.abs(b.pos.z) > W - 6;
+    const size = this.tall((f.small ? 14.5 : 17.5) * (cage ? 0.84 : 1) + (corner ? 3.5 : Math.max(0, Math.abs(mx) - 9) * 0.5 + Math.max(0, Math.abs(mz) - 8) * 0.3), corner ? 26 : cage ? 18.5 : 21);
+    const tx = corner ? Math.sign(bx) * (L - 11) : clamp(bx + this.lead.x + mx * 0.3, -L + (cage ? 7.5 : 9), L - (cage ? 7.5 : 9));
+    const tz = corner ? bz * 0.4 : cage ? clamp((bz + mz * 0.3) * 0.7 - 0.5, -W * 0.45, W * 0.4) : clamp((bz + mz * 0.3) * 0.9 - 1.5, -W + 9, W - 9);
     const px = clamp(tx * 0.78, -L * 0.72, L * 0.72), ty = 0.4 + Math.max(0, b.y - 3) * 0.25;
     if (cut) {
       this.x.jump(tx);
@@ -206,7 +205,8 @@ export class CameraCrew {
       this.size.to(size, 1.6, dt);
       this.px.to(px, 1.3, dt);
     }
-    this.pos.set(this.px.x, 23.5, W + 18);
+    if (cage) this.pos.set(this.px.x, 18.5, W + 13);
+    else this.pos.set(this.px.x, 23.5, W + 18);
     this.look.set(this.x.x, this.y.x, this.z.x);
     this.tremble();
     this.soft = 0;
@@ -215,13 +215,13 @@ export class CameraCrew {
 
   /** A penalty: over the taker's shoulder, the whole goal in the picture. Right on the stick is right in the goal. */
   private penalty(dt: number, cut: boolean) {
-    const b = this.stage.ball, d = b.pos.x > 0 ? 1 : -1;
+    const { ball: b, pitch: { halfLength: L, penaltySpot, goalHalf, cage } } = this.stage, d = b.pos.x > 0 ? 1 : -1;
     const y = clamp(0.55 + b.y * 0.3, 0.6, 1.5);
     if (cut) this.y.jump(y);
     else this.y.to(y, 0.5, dt);
-    this.pos.set(d * (PITCH.penaltySpot - 12), 2.7, -d * 1.9);
+    this.pos.set(d * (penaltySpot - (cage ? 9 : 12)), 2.7, -d * 1.9);
     this.look.set(d * L, this.y.x, 0);
-    this.size.jump(this.tall(7.4, 9.6));
+    this.size.jump(cage ? this.tall(5.6, goalHalf * 2 + 2.2) : this.tall(7.4, 9.6));
     this.x.jump(d * L);
     this.z.jump(0);
     this.soft = 0.15;
@@ -241,21 +241,23 @@ export class CameraCrew {
   /* -------------------------------------------------- before the match */
 
   private lineUp(f: Frame) {
+    const { halfLength: L, halfWidth: W, lineUp, men, cage } = this.stage.pitch;
     const t = f.calm ? WIDE * 0.99 : this.t % (WIDE + WALK), round = Math.floor(this.t / (WIDE + WALK));
     if (t < WIDE) {
       // The whole stadium, coming down slowly towards the teams.
       const k = t / WIDE, side = round % 2 ? -1 : 1;
-      this.pos.set(side * mix(30, 21, k), mix(17, 9.5, k), mix(48, 38, k));
-      this.look.set(side * mix(-5, -1, k), 1, mix(-4, LINE_UP_Z - 3, k));
-      this.size.jump(this.tall(mix(30, 15, k), mix(28, 24, k) / (1 - f.aside)));
+      if (cage) this.pos.set(side * mix(0.8, 0.5, k) * L, mix(12, 6, k), mix(W + 11, W + 4, k));
+      else this.pos.set(side * mix(30, 21, k), mix(17, 9.5, k), mix(48, 38, k));
+      this.look.set(side * mix(-5, -1, k), 1, mix(-4, lineUp - 3, k));
+      this.size.jump(cage ? this.tall(mix(21, 10, k), mix(24, 15, k) / (1 - f.aside)) : this.tall(mix(30, 15, k), mix(28, 24, k) / (1 - f.aside)));
       this.soft = 0;
       this.reach = 26;
       return f.aside * 0.5;
     }
     // Along the faces, from the home goalkeeper's end of the line to the away side's.
-    const k = (t - WIDE) / WALK, x = mix(-11.6, 11.6, k);
-    this.pos.set(x - 0.9, 1.62, LINE_UP_Z + 4.4);
-    this.look.set(x, 1.45, LINE_UP_Z);
+    const k = (t - WIDE) / WALK, end = 1.5 + (men - 1) * 0.92 + 0.9, x = mix(-end, end, k);
+    this.pos.set(x - 0.9, 1.62, lineUp + 4.4);
+    this.look.set(x, 1.45, lineUp);
     this.size.jump(this.tall(f.small ? 1.5 : 1.95, 1.5 / (1 - f.aside)));
     this.soft = 0.8;
     this.reach = 8;
@@ -269,10 +271,11 @@ export class CameraCrew {
 
   private kickoff(f: Frame) {
     // Down from the roof to the feet of the player who starts the match.
-    const k = f.calm ? 1 : smooth(this.t / SWOOP), arc = Math.sin(k * Math.PI);
-    this.pos.set(mix(-20, -4.6, k) - arc * 5, mix(21, 1.45, k), mix(33, 7.4, k) + arc * 2);
+    const { cage, halfWidth: W } = this.stage.pitch, k = f.calm ? 1 : smooth(this.t / SWOOP), arc = Math.sin(k * Math.PI);
+    if (cage) this.pos.set(mix(-12, -4.6, k) - arc * 2, mix(15, 1.45, k), mix(W + 8, 6.6, k));
+    else this.pos.set(mix(-20, -4.6, k) - arc * 5, mix(21, 1.45, k), mix(33, 7.4, k) + arc * 2);
     this.look.set(mix(6, 0.2, k), mix(0.5, 0.95, k), mix(-7, 0, k));
-    this.size.jump(this.tall(mix(34, 3.7, k), mix(34, 4.4, k)));
+    this.size.jump(this.tall(mix(cage ? 24 : 34, 3.7, k), mix(cage ? 24 : 34, 4.4, k)));
     this.soft = k * 0.45;
     this.reach = mix(28, 12, k);
   }
@@ -281,7 +284,7 @@ export class CameraCrew {
 
   /** From beside the corner flag, with a long lens: the scorer comes running towards us. */
   private celebrate(dt: number, cut: boolean) {
-    const d = this.stage, hero = d.hero, flag = d.party ?? { x: L - 4, z: W - 5 };
+    const d = this.stage, { halfLength: L, halfWidth: W, cage } = d.pitch, hero = d.hero, flag = d.party ?? { x: L - 4, z: W - 5 };
     const sx = Math.sign(flag.x), sz = Math.sign(flag.z);
     const p = hero?.pos ?? d.ball.pos;
     const near = Math.hypot(p.x - flag.x, p.z - flag.z);
@@ -299,6 +302,7 @@ export class CameraCrew {
     }
     const s = this.t;
     this.pos.set(flag.x + sx * 5.6 + Math.sin(s * 1.3) * 0.03, 1.4 + Math.sin(s * 1.9) * 0.02, flag.z + sz * 4.2);
+    if (cage) this.pos.set(clamp(this.pos.x, -L + 0.5, L - 0.5), this.pos.y, clamp(this.pos.z, -W + 0.5, W - 0.5));
     this.look.set(this.x.x, this.y.x, this.z.x);
     this.soft = 1;
     this.reach = 11;
@@ -306,7 +310,7 @@ export class CameraCrew {
 
   /** Slow motion: by turns from the touchline at grass height and from behind the goal. */
   private replay(dt: number, cut: boolean) {
-    const d = this.stage, b = d.ball, dir = d.possession === "home" ? 1 : -1;
+    const d = this.stage, { halfLength: L, halfWidth: W, cage } = d.pitch, b = d.ball, dir = d.possession === "home" ? 1 : -1;
     const hero = d.hero;
     const low = this.replays % 2 === 1;
     const flying = b.shot || b.netted || !hero;
@@ -324,7 +328,8 @@ export class CameraCrew {
       this.z.to(tz, 0.3, dt);
       this.size.to(size, 0.8, dt);
     }
-    if (low) this.pos.set(dir * (L - 9), 1.15, W + 2.6);
+    if (low) this.pos.set(dir * (L - (cage ? 7 : 9)), 1.15, cage ? W - 0.7 : W + 2.6);
+    else if (cage) this.pos.set(dir * (L + 1.6), 5.2, 4.2); // over the fence
     else this.pos.set(dir * (L + 8.4), 4.9, 5.5);
     this.look.set(this.x.x, this.y.x, this.z.x);
     this.soft = low ? 0.9 : 0.3;

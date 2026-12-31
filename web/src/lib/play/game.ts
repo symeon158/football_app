@@ -12,20 +12,20 @@
  * World as in the director: x along the pitch (home attacks +x), z across (+z towards the viewer).
  */
 import {
-  BALL_REST, basePosition, FALL_TIME, KICK_TIME, LINE_UP_Z, PITCH, restingBall, SKILL_MOVES, TACKLE_TIME,
+  BALL_REST, basePosition, FALL_TIME, KICK_TIME, restingBall, SKILL_MOVES, TACKLE_TIME,
   type Agent, type Ball, type CameraMode, type KickKind, type Side, type SkillMove, type SoundCue, type Vec,
 } from "../match3d/director";
+import { PITCHES, type Format, type Pitch } from "../match3d/pitch";
 import type { Pointer, Stage, Touch } from "../match3d/stage";
 import { arrival, flight, flightTo, predict, roll, rolling, soon, TICK, type Point } from "./ball";
 import { attackerFor, carry, choosePass, plan, press, restartBy } from "./brain";
 import { A, B, IDLE, SPRINT, X } from "./controls";
 import { Hands } from "./hands";
 import { finishSave, keepGoal, readCross, readTime } from "./keeper";
-import { beyond, cardFor, EXTRA, FREE_FROM, LAWS, offsideLine, type Booking, type Card, type Laws } from "./laws";
+import { beyond, cardFor, EXTRA, FREE_FROM, LAWS, MOST_GOALS, offsideLine, type Booking, type Card, type Laws } from "./laws";
 import { ahead, clamp, Dice, dist, facingOf, len, mix, PI, unit, wrap } from "./maths";
-import { BOX, MATES, MINDS, noDeeds, other, skillOf, type Body, type Deeds, type Level, type Mind, type PlayTeam } from "./team";
+import { MATES, MINDS, noDeeds, other, skillOf, type Body, type Deeds, type Level, type Mind, type PlayTeam } from "./team";
 
-const L = PITCH.halfLength, W = PITCH.halfWidth, G = PITCH.goalHalf;
 /** A ball this close to his foot is his (metres); this close the foot gets to it in his stride, and this close when he stretches for it. */
 const REACH = 0.62, TOUCH = 0.46, STRETCH = 0.6;
 /** The user's tackle: from this far away he still gets to the ball with one long step (metres from his foot). */
@@ -79,6 +79,8 @@ export type GameOptions = {
   half: number;
   /** Offside, golden goal, first to N (left out: `LAWS`). */
   laws?: Laws;
+  /** How many play, and on which pitch (left out: 11 v 11). */
+  format?: Format;
   /** The computer plays the home side as well (tests). */
   auto?: boolean;
   /** A live match: the visitors have a user, too. Then `level` means nothing, and both sides' team-mates are equally good. */
@@ -131,7 +133,7 @@ export class Game implements Stage {
   /** The user of each side; null where the computer plays. */
   readonly hands: Record<Side, Hands | null>;
   /** With the computer on both sides somebody may still press a button to go on. */
-  private readonly onlooker = new Hands("home");
+  private readonly onlooker = new Hands("home", 0);
   /** Whose screen this is: `me`, `mate`, `charging` … below are about this user. */
   readonly viewer: Side;
   /** What the last thing that happened was, for the screen. */
@@ -173,6 +175,14 @@ export class Game implements Stage {
   /** How much further up the pitch each side plays than usual (metres). */
   readonly push: Record<Side, number>;
   readonly laws: Laws;
+  readonly pitch: Pitch;
+  /** Half the pitch's length and width, half the goal's width, and the scale of distances in the tactics (1 = the full pitch). */
+  readonly L: number;
+  readonly W: number;
+  readonly G: number;
+  readonly k: number;
+  /** From further away nobody scores: there A is a long ball forward. */
+  private readonly range: number;
   /** The outfield players of each side who are on the pitch. */
   private men: Record<Side, Body[]> = { home: [], away: [] };
   private readonly film: Float32Array;
@@ -185,12 +195,18 @@ export class Game implements Stage {
 
   constructor(o: GameOptions) {
     this.options = o;
+    const pitch = (this.pitch = PITCHES[o.format ?? "11v11"]), n = pitch.men;
+    this.L = pitch.halfLength;
+    this.W = pitch.halfWidth;
+    this.G = pitch.goalHalf;
+    this.k = pitch.scale;
+    this.range = Math.min(38, 1.1 * this.L);
     this.dice = new Dice(o.seed);
     this.half0 = o.half;
-    this.hands = { home: o.auto ? null : new Hands("home"), away: o.two ? new Hands("away") : null };
+    this.hands = { home: o.auto ? null : new Hands("home", 0), away: o.two ? new Hands("away", n) : null };
     this.viewer = o.viewer ?? "home";
     this.unseen = Boolean(o.unseen);
-    this.film = new Float32Array(o.unseen ? 0 : FRAMES * (22 * KEPT + TAIL));
+    this.film = new Float32Array(o.unseen ? 0 : FRAMES * (2 * n * KEPT + TAIL));
     this.laws = o.laws ?? LAWS;
     this.minds = { home: MATES, away: o.two ? MATES : MINDS[o.level] };
     this.push = { home: PUSH[o.home.tactic ?? "balanced"], away: PUSH[o.away.tactic ?? "balanced"] };
@@ -199,9 +215,9 @@ export class Game implements Stage {
       dive: 0, celebrate: false, star: false, kick: 0, kickKind: "pass", aim: null, contactIn: 0, foot: -1, poke: 0, tackle: 0, skill: 0, fall: 0, catching: 0, reachY: 1.1, off: false, card: null,
       seed: ((i + 1) * 2.399 + (side === "home" ? 0 : 1.3)) % (PI * 2),
     });
-    const team = (side: Side, t: PlayTeam) => t.cards.slice(0, 11).map((c, i): Body => ({
-      i: (side === "home" ? 0 : 11) + i, side, dir: side === "home" ? 1 : -1, skill: skillOf(c),
-      a: agent(side, i, c.name, basePosition(t.slots[i], side)), line: clamp((t.slots[i].y - 20) / 62, 0, 1),
+    const team = (side: Side, t: PlayTeam) => t.cards.slice(0, n).map((c, i): Body => ({
+      i: (side === "home" ? 0 : n) + i, side, dir: side === "home" ? 1 : -1, skill: skillOf(c),
+      a: agent(side, i, c.name, basePosition(t.slots[i], side, pitch)), line: clamp((t.slots[i].y - 20) / 62, 0, 1),
       energy: 1, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 }, spot: { x: 0, z: 0 }, pace: 0, watch: false, job: null, from: -1, touchAt: 0, trap: null, quick: false, duelAt: 0, skillAt: 0, knock: 0, slowTill: 0,
       thinkAt: 0, heading: { x: side === "home" ? 1 : -1, z: 0 }, waited: 0, goTill: 0, slide: null, save: null, away: false, card: null, out: false, did: noDeeds(),
     }));
@@ -210,9 +226,9 @@ export class Game implements Stage {
     this.lineUp();
     this.referee = { ...agent("home", 1, "Referee", { x: 0, z: 0 }), index: 99, number: 0 };
     // Before the match: both teams side by side with the referee, facing the main stand.
-    for (const { a, dir } of this.bodies) Object.assign(a, { pos: { x: -dir * (1.5 + a.index * 0.92), z: LINE_UP_Z }, facing: -PI / 2 });
-    Object.assign(this.referee, { pos: { x: 0, z: LINE_UP_Z }, facing: -PI / 2 });
-    this.ball.pos = { x: 0.32, z: LINE_UP_Z + 0.25 };
+    for (const { a, dir } of this.bodies) Object.assign(a, { pos: { x: -dir * (1.5 + a.index * 0.92), z: pitch.lineUp }, facing: -PI / 2 });
+    Object.assign(this.referee, { pos: { x: 0, z: pitch.lineUp }, facing: -PI / 2 });
+    this.ball.pos = { x: 0.32, z: pitch.lineUp + 0.25 };
   }
 
   private lineUp() {
@@ -341,7 +357,7 @@ export class Game implements Stage {
     return this.men[side];
   }
   keeper(side: Side) {
-    return this.bodies[side === "home" ? 0 : 11];
+    return this.bodies[side === "home" ? 0 : this.pitch.men];
   }
   /** He must not get the ball from a team-mate where he is standing now. */
   offside(b: Body, line = this.offsideAt(b.side)) {
@@ -385,10 +401,10 @@ export class Game implements Stage {
   earliest(b: Body, high = 1.0): Point | null {
     for (let i = 0; i < this.path.length; i += 2) {
       const p = this.path[i];
-      if (p.y <= high && Math.abs(p.x) < L + 1 && Math.abs(p.z) < W + 1 && this.timeTo(b, p) <= p.t) return p;
+      if (p.y <= high && Math.abs(p.x) < this.L + 1 && Math.abs(p.z) < this.W + 1 && this.timeTo(b, p) <= p.t) return p;
     }
     const end = this.path[this.path.length - 1];
-    return end && end.v < 0.5 && Math.abs(end.x) < L && Math.abs(end.z) < W ? { ...end, t: Math.max(end.t, this.timeTo(b, end)) } : null;
+    return end && end.v < 0.5 && Math.abs(end.x) < this.L && Math.abs(end.z) < this.W ? { ...end, t: Math.max(end.t, this.timeTo(b, end)) } : null;
   }
 
   /* -------------------------------------------------------------- a step */
@@ -547,7 +563,7 @@ export class Game implements Stage {
   /** Ten times a second: where is a free ball going, who gets there first, and what does everybody do? */
   private lookAround() {
     const b = this.ball;
-    this.path = b.owner === null ? predict(b, 3.4) : [];
+    this.path = b.owner === null ? predict(b, 3.4, this.pitch) : [];
     for (const side of ["home", "away"] as const) {
       this.first[side] = null;
       if (b.owner !== null) continue;
@@ -555,7 +571,7 @@ export class Game implements Stage {
       for (const p of [this.keeper(side), ...this.men[side]]) {
         // (Who is offside leaves the ball alone, unless it was meant for him.)
         if (this.flagged.has(p.i) && p.i !== this.receiver) continue;
-        if (p.a.isKeeper && (b.shot || Math.abs(b.pos.x + p.dir * L) > 26)) continue;
+        if (p.a.isKeeper && (b.shot || Math.abs(b.pos.x + p.dir * this.L) > 26 * this.k)) continue;
         const at = this.earliest(p, p.i === this.receiver ? 1.3 : 1.0);
         if (at && (!best || at.t < best.at.t)) best = { i: p.i, at };
       }
@@ -588,7 +604,7 @@ export class Game implements Stage {
     if (me.a.isKeeper) return this.control(h, best);
     if (me.a.tackle > 0 || (h.keys & (A | B)) !== 0) return;
     const gain = this.timeTo(me, at) - this.timeTo(best, at), since = this.now - h.switched, loose = b.owner === null && this.receiver < 0;
-    if (b.owner !== null && this.now - h.lost < 0.2 ? gain > 0.4 : h.used && h.pointing() ? since > 2 && gain > 1.4 && dist(me.a.pos, at) > 15 : since > 1.2 && gain > (loose ? 0.5 : 1)) this.control(h, best);
+    if (b.owner !== null && this.now - h.lost < 0.2 ? gain > 0.4 : h.used && h.pointing() ? since > 2 && gain > 1.4 && dist(me.a.pos, at) > 15 * this.k : since > 1.2 && gain > (loose ? 0.5 : 1)) this.control(h, best);
   }
 
   /** The player of a side best placed against the man on the ball: near him, and rather goal-side. */
@@ -695,17 +711,17 @@ export class Game implements Stage {
     const dir = h.pointing();
     if (this.ball.held) return this.fromTheHands(me, key === A || t > TAP, dir ?? { x: me.dir, z: 0 });
     if (key === A) {
-      const far = dist(me.a.pos, { x: me.dir * L, z: 0 });
-      if (far > 38) return this.clear(me, dir); // nobody scores from there: a long ball forward
+      const far = dist(me.a.pos, { x: me.dir * this.L, z: 0 });
+      if (far > this.range) return this.clear(me, dir); // nobody scores from there: a long ball forward
       const z = h.stick.z;
       return this.shoot(me, clamp(t / FULL, 0.15, 1), Math.abs(z) > 0.25 ? clamp(z * 1.2, -1, 1) : null);
     }
     const high = t > TAP, way = dir ?? ahead(me.a.facing);
     const into = high ? attackerFor(this, me) : null; // out wide near the goal: a cross
     if (into) return this.cross(me, into);
-    const to = choosePass(this, me, way, high, high ? 12 + ((t - TAP) / (FULL - TAP)) * 26 : undefined);
+    const to = choosePass(this, me, way, high, high ? (12 + ((t - TAP) / (FULL - TAP)) * 26) * this.k : undefined);
     if (to) this.pass(me, to.to, high);
-    else this.kickAway(me, way, high ? 24 : 14, high);
+    else this.kickAway(me, way, (high ? 24 : 14) * this.k, high);
   }
 
   /* ------------------------------------------------------------- kicks */
@@ -767,7 +783,7 @@ export class Game implements Stage {
     this.flagged.clear();
     const line = this.offsideAt(by.side);
     for (const m of this.men[by.side]) if (m !== by && this.offside(m, line)) this.flagged.add(m.i);
-    this.path = predict(b, 3.4);
+    this.path = predict(b, 3.4, this.pitch);
     this.cues.push("kick");
     if (this.phase.kind === "restart") {
       this.phase = { kind: "play" };
@@ -785,11 +801,11 @@ export class Game implements Stage {
       for (let i = 0; i < 4; i++) {
         // Where he will be when the ball gets there (he runs on for a moment, then comes to meet it).
         const on = to.away ? Math.min(t, 1.5) : Math.min(t, 1.1) * 0.85;
-        at = { x: clamp(a.pos.x + run.x * on, -L + 1.5, L - 1.5), z: clamp(a.pos.z + run.z * on, -W + 2, W - 2) };
+        at = { x: clamp(a.pos.x + run.x * on, -this.L + 1.5, this.L - 1.5), z: clamp(a.pos.z + run.z * on, -this.W + 2, this.W - 2) };
         const d = dist(b.pos, at);
         if (high) t = 0.85 + d / 34;
         // (Softer towards the touchline, so that it stays on the pitch.)
-        else ({ speed, time: t } = rolling(d, Math.abs(at.z) > W - 6 ? Math.min(5.5, arrival(d)) : arrival(d)));
+        else ({ speed, time: t } = rolling(d, Math.abs(at.z) > this.W - 6 ? Math.min(5.5, arrival(d)) : arrival(d)));
       }
       const u = unit(at.x - b.pos.x, at.z - b.pos.z), w = { x: u.x - u.z * err, z: u.z + u.x * err };
       if (high) {
@@ -809,13 +825,13 @@ export class Game implements Stage {
   aerial = false;
   cross(from: Body, to: Body) {
     this.begin(from, "chip", to.a.pos, SWING.chip, () => {
-      const b = this.ball, gx = from.dir * L;
+      const b = this.ball, gx = from.dir * this.L;
       // Towards the six-yard area on his side of it.
       const at = { x: gx - from.dir * clamp(Math.abs(gx - to.a.pos.x), 5.5, 11), z: clamp(to.a.pos.z * 0.75, -6.5, 6.5) };
       const e = (1.1 - from.skill.pass) * 1.5 * (this.byHand(from) ? 0.7 : this.mind(from).error);
       at.x += this.dice.error() * e;
       at.z += this.dice.error() * e;
-      const t = clamp(dist(b.pos, at) / 17, 0.9, 1.7), f = flightTo(b, at, 1.9, t);
+      const t = clamp(dist(b.pos, at) / 17, 0.9, 1.7), f = flightTo(b, at, 1.9, t, this.pitch);
       this.strike(from, f.vel, f.vy);
       this.sendTo(from, to, t);
       this.aerial = true;
@@ -854,43 +870,43 @@ export class Game implements Stage {
   /** Away from danger, up the pitch, towards a forward if there is one. */
   clear(b: Body, dir: Vec | null = null) {
     const way = dir && dir.x * b.dir > -0.2 ? dir : unit(b.dir * 2, Math.sign(b.a.pos.z || 1) * 0.6);
-    const to = choosePass(this, b, way, true, 34);
+    const to = choosePass(this, b, way, true, 34 * this.k);
     if (to) this.pass(b, to.to, true);
-    else this.kickAway(b, way, 34, true);
+    else this.kickAway(b, way, 34 * this.k, true);
   }
 
   /** `power` 0–1; `aim` −1 … 1 across the goal, null = where the goalkeeper is not. */
   shoot(b: Body, power: number, aim: number | null, windup?: number, kind: KickKind = "shot") {
-    const gx = b.dir * L, keeper = this.keeper(other(b.side)), from = this.ball.pos;
-    const far = dist(from, { x: gx, z: 0 });
-    const z0 = aim === null ? this.farSide(keeper, from) * (this.byHand(b) ? 2.35 : 1.5 + 1.7 * this.dice.next()) : aim * 3.05;
+    const gx = b.dir * this.L, keeper = this.keeper(other(b.side)), from = this.ball.pos;
+    const far = dist(from, { x: gx, z: 0 }), wide = this.G / 3.66, tall = this.pitch.goalHeight / 2.44; // (a smaller goal: closer to its middle)
+    const z0 = aim === null ? this.farSide(keeper, from) * (this.byHand(b) ? 2.35 : 1.5 + 1.7 * this.dice.next()) * wide : aim * 3.05 * wide;
     const run = clamp(len(b.a.vel.x, b.a.vel.z) / 9, 0, 1), calm = kind === "penalty" ? 0.6 : 1;
     const e = calm * (1.35 - 0.85 * b.skill.shot) * (1 + 0.5 * this.pressure(b) + 0.2 * run) * (this.byHand(b) ? 0.85 : this.mind(b).error * this.mind(b).wild);
     // The harder he hits it, the less he knows where it goes.
     const wild = e * (0.75 + 0.5 * power * power) * (kind === "header" ? 0.6 : 1);
     const z = z0 + this.dice.error() * wild * (0.2 + 0.045 * far);
-    const y = Math.max(BALL_REST, 0.2 + power * power * 1.6 + this.dice.error() * wild * (0.1 + 0.022 * far) * (0.35 + power));
+    const y = Math.max(BALL_REST, 0.2 + power * power * 1.6 * tall + this.dice.error() * wild * (0.1 + 0.022 * far) * (0.35 + power));
     const speed = (kind === "header" ? 11 : 15.5) + power * (kind === "header" ? 6 : 13.5) * (0.85 + 0.3 * b.skill.shot);
     this.begin(b, kind, { x: gx, z }, windup ?? SWING[kind], () => {
       const ball = this.ball, to = { x: gx, z };
       const f = flight(ball, to, y, clamp(dist(ball.pos, to) / speed, 0.12, 2.4));
       this.strike(b, f.vel, f.vy, true);
       this.count(b, "shots");
-      if (Math.abs(z) < G && y < PITCH.goalHeight) this.count(b, "onTarget");
+      if (Math.abs(z) < this.G && y < this.pitch.goalHeight) this.count(b, "onTarget");
     });
   }
 
   /** The side of the goal (−1, 1 along z) that he leaves more open. */
   private farSide(keeper: Body, from: Vec) {
     // Where his place lies on the way of a ball to the middle of the goal.
-    const gx = -keeper.dir * L, k = clamp((keeper.a.pos.x - from.x) / (gx - from.x || 1), 0, 1);
+    const gx = -keeper.dir * this.L, k = clamp((keeper.a.pos.x - from.x) / (gx - from.x || 1), 0, 1);
     return keeper.a.pos.z > from.z * (1 - k) ? -1 : 1;
   }
 
   /** The goalkeeper plays the ball out: rolled to a team-mate, or a long kick. */
   fromTheHands(k: Body, long: boolean, dir: Vec) {
     if (this.swing) return;
-    const b = this.ball, to = choosePass(this, k, dir, long, long ? 42 : undefined);
+    const b = this.ball, to = choosePass(this, k, dir, long, long ? 42 * this.k : undefined);
     if (!long) {
       // Down at his feet first.
       const at = ahead(k.a.facing);
@@ -900,9 +916,9 @@ export class Game implements Stage {
       const at = ahead(k.a.facing);
       Object.assign(b, { held: false, y: 0.95, vy: 0.6, pos: { x: k.a.pos.x + at.x * 0.42, z: k.a.pos.z + at.z * 0.42 }, vel: { x: dir.x * 0.6, z: dir.z * 0.6 } });
     }
-    const far = { x: k.a.pos.x + dir.x * 40, z: clamp(k.a.pos.z + dir.z * 40, -W + 5, W - 5) };
+    const far = { x: k.a.pos.x + dir.x * 40, z: clamp(k.a.pos.z + dir.z * 40, -this.W + 5, this.W - 5) };
     if (to) this.pass(k, to.to, long, long ? SWING.punt : 0.24, long ? "punt" : undefined);
-    else this.kickAway(k, unit(far.x - k.a.pos.x, far.z - k.a.pos.z), long ? 42 : 18, long, long ? "punt" : undefined);
+    else this.kickAway(k, unit(far.x - k.a.pos.x, far.z - k.a.pos.z), (long ? 42 : 18) * this.k, long, long ? "punt" : undefined);
   }
 
   /** The stick chooses the move: to the side a cut, back a drag-back, ahead a spin (sprinting: past him and after it), let go a step-over. */
@@ -1230,7 +1246,7 @@ export class Game implements Stage {
     if (!h || h.me !== r || !h.queued || this.now > h.queued.till || eta > 0.45 || dist(p.a.pos, this.ball.pos) > 6) return false;
     // (Nothing happens in `begin` until the ball comes just right for a full swing.)
     const { key, t } = h.queued, b = this.ball, volley = b.y + b.vy * SWING.volley - 4.9 * SWING.volley * SWING.volley > 0.5;
-    if (key === A && dist(p.a.pos, { x: p.dir * L, z: 0 }) < 32) this.shoot(p, clamp(t / FULL, 0.3, 1), Math.abs(h.stick.z) > 0.25 ? h.stick.z : null, undefined, volley ? "volley" : "shot");
+    if (key === A && dist(p.a.pos, { x: p.dir * this.L, z: 0 }) < Math.min(32, 0.95 * this.L)) this.shoot(p, clamp(t / FULL, 0.3, 1), Math.abs(h.stick.z) > 0.25 ? h.stick.z : null, undefined, volley ? "volley" : "shot");
     else {
       const high = key === A || t > TAP, to = choosePass(this, p, h.pointing() ?? ahead(p.a.facing), high);
       if (to) this.pass(p, to.to, high);
@@ -1258,7 +1274,7 @@ export class Game implements Stage {
     const win = this.bodies[this.leaper], b = this.ball, hand = this.byHand(win) ? this.hands[win.side] : null;
     if (win.side === this.bodies[this.last].side) {
       // In front of goal he heads for it (the user's man only when he is asked to); elsewhere he takes it down.
-      if (dist(this.meeting, { x: win.dir * L, z: 0 }) > 17 || (hand && hand.queued?.key !== A && !(hand.keys & A))) return;
+      if (dist(this.meeting, { x: win.dir * this.L, z: 0 }) > 17 || (hand && hand.queued?.key !== A && !(hand.keys & A))) return;
       this.shoot(win, hand ? 0.35 : 0.3 + this.dice.next() * 0.35, hand && Math.abs(hand.stick.z) > 0.25 ? hand.stick.z : null, left, "header");
     } else {
       const way = unit(win.dir * 1.4, (win.a.pos.z >= 0 ? 1 : -1) * (0.6 + this.dice.next() * 0.6));
@@ -1414,12 +1430,12 @@ export class Game implements Stage {
 
   private foul(by: Body, on: Body, behind = false) {
     this.stats[by.side].fouls++;
-    const spot = { x: clamp(on.a.pos.x, -L + 1, L - 1), z: clamp(on.a.pos.z, -W + 1, W - 1) };
-    const box = spot.x * on.dir > L - BOX.deep && Math.abs(spot.z) < BOX.half;
+    const spot = { x: clamp(on.a.pos.x, -this.L + 1, this.L - 1), z: clamp(on.a.pos.z, -this.W + 1, this.W - 1) };
+    const { box: area, penaltySpot } = this.pitch, box = spot.x * on.dir > this.L - area.deep && Math.abs(spot.z) < area.half;
     this.cues.push("whistle");
     this.tell(box ? "Penalty!" : "Free kick", box ? `Foul on ${on.a.name}` : null, box && on.side === this.viewer ? "good" : "plain");
     const card = cardFor(this, by, on, behind, box, this.dice.next());
-    this.stop(box ? { kind: "penalty", side: on.side, spot: { x: on.dir * PITCH.penaltySpot, z: 0 } } : { kind: "free", side: on.side, spot }, card);
+    this.stop(box ? { kind: "penalty", side: on.side, spot: { x: on.dir * penaltySpot, z: 0 } } : { kind: "free", side: on.side, spot }, card);
   }
 
   /** Offside: he was beyond the last defender when the ball was played to him, and now he touches it. */
@@ -1428,7 +1444,7 @@ export class Game implements Stage {
     this.stats[p.side].offsides++;
     this.cues.push("whistle");
     this.tell("Offside", p.a.name, "plain");
-    this.stop({ kind: "free", side: other(p.side), spot: { x: clamp(p.a.pos.x, -L + 1, L - 1), z: clamp(p.a.pos.z, -W + 1, W - 1) } });
+    this.stop({ kind: "free", side: other(p.side), spot: { x: clamp(p.a.pos.x, -this.L + 1, this.L - 1), z: clamp(p.a.pos.z, -this.W + 1, this.W - 1) } });
     return true;
   }
 
@@ -1440,7 +1456,7 @@ export class Game implements Stage {
     this.note(red ? "red_card" : "yellow_card", card.by, card.why);
     this.tell(red ? "Red card" : "Yellow card", `${a.name} · ${card.why}`, "plain", card.card);
     if (red) this.cues.push(man.side === this.viewer ? "groan" : "roar");
-    const at = { x: clamp(a.pos.x, -L + 5, L - 5), z: clamp(a.pos.z, -W + 5, W - 5) };
+    const at = { x: clamp(a.pos.x, -this.L + 5, this.L - 5), z: clamp(a.pos.z, -this.W + 5, this.W - 5) };
     for (const p of this.bodies) {
       this.calm(p);
       p.spot = { ...p.a.pos };
@@ -1461,7 +1477,7 @@ export class Game implements Stage {
     b.out = true;
     b.a.off = true;
     this.lineUp();
-    b.a.pos = b.spot = { x: -b.dir * (8 + b.a.index), z: -W - 2.4 };
+    b.a.pos = b.spot = { x: -b.dir * (8 + b.a.index), z: -this.W - 2.4 };
     const help = [...this.men[b.side]].sort((p, q) => q.line - p.line || p.i - q.i)[0];
     if (b.line < 0.5 && help && help.line > b.line + 0.2) {
       help.line = b.line;
@@ -1556,7 +1572,7 @@ export class Game implements Stage {
   }
 
   private move() {
-    const all = this.bodies, b = this.ball;
+    const all = this.bodies, b = this.ball, over = this.pitch.cage ? -0.3 : 2.5; // (how far they get over the lines)
     for (const p of all) {
       const a = p.a;
       if (p.save || p.out) continue; // (diving: see keeper.ts)
@@ -1576,8 +1592,8 @@ export class Game implements Stage {
         a.vel.x += ax;
         a.vel.z += az;
       }
-      a.pos.x = clamp(a.pos.x + a.vel.x * TICK, -L - 2.5, L + 2.5);
-      a.pos.z = clamp(a.pos.z + a.vel.z * TICK, -W - 2.5, W + 2.5);
+      a.pos.x = clamp(a.pos.x + a.vel.x * TICK, -this.L - over, this.L + over);
+      a.pos.z = clamp(a.pos.z + a.vel.z * TICK, -this.W - over, this.W + over);
       this.turn(p, b);
     }
     // Round a man who is sliding or lying there, not through him.
@@ -1629,9 +1645,11 @@ export class Game implements Stage {
   /* ------------------------------------------------------ goals, lines, time */
 
   private rollBall() {
-    if (!roll(this.ball)) return;
-    this.cues.push("post");
-    if (this.shot) {
+    const hit = roll(this.ball, this.pitch);
+    if (!hit) return;
+    this.cues.push(hit === "wood" ? "post" : "wall");
+    if (this.shot && hit === "wall") this.wide();
+    else if (this.shot) {
       this.note("chance", this.shot.by, "Off the woodwork");
       this.tell("Off the woodwork!", null, "plain");
     }
@@ -1639,29 +1657,35 @@ export class Game implements Stage {
     this.shot = null;
   }
 
+  /** A shot has missed the goal: is it worth a word? */
+  private wide() {
+    const { x, z } = this.ball.pos;
+    if (!this.shot || Math.abs(x) < this.L - 1 || Math.abs(z) > this.G + 4 * this.k) return;
+    this.cues.push("groan");
+    this.note("chance", this.shot.by, "Just wide");
+    this.tell("So close!", this.agents[this.shot.by].name, "plain");
+  }
+
   private rules() {
     const b = this.ball;
     if (b.held) return this.time();
     if (b.netted) return this.goal(b.pos.x > 0 ? "home" : "away");
+    if (this.pitch.cage) return this.time(); // the ball is never out
     const touched = this.bodies[this.last].side;
-    if (Math.abs(b.pos.x) > L + 0.11) {
+    if (Math.abs(b.pos.x) > this.L + 0.11) {
       const end: Side = b.pos.x > 0 ? "away" : "home"; // whose goal line
       const s = b.pos.x > 0 ? 1 : -1, side = b.pos.z >= 0 ? 1 : -1;
-      if (this.shot && Math.abs(b.pos.z) < G + 4) {
-        this.cues.push("groan");
-        this.note("chance", this.shot.by, "Just wide");
-        this.tell("So close!", this.agents[this.shot.by].name, "plain");
-      }
+      this.wide();
       if (touched === end) {
         this.stats[other(end)].corners++;
-        this.stop({ kind: "corner", side: other(end), spot: { x: s * (L - 0.35), z: side * (W - 0.35) } });
-      } else this.stop({ kind: "goalkick", side: end, spot: { x: s * (L - 5.5), z: side * 5.5 } });
+        this.stop({ kind: "corner", side: other(end), spot: { x: s * (this.L - 0.35), z: side * (this.W - 0.35) } });
+      } else this.stop({ kind: "goalkick", side: end, spot: { x: s * (this.L - 5.5), z: side * 5.5 } });
       return;
     }
     // (A throw-in starts behind the line and is on its way in.)
-    if (Math.abs(b.pos.z) > W + 0.11 && b.vel.z * b.pos.z >= 0) {
+    if (Math.abs(b.pos.z) > this.W + 0.11 && b.vel.z * b.pos.z >= 0) {
       const z = b.pos.z > 0 ? 1 : -1;
-      this.stop({ kind: "throw", side: other(touched), spot: { x: clamp(b.pos.x, -L + 1, L - 1), z: z * (W + 0.15) } });
+      this.stop({ kind: "throw", side: other(touched), spot: { x: clamp(b.pos.x, -this.L + 1, this.L - 1), z: z * (this.W + 0.15) } });
       return;
     }
     this.time();
@@ -1687,8 +1711,8 @@ export class Game implements Stage {
 
   /** After a goal: the kick-off, unless it has decided the match. */
   private goesOn(side: Side) {
-    const { home, away } = this.score, { first } = this.laws;
-    if (this.half !== 3 && (first === 0 || Math.max(home, away) < first)) return this.place({ kind: "kickoff", side: other(side), spot: { x: 0, z: 0 } });
+    const { home, away } = this.score, first = this.laws.first || MOST_GOALS;
+    if (this.half !== 3 && Math.max(home, away) < first) return this.place({ kind: "kickoff", side: other(side), spot: { x: 0, z: 0 } });
     for (const p of this.bodies) this.calm(p);
     Object.assign(this.ball, restingBall({ x: 0, z: 0 }));
     this.camera = "broadcast";
@@ -1720,7 +1744,7 @@ export class Game implements Stage {
     const star = own ? (this.nearest(this.outfield(side), this.ball.pos) ?? by) : by;
     this.phase = {
       kind: "goal", t: 0, side, scorer: star.i,
-      flag: { x: star.dir * (L - 4), z: (star.a.pos.z >= 0 ? 1 : -1) * (W - 5) },
+      flag: { x: star.dir * (this.L - (this.pitch.cage ? 6.5 : 4)), z: (star.a.pos.z >= 0 ? 1 : -1) * (this.W - (this.pitch.cage ? 6 : 5)) },
     };
   }
 
@@ -1736,7 +1760,7 @@ export class Game implements Stage {
       a.star = p === hero && ph.t > 1.7 && ph.t < 3.1;
       if (p === hero) this.go(p, ph.flag, a.star ? 0 : 8.4);
       else if (ours && !a.isKeeper) {
-        const ring = (a.index / 10) * PI * 2, c = ahead(ring);
+        const ring = (a.index / (this.pitch.men - 1)) * PI * 2, c = ahead(ring);
         this.go(p, { x: hero.a.pos.x - d * (1.5 + c.x * 1.4), z: hero.a.pos.z - c.z * 2 - Math.sign(ph.flag.z) * 0.5 }, 8);
       } else this.go(p, a.isKeeper ? a.pos : { x: a.pos.x - d * 8, z: a.pos.z }, 1.2);
     }
@@ -1810,7 +1834,7 @@ export class Game implements Stage {
       for (const p of all) p.a.pos = { x: p.dir * Math.min(p.a.base.x * p.dir, -1.5), z: p.a.base.z };
       taker.a.pos = { x: -d * 0.55, z: 0 };
       const near = mates.filter((p) => p !== taker).sort((p, q) => q.line - p.line || p.i - q.i)[0];
-      near.a.pos = { x: -d * 4, z: 6 };
+      if (near) near.a.pos = this.pitch.cage ? { x: -d * 2.2, z: 4.5 } : { x: -d * 4, z: 6 };
     } else {
       plan(this);
       for (const p of all) p.a.pos = { ...p.spot };
@@ -1830,7 +1854,7 @@ export class Game implements Stage {
     b.owner = taker.i;
     b.held = kind === "throw";
     this.last = taker.i;
-    Object.assign(this.referee, { pos: { x: clamp(spot.x - d * 9, -L + 6, L - 6), z: clamp(spot.z * 0.6 - 7, -W + 5, W - 5) }, vel: { x: 0, z: 0 } });
+    Object.assign(this.referee, { pos: this.pitch.cage ? { x: clamp(spot.x - d * 3, -this.L + 4, this.L - 4), z: -this.W + 1.1 } : { x: clamp(spot.x - d * 9, -this.L + 6, this.L - 6), z: clamp(spot.z * 0.6 - 7, -this.W + 5, this.W - 5) }, vel: { x: 0, z: 0 } });
     return taker.i;
   }
 
@@ -1864,7 +1888,7 @@ export class Game implements Stage {
           }
         } else if (ph.t > 9) this.takeRestart(r, taker, r.kind === "penalty" ? A : B, 0.1, inwards);
       } else if (ph.t > (r.kind === "penalty" ? 1.8 : 1.1) + this.mind(taker).think) {
-        const near = dist(r.spot, { x: taker.dir * L, z: 0 }) < 25;
+        const near = dist(r.spot, { x: taker.dir * this.L, z: 0 }) < Math.min(25, 0.75 * this.L);
         const long = r.kind === "corner" || (r.kind === "goalkick" && this.dice.next() < 0.5) || (r.kind === "free" && near);
         this.takeRestart(r, taker, r.kind === "penalty" || (r.kind === "free" && near) ? A : B, long ? 0.5 : 0.1, inwards);
       }
@@ -1914,11 +1938,11 @@ export class Game implements Stage {
         return this.sendTo(taker, to, fly);
       }
       case "free":
-        if (key === A && dist(r.spot, { x: taker.dir * L, z: 0 }) < 32) return this.shoot(taker, clamp(t / FULL, 0.35, 1), user && Math.abs(user.stick.z) > 0.25 ? user.stick.z : null, 0.4);
+        if (key === A && dist(r.spot, { x: taker.dir * this.L, z: 0 }) < Math.min(32, 0.95 * this.L)) return this.shoot(taker, clamp(t / FULL, 0.35, 1), user && Math.abs(user.stick.z) > 0.25 ? user.stick.z : null, 0.4);
         break;
     }
     const high = r.kind !== "kickoff" && (key === A || t > TAP);
-    const to = choosePass(this, taker, way, high, high ? 34 : undefined)?.to ?? this.nearest(this.outfield(taker.side).filter((p) => p !== taker), taker.a.pos)!;
+    const to = choosePass(this, taker, way, high, high ? 34 * this.k : undefined)?.to ?? this.nearest(this.outfield(taker.side).filter((p) => p !== taker), taker.a.pos) ?? this.keeper(taker.side);
     this.pass(taker, to, high, r.kind === "goalkick" ? SWING.keeper : undefined);
   }
 
@@ -1926,7 +1950,8 @@ export class Game implements Stage {
 
   private moveReferee() {
     const r = this.referee, b = this.ball.pos, d = this.possession === "home" ? 1 : -1;
-    const t = { x: clamp(b.x - d * 9, -L + 10, L - 10), z: clamp(b.z * 0.7 - 7, -W + 6, W - 6) };
+    // (On a small pitch he stays at the boards, out of everybody's way.)
+    const t = this.pitch.cage ? { x: clamp(b.x - d * 3, -this.L + 4, this.L - 4), z: -this.W + 1.1 } : { x: clamp(b.x - d * 9, -this.L + 10, this.L - 10), z: clamp(b.z * 0.7 - 7, -this.W + 6, this.W - 6) };
     const dx = t.x - r.pos.x, dz = t.z - r.pos.z, far = len(dx, dz), v = far < 1.5 ? 0 : Math.min(far > 8 ? 6.4 : 3.6, far * 0.9);
     const k = TICK * 3;
     r.vel.x += ((dx / (far || 1)) * v - r.vel.x) * k;
@@ -1941,7 +1966,7 @@ export class Game implements Stage {
   private record() {
     if (this.unseen) return void this.filmed++;
     const f = this.film;
-    let o = (this.filmed++ % FRAMES) * (22 * KEPT + TAIL);
+    let o = (this.filmed++ % FRAMES) * (this.bodies.length * KEPT + TAIL);
     for (const { a } of this.bodies) {
       f.set([a.pos.x, a.pos.z, a.vel.x, a.vel.z, a.facing, a.kick, KINDS.indexOf(a.kickKind), a.contactIn, a.tackle, a.skill, a.fall, a.catching, a.dive, a.reachY, a.foot!, a.poke!, SKILL_MOVES.indexOf(a.move ?? "spin")], o);
       o += KEPT;
@@ -1952,7 +1977,7 @@ export class Game implements Stage {
 
   private showFrame(at: number) {
     if (this.unseen) return;
-    const f = this.film, i = Math.floor(at), k = at - i, size = 22 * KEPT + TAIL;
+    const f = this.film, i = Math.floor(at), k = at - i, size = this.bodies.length * KEPT + TAIL;
     let o = (i % FRAMES) * size, n = ((i + 1) % FRAMES) * size;
     for (const { a } of this.bodies) {
       a.pos.x = mix(f[o], f[n], k);

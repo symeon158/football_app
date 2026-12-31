@@ -26,7 +26,7 @@ export const look = (g: Game, face: number): Scene => {
     state: g.state, minute: g.minute, home: g.score.home, away: g.score.away, camera: g.camera, face, me: g.me,
     steering: g.pointer !== null, half: g.half, homeReds: g.stats.home.red, awayReds: g.stats.away.red, booked: me.card === "yellow",
     attacking: g.attacking, held: held && !r,
-    close: Math.sqrt((me.dir * 52.5 - me.a.pos.x) ** 2 + me.a.pos.z ** 2) < 32,
+    close: Math.sqrt((me.dir * g.L - me.a.pos.x) ** 2 + me.a.pos.z ** 2) < Math.min(32, 0.85 * g.L),
     restart: r && (r.side === g.viewer || r.kind === "penalty") ? r.kind : null,
     against: r !== null && r.side !== g.viewer,
   };

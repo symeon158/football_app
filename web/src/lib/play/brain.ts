@@ -3,21 +3,19 @@
  * the man on the ball, what the computer does when it has the ball, who a pass is meant for, and
  * who stands where at a restart. Goalkeepers have their own file (`keeper.ts`).
  */
-import { PITCH, type Side, type Vec } from "../match3d/director";
+import type { Side, Vec } from "../match3d/director";
 import { arrival, rolling } from "./ball";
 import type { Game, RestartKind } from "./game";
 import { guard } from "./keeper";
 import { clamp, cos, dist, len, mix, sin, unit } from "./maths";
-import { BOX, other, type Body } from "./team";
-
-const L = PITCH.halfLength, W = PITCH.halfWidth, G = PITCH.goalHalf;
+import { other, type Body } from "./team";
 
 /* -------------------------------------------------- judging a situation */
 
 /** How dangerous the ball is there for the side attacking towards `dir`: 0 (far away) … 1 (on the goal line). */
-export function threat(dir: number, p: Vec) {
-  const d = len(Math.max(0, L - p.x * dir), p.z), wide = Math.abs(p.z) / (d + 3);
-  return (1 - 0.6 * wide * wide) / (1 + (d * d) / 225);
+export function threat(g: Game, dir: number, p: Vec) {
+  const d = len(Math.max(0, g.L - p.x * dir), p.z), wide = Math.abs(p.z) / (d + 3);
+  return (1 - 0.6 * wide * wide) / (1 + (d * d) / g.pitch.near);
 }
 
 /**
@@ -25,14 +23,14 @@ export function threat(dir: number, p: Vec) {
  * Every metre forward counts a little, the goal counts most, and in front of one's own goal
  * losing it is worse than anything.
  */
-function worth(dir: number, p: Vec, safe: number, bold: number) {
-  const have = 0.02 + (0.36 * (p.x * dir + L)) / (2 * L) + threat(dir, p);
-  return safe * have - (1 - safe) * (0.01 + 0.8 * threat(-dir, p)) * (1 - 0.6 * bold);
+function worth(g: Game, dir: number, p: Vec, safe: number, bold: number) {
+  const have = 0.02 + (0.36 * (p.x * dir + g.L)) / (2 * g.L) + threat(g, dir, p);
+  return safe * have - (1 - safe) * (0.01 + 0.8 * threat(g, -dir, p)) * (1 - 0.6 * bold);
 }
 
 /** About how often a shot from there goes in (0–1). */
 export function chance(g: Game, p: Body): number {
-  const b = g.ball.pos, x = Math.max(0.5, L - b.x * p.dir), d = len(x, b.z);
+  const { L, G } = g, b = g.ball.pos, x = Math.max(0.5, L - b.x * p.dir), d = len(x, b.z);
   if (d > 30) return 0;
   const seen = (2 * G * x) / (d * d); // how wide the goal looks from there
   let c = clamp((seen - 0.2) * 1.1, 0, 0.85) * (0.7 + 0.5 * p.skill.shot) * (1 - 0.4 * g.pressure(p));
@@ -61,7 +59,7 @@ function safety(g: Game, side: Side, at: Vec, time: number, high = false): numbe
 
 /** Where a team-mate will be when a pass reaches him, and when. */
 function meet(g: Game, m: Body, high: boolean) {
-  const b = g.ball.pos;
+  const { L, W } = g, b = g.ball.pos;
   const v = g.onward(m);
   let t = 0.7, at = m.a.pos;
   for (let i = 0; i < 3; i++) {
@@ -88,7 +86,7 @@ export function choosePass(g: Game, from: Body, dir: Vec, high: boolean, far?: n
     if (c < 0.42) continue; // more than 65° off
     const { at, t } = meet(g, m, high);
     let s = (1 - c) * 9 + (1 - safety(g, from.side, at, t, high)) * 0.9;
-    s += far !== undefined ? Math.abs(d - far) / 12 : high ? Math.abs(d - 26) / 30 : d / 26 + (d < 5 ? 0.3 : 0);
+    s += far !== undefined ? Math.abs(d - far) / 12 : high ? Math.abs(d - 26 * g.k) / 30 : d / 26 + (d < 5 ? 0.3 : 0);
     if (m.a.isKeeper) s += 1.2;
     if (g.offside(m, line)) s += 1.6; // only when he is clearly the one that is meant
     if (m.i === marked) s -= 0.2; // the marked man stays the marked man unless another is clearly better
@@ -100,7 +98,7 @@ export function choosePass(g: Game, from: Body, dir: Vec, high: boolean, far?: n
 /** From out wide near the goal line: the team-mate in front of goal a cross is meant for. */
 export function attackerFor(g: Game, from: Body): Body | null {
   const d = from.dir;
-  if (from.a.pos.x * d < 27 || Math.abs(from.a.pos.z) < 12.5) return null;
+  if (g.pitch.cage || from.a.pos.x * d < 27 || Math.abs(from.a.pos.z) < 12.5) return null;
   const line = g.offsideAt(from.side);
   let best: Body | null = null, bs = -Infinity;
   for (const m of g.outfield(from.side)) {
@@ -117,7 +115,7 @@ export function attackerFor(g: Game, from: Body): Body | null {
 
 /** Where everybody goes, worked out ten times a second. */
 export function plan(g: Game) {
-  const b = g.ball, r = g.receiver;
+  const { L, W } = g, b = g.ball, r = g.receiver;
   // A pass on its way: they already move for where it arrives.
   const ball = b.owner === null && r >= 0 ? (g.path.find((q) => q.t >= g.arrivalIn) ?? b.pos) : b.pos;
   const at = { x: clamp(ball.x, -L, L), z: clamp(ball.z, -W, W) };
@@ -131,15 +129,17 @@ export function plan(g: Game) {
 const AROUND = [[0, 0], [5, 0], [-5, 0], [0, 5], [0, -5], [4, 4], [-4, -4], [4, -4], [-4, 4]] as const;
 
 function attack(g: Game, side: Side, at: Vec) {
-  const men = g.outfield(side), foes = g.outfield(other(side)), d = men[0].dir, u = at.x * d, push = g.push[side];
+  const men = g.outfield(side), foes = g.outfield(other(side));
+  if (men.length === 0) return;
+  const { L, W, k } = g, d = men[0].dir, u = at.x * d, push = g.push[side] * k;
   // Forwards stay level with the last defender until they run in behind.
   let last = -L;
   for (const o of foes) last = Math.max(last, o.a.pos.x * d);
-  const front = clamp(Math.max(last - 0.5, u), 2, L - 6);
+  const front = clamp(Math.max(last - 0.5, u), 2, L - Math.max(4, 6 * k));
   // Nobody waits for the ball in an offside position.
   const line = Math.max(g.offsideAt(side) - 0.1, u); // (a pass that is on its way they may follow)
-  const top = Math.min(front, Math.max(u + 24, 2)), back = clamp(u - 17 + push, -33, 12 + push);
-  const s = at.z >= 0 ? 1 : -1, cross = u > 24 && Math.abs(at.z) > 12;
+  const top = Math.min(front, Math.max(u + 24 * k, 2)), back = clamp(u - 17 * k + push, -33 * k, 12 * k + push);
+  const s = at.z >= 0 ? 1 : -1, cross = !g.pitch.cage && u > 24 && Math.abs(at.z) > 12;
   const order = [...men].sort((p, q) => q.line - p.line || p.i - q.i).filter((p) => p.i !== g.ball.owner);
   const spots: Vec[] = [];
   order.forEach((p, n) => {
@@ -147,7 +147,7 @@ function attack(g: Game, side: Side, at: Vec) {
     p.waited = 0;
     p.away = false;
     let to: Vec, pace = 0;
-    const flank = Math.abs(p.a.base.z) > 14;
+    const flank = Math.abs(p.a.base.z) > 14 * k;
     if (cross && n < 4) {
       // The ball is out wide: they fill the box (near post, far post, middle, edge).
       const c = [[47, 2.6 * s], [45.5, -4.6 * s], [41.5, -0.5 * s], [35, 3 * s]][n];
@@ -155,11 +155,11 @@ function attack(g: Game, side: Side, at: Vec) {
       pace = g.topSpeed(p) * 0.92;
     } else {
       // Full-backs join in once the ball is in the other half.
-      const line = clamp(p.line + (flank && p.line < 0.3 && u > -4 - push * 2 ? 0.36 + push * 0.04 : 0), 0, 1);
+      const line = clamp(p.line + (flank && p.line < 0.3 && u > -4 * k - push * 2 ? 0.36 + push * 0.04 : 0), 0, 1);
       const x = mix(back, top, line), z = clamp(p.a.base.z * 1.12 + at.z * 0.2, -W + 2, W - 2);
-      const run = p.line > 0.45 && u > -20 && g.ball.owner !== null && (g.now * 0.23 + p.i * 0.381966) % 1 < (p.line > 0.62 ? 0.7 : 0.3) * (1 + push * 0.07);
+      const run = p.line > 0.45 && u > -20 * k && g.ball.owner !== null && (g.now * 0.23 + p.i * 0.381966) % 1 < (p.line > 0.62 ? 0.7 : 0.3) * (1 + push * 0.07);
       if (run) {
-        to = { x: Math.min(L - 8, Math.max(last, u) + 8) * d, z: z * 0.72 };
+        to = { x: Math.min(L - 8 * k, Math.max(last, u) + 8 * k) * d, z: z * 0.72 };
         pace = g.topSpeed(p);
         p.away = to.x * d > line;
       } else {
@@ -201,9 +201,13 @@ function clearWay(foes: readonly Body[], a: Vec, b: Vec) {
 }
 
 function defend(g: Game, side: Side, at: Vec) {
-  const men = g.outfield(side), d = men[0].dir, u = at.x * d, goal = { x: -d * L, z: 0 };
+  const men = g.outfield(side);
+  if (men.length === 0) return;
+  const { L, W, k, pitch: { box } } = g, d = men[0].dir, u = at.x * d, goal = { x: -d * L, z: 0 };
   const hands = g.hands[side], user = hands && g.bodies[hands.me];
-  const push = g.push[side], back = clamp(u * 0.62 - 17 + push * 0.8, -42, -2 + push), front = back + 27 - 5 * clamp((-u - 20) / 25, 0, 1);
+  const push = g.push[side] * k, back = clamp(u * 0.62 - 17 * k + push * 0.8, -42 * k, -2 * k + push), front = back + 27 * k - 5 * k * clamp((-u - 20 * k) / (25 * k), 0, 1);
+  // With so few men nobody can be spared to stand behind the one who goes to the ball.
+  const few = men.length < 5;
   for (const p of men) {
     p.job = null;
     p.away = false;
@@ -213,7 +217,7 @@ function defend(g: Game, side: Side, at: Vec) {
   if (g.ball.held) {
     // The goalkeeper has it in his hands: they get back into shape and leave him alone.
     for (const p of men) {
-      if (p.spot.x * d > L - BOX.deep - 4) p.spot.x = d * (L - BOX.deep - 4);
+      if (p.spot.x * d > L - box.deep - 4 * k) p.spot.x = d * (L - box.deep - 4 * k);
       p.waited = 0;
       p.pace = dist(p.a.pos, p.spot) > 6 ? p.skill.run : 3.6;
       p.watch = true;
@@ -230,23 +234,23 @@ function defend(g: Game, side: Side, at: Vec) {
   }
   const free = order.filter((p) => p !== user);
   // The user's own man does the pressing if he is near enough; after a while a team-mate helps him.
-  const his = user !== null && dist(user.a.pos, at) < 11 && g.now - hands!.lost < g.help;
+  const his = user !== null && dist(user.a.pos, at) < Math.max(7, 11 * k) && g.now - hands!.lost < g.help;
   g.presser[side] = free[0]?.i ?? -1; // (the job does not hop from one man to the next)
-  if (free[0]) free[0].job = his ? "cover" : "press";
-  if (free[1] && !his) free[1].job = "cover";
+  if (free[0]) free[0].job = !his ? "press" : few ? null : "cover";
+  if (free[1] && !his && !few) free[1].job = "cover";
   if (user && !user.a.isKeeper) user.job = his ? "cover" : null;
   for (const p of men) {
     const near = dist(p.a.pos, g.ball.pos);
     if (p.job === "press" && !loose && near < 2.7) {
       p.waited += 0.1;
-      const mind = g.mind(p), danger = u < -30 ? 0.5 : 1;
+      const mind = g.mind(p), danger = u < -30 * k ? 0.5 : 1;
       if (p.waited > mind.patience * danger && g.now > p.duelAt) {
         p.goTill = g.now + 0.8;
         p.waited = 0;
       }
       // Being run past: now and then a slide, as the last way out (rarely in his own box).
       const o = g.ball.owner !== null ? g.bodies[g.ball.owner].a : null;
-      if (o && near > 1.1 && len(o.vel.x, o.vel.z) > 5.5 && g.now > p.duelAt && g.dice.next() < mind.slide * (u < -L + BOX.deep ? 0.25 : 1) * (p.card ? 0.25 : 1)) g.slideIn(p); // (with a card he is careful)
+      if (o && near > 1.1 && len(o.vel.x, o.vel.z) > 5.5 && g.now > p.duelAt && g.dice.next() < mind.slide * (u < -L + box.deep ? 0.25 : 1) * (p.card ? 0.25 : 1)) g.slideIn(p); // (with a card he is careful)
     } else p.waited = Math.max(0, p.waited - 0.05);
   }
 
@@ -255,7 +259,7 @@ function defend(g: Game, side: Side, at: Vec) {
   const foes = g.outfield(other(side)).filter((o) => o.i !== g.ball.owner && o.i !== g.receiver).sort((p, q) => p.a.pos.x * d - q.a.pos.x * d || p.i - q.i);
   for (const o of foes) {
     const deep = o.a.pos.x * d;
-    let m: Body | null = null, bd = 10;
+    let m: Body | null = null, bd = g.pitch.cage ? 25 : 10;
     for (const p of rest) {
       const far = dist(p.spot, o.a.pos);
       if (far < bd) [bd, m] = [far, p];
@@ -263,7 +267,7 @@ function defend(g: Game, side: Side, at: Vec) {
     if (!m) continue;
     rest.splice(rest.indexOf(m), 1);
     const toGoal = unit(goal.x - o.a.pos.x, goal.z - o.a.pos.z), toBall = unit(at.x - o.a.pos.x, at.z - o.a.pos.z);
-    const tight = clamp(0.95 - (deep + 28) / 55, 0.3, 0.95) * g.mindOf(side).mark;
+    const tight = clamp(0.95 - (deep + 28 * k) / (55 * k), 0.3, 0.95) * g.mindOf(side).mark;
     const by = { x: o.a.pos.x + o.a.vel.x * 0.25 + toGoal.x * 1.3 + toBall.x * 0.7, z: o.a.pos.z + o.a.vel.z * 0.25 + toGoal.z * 1.3 + toBall.z * 0.7 };
     m.spot = { x: mix(m.spot.x, by.x, tight), z: mix(m.spot.z, by.z, tight) };
   }
@@ -278,7 +282,7 @@ function defend(g: Game, side: Side, at: Vec) {
 export function press(g: Game, p: Body, stand: number) {
   const b = g.ball, o = b.owner ?? (g.receiver >= 0 ? g.receiver : null);
   const at = b.owner === null && g.receiver >= 0 ? (g.path.find((q) => q.t >= g.arrivalIn) ?? b.pos) : b.pos;
-  const v = o === null ? b.vel : g.bodies[o].a.vel, to = unit(-p.dir * L - at.x, -at.z);
+  const v = o === null ? b.vel : g.bodies[o].a.vel, to = unit(-p.dir * g.L - at.x, -at.z);
   const off = g.now < p.goTill ? 0.25 : stand, soon = off < 0.3 ? 0.08 : 0.18;
   const dx = at.x + v.x * soon + to.x * off - p.a.pos.x, dz = at.z + v.z * soon + to.z * off - p.a.pos.z, far = len(dx, dz);
   const along = clamp(1 - (far - 2) / 6, 0, 1), top = g.topSpeed(p); // near him, he moves as the man on the ball moves
@@ -303,10 +307,10 @@ export function carry(g: Game, p: Body) {
     p.thinkAt = g.now + g.mind(p).think * (0.8 + 0.4 * g.dice.next());
     if (decide(g, p)) return;
   }
-  // Along the lines, not over them.
-  const h = p.heading, z = p.a.pos.z + h.z * 3.2, x = p.a.pos.x + h.x * 3.2;
-  if (Math.abs(z) > W - 0.6 && h.z * z > 0) p.heading = unit(Math.abs(h.x) > 0.3 ? h.x : p.dir, -Math.sign(z) * 0.25);
-  else if (Math.abs(x) > L - 0.6 && h.x * x > 0) p.heading = unit(-Math.sign(x) * 0.25, p.a.pos.z > 0 ? -1 : 1);
+  // Along the lines, not over them (and not along the boards).
+  const { L, W } = g, edge = g.pitch.cage ? 1.4 : 0.6, h = p.heading, z = p.a.pos.z + h.z * 3.2, x = p.a.pos.x + h.x * 3.2;
+  if (Math.abs(z) > W - edge && h.z * z > 0) p.heading = unit(Math.abs(h.x) > 0.3 ? h.x : p.dir, -Math.sign(z) * 0.25);
+  else if (Math.abs(x) > L - edge && h.x * x > 0) p.heading = unit(-Math.sign(x) * 0.25, p.a.pos.z > 0 ? -1 : 1);
   // As fast as the space ahead allows.
   let room = 9;
   for (const o of g.outfield(other(p.side))) {
@@ -319,7 +323,7 @@ export function carry(g: Game, p: Body) {
 
 /** Shoot, cross, pass, take a man on, or run on. Returns true when he plays the ball. */
 function decide(g: Game, p: Body): boolean {
-  const mind = g.mind(p), dice = g.dice, d = p.dir, here = p.a.pos, u = here.x * d, press = g.pressure(p);
+  const { L, W, k } = g, mind = g.mind(p), dice = g.dice, d = p.dir, here = p.a.pos, u = here.x * d, press = g.pressure(p);
   const foes = g.outfield(other(p.side));
 
   const c = chance(g, p);
@@ -334,7 +338,7 @@ function decide(g: Game, p: Body): boolean {
   // Which way to run: towards goal, but where there is room.
   let way = p.heading, run = -Infinity;
   for (const w of WAYS) {
-    if (w.x < -0.3 && (u < -12 || w.x < -0.8)) continue; // never back towards his own goal
+    if (w.x < -0.3 && (u < -12 * k || w.x < -0.8)) continue; // never back towards his own goal
     const e = { x: w.x * d, z: w.z }, q = { x: here.x + e.x * 5.5, z: here.z + e.z * 5.5 };
     let keep = Math.abs(q.z) > W - 1 || Math.abs(q.x) > L - 1 ? 0.15 : 0.96;
     for (const o of foes) {
@@ -344,7 +348,7 @@ function decide(g: Game, p: Body): boolean {
       keep *= 1 - 0.8 * clamp(1 - (side - 0.5) / 2.2, 0, 1) * clamp(1.15 - along / 9, 0, 1);
     }
     const same = e.x * p.heading.x + e.z * p.heading.z;
-    const v = worth(d, q, keep * (0.8 + 0.2 * p.skill.touch), bold) + 0.004 * same;
+    const v = worth(g, d, q, keep * (0.8 + 0.2 * p.skill.touch), bold) + 0.004 * same;
     if (v > run) [run, way] = [v, e];
   }
 
@@ -364,11 +368,11 @@ function decide(g: Game, p: Body): boolean {
     if (m === p || m.a.fall > 0 || g.offside(m, line)) continue;
     const far = dist(m.a.pos, here);
     if (far < 4 || far > 46) continue;
-    for (const up of far > 17 ? [false, true] : [false]) {
+    for (const up of far > Math.max(14, 17 * k) ? [false, true] : [false]) {
       const { at, t } = meet(g, m, up);
       const safe = safety(g, p.side, at, t, up) * (up ? 0.8 : 1);
       // Not straight back to where it came from; sideways and backwards only in need, and less and less.
-      const v = worth(d, at, safe, bold) - (m.i === p.from ? 0.015 : 0) - clamp((3 - at.x * d + u) / 6, 0, 1) * (0.015 + 0.045 * bold) - clamp((u - 6 - at.x * d) / 10, 0, 1) * 0.08;
+      const v = worth(g, d, at, safe, bold) - (m.i === p.from ? 0.015 : 0) - clamp((3 - at.x * d + u) / 6, 0, 1) * (0.015 + 0.045 * bold) - clamp((u - 6 - at.x * d) / 10, 0, 1) * 0.08;
       if (v > pv) [pv, to, high] = [v, m, up];
     }
   }
@@ -379,7 +383,7 @@ function decide(g: Game, p: Body): boolean {
     return true;
   }
   // In trouble in front of his own goal: away with it.
-  if (u < -20 && press > 0.4 && dice.next() < 0.6) {
+  if (u < -20 * k && press > 0.4 && dice.next() < 0.6) {
     g.clear(p);
     return true;
   }
@@ -394,7 +398,7 @@ function decide(g: Game, p: Body): boolean {
 
 /** Who stands where at a restart (they have already taken up their usual places for it). */
 export function restartBy(g: Game, kind: RestartKind, side: Side, spot: Vec, taker: Body) {
-  const d = taker.dir, z = spot.z >= 0 ? 1 : -1;
+  const { L, W, pitch } = g, { box, cage } = pitch, d = taker.dir, z = spot.z >= 0 ? 1 : -1;
   const mates = g.outfield(side).filter((p) => p !== taker), foes = g.outfield(other(side));
   const put = (p: Body | undefined, x: number, zz: number) => {
     if (p) p.a.pos = { x: clamp(x, -L + 0.6, L - 0.6), z: clamp(zz, -W + 0.6, W - 0.6) };
@@ -429,13 +433,13 @@ export function restartBy(g: Game, kind: RestartKind, side: Side, spot: Vec, tak
     mark(up.slice(0, 5), 0.9);
   } else if (kind === "penalty") {
     // Everybody else waits outside the box, to the left and right of the taker.
-    [...mates, ...foes].forEach((p, i) => put(p, d * (L - BOX.deep - 1.2 - (i % 3) * 0.9), (i % 2 ? 1 : -1) * (5.5 + Math.floor(i / 2) * 1.4)));
+    [...mates, ...foes].forEach((p, i) => put(p, d * (L - box.deep - 1.2 - (i % 3) * 0.9), (i % 2 ? 1 : -1) * (5.5 + Math.floor(i / 2) * 1.4)));
     const k = g.keeper(other(side));
     k.a.pos = { x: d * (L - 0.25), z: 0 };
   }
 
   // The rules' distance.
-  const gap = kind === "throw" ? 2 : kind === "goalkick" ? 0 : 9.2;
+  const gap = kind === "throw" ? 2 : kind === "goalkick" ? 0 : pitch.gap;
   for (const p of foes) {
     const far = dist(p.a.pos, spot);
     if (far >= gap || kind === "penalty") continue;
@@ -444,23 +448,23 @@ export function restartBy(g: Game, kind: RestartKind, side: Side, spot: Vec, tak
   }
   if (kind === "free") {
     const goal = { x: d * L, z: 0 }, far = dist(spot, goal);
-    if (far < 38) {
+    if (far < 38 && !cage) {
       // Three attackers wait at the edge of the box, each with his man.
       const up = [...mates].sort((p, q) => q.line - p.line || p.i - q.i), edge = Math.max(L - far + 6, L - 14);
       [[0, -5], [-1.5, -11], [-2, 7]].forEach(([x, zz], i) => put(up[i], (edge + x) * d, zz * z));
       mark(up.slice(0, 3), 1);
     }
-    if (far < 32) {
+    if (far < Math.min(32, 0.62 * L)) {
       // A wall on the way to the near post.
-      const u = unit(goal.x - spot.x, z * 1.6 - spot.z), wall = byDistance(foes, spot).slice(0, far < 25 ? 4 : 3);
+      const u = unit(goal.x - spot.x, z * 1.6 - spot.z), wall = byDistance(foes, spot).slice(0, cage ? foes.length >> 1 : far < 25 ? 4 : 3);
       wall.forEach((p, i) => {
         const s = (i - (wall.length - 1) / 2) * 0.72;
-        put(p, spot.x + u.x * 9.2 - u.z * s, spot.z + u.z * 9.2 + u.x * s);
+        put(p, spot.x + u.x * gap - u.z * s, spot.z + u.z * gap + u.x * s);
       });
     }
   }
   if (kind === "goalkick") {
     // Outside the box until the ball is played.
-    for (const p of foes) if (-p.a.pos.x * d > L - BOX.deep - 1) put(p, -d * (L - BOX.deep - 2), p.a.pos.z);
+    for (const p of foes) if (-p.a.pos.x * d > L - box.deep - 1) put(p, -d * (L - box.deep - 2), p.a.pos.z);
   }
 }

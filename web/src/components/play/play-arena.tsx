@@ -13,13 +13,16 @@ import { useFullScreen } from "@/components/match/full-screen";
 import { patiently } from "@/components/match/patiently";
 import { SERIES_COLORS } from "@/components/players/series-colors";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { FORMATS, type Format } from "@/lib/match3d/pitch";
 import { TICK } from "@/lib/play/ball";
 import { A, IDLE, pack, Tape } from "@/lib/play/controls";
-import { Game, PACE } from "@/lib/play/game";
+import { Game, PACE, type GameOptions } from "@/lib/play/game";
 import { LAWS, type Laws } from "@/lib/play/laws";
 import { gameOf, PLAY_VERSION, replay, type Fixture } from "@/lib/play/record";
+import { sideFor } from "@/lib/play/small";
 import { LENGTHS, type Level, type PlayTeam } from "@/lib/play/team";
 import { cn } from "@/lib/utils";
+import { formatLabel } from "@/lib/validation/league";
 
 import { Devices, type Device } from "./devices";
 import { Bottom, ButtonHints, drawGauges, Help, hintFor, labelsFor, TouchPad } from "./hud";
@@ -35,7 +38,7 @@ export type PlayArenaProps = {
   /** Real minutes a match takes; the user can choose another length before kick-off. */
   minutes: number;
   /** The match counts: its level and length are settled, and at full time the server checks what was played (`settle`) and pays. */
-  counts?: { id: string; level: Level; laws?: Laws };
+  counts?: { id: string; level: Level; laws?: Laws; format?: Format };
   settle?: (played: Played) => Promise<Settled>;
 };
 
@@ -49,17 +52,24 @@ const BREAK = 16;
 /** The panel before the match stands beside the teams, not under them (as the variant `beside` in globals.css says). */
 const beside = () => window.innerWidth >= 768 || (window.innerWidth > window.innerHeight && window.innerHeight <= 500);
 
-export default function PlayArena({ home, away, seed, minutes, counts, settle }: PlayArenaProps) {
+/** What the user chooses before a practice match. `chosen`: the format has just been changed. */
+type Wish = { format: Format; level: Level; length: number; offside: boolean; chosen: boolean };
+
+export default function PlayArena(props: PlayArenaProps) {
+  const [wish, setWish] = useState<Wish>({ format: props.counts?.format ?? "11v11", level: "easy", length: props.minutes, offside: true, chosen: false });
+  // Another number of players needs another pitch, and another ground around it: everything is built anew.
+  return <Arena key={wish.format} {...props} wish={wish} onWish={(change) => setWish((w) => ({ ...w, chosen: false, ...change }))} />;
+}
+
+function Arena({ home, away, seed, minutes, counts, settle, wish, onWish }: PlayArenaProps & { wish: Wish; onWish: (change: Partial<Wish>) => void }) {
   const router = useRouter();
-  const [level, setLevel] = useState<Level>("easy");
-  const [length, setLength] = useState(minutes);
-  const [offside, setOffside] = useState(true);
-  const options = (l: Level, m: number) => ({ level: l, away: away[l], half: m * 30 * PACE, laws: { ...LAWS, offside } });
+  const { format, level, length, offside } = wish;
+  const options = (): GameOptions => ({ format, level, home: sideFor(home, format), away: sideFor(away[level], format), seed, half: length * 30 * PACE, laws: { ...LAWS, offside } });
   // The match lives outside the picture: a rebuilt 3D view carries on where it was. One that counts
   // is written down (`tape`) and goes on where it was even after the page has been loaded again.
   const [{ game, tape, updated }] = useState(() => {
-    if (!counts) return { game: new Game({ home, seed, ...options("easy", minutes) }), tape: null, updated: false };
-    const fixture: Fixture = { play: 1, seed, level: counts.level, minutes, home, away: away[counts.level], ...(counts.laws && { laws: counts.laws }) }, old = kept(counts.id);
+    if (!counts) return { game: new Game(options()), tape: null, updated: false };
+    const fixture: Fixture = { play: 1, seed, level: counts.level, minutes, home, away: away[counts.level], ...(counts.laws && { laws: counts.laws }), ...(counts.format && { format: counts.format }) }, old = kept(counts.id);
     return old.tape ? { game: replay(fixture, old.tape), tape: old.tape, updated: false } : { game: gameOf(fixture), tape: new Tape(), updated: old.updated };
   });
   const [devices] = useState(() => new Devices(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys"));
@@ -161,7 +171,7 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
 
   const go = () => {
     if (game.state === "line-up") {
-      if (!counts) game.again({ seed, ...options(level, length) });
+      if (!counts) game.again(options());
       game.start();
       stage.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     } else if (game.state === "half") seen.current.goOn = true;
@@ -169,7 +179,7 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
   };
   const again = () => {
     if (counts) return report();
-    game.again({ seed: (seed + game.tick) >>> 0, ...options(level, length) });
+    game.again({ ...options(), seed: (seed + game.tick) >>> 0 });
     setPaused(false);
   };
 
@@ -286,14 +296,15 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
             </div>
             {counts ? (
               <p className="text-xs text-white/80">
-                {LEVELS.find((l) => l.value === counts.level)?.label} · {minutes} minutes. You move the players, and the goals you score are the result: it counts for coins, XP and your record.
+                {LEVELS.find((l) => l.value === counts.level)?.label} · {format !== "11v11" && `${formatLabel(format)} · `}{minutes} minutes. You move the players, and the goals you score are the result: it counts for coins, XP and your record.
                 {updated && <span className="mt-1 block font-semibold text-gold">The game was updated in the meantime, so this match starts again from the beginning.</span>}
               </p>
             ) : (
               <>
-                <Choice name="level" legend="Level" value={level} onChange={(v) => setLevel(v as Level)} options={LEVELS} />
-                <Choice name="length" legend="Length" value={String(length)} onChange={(v) => setLength(Number(v))} options={[...new Set([...LENGTHS, minutes])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: `${m} min` }))} />
-                <Choice name="offside" legend="Offside" value={offside ? "on" : "off"} onChange={(v) => setOffside(v === "on")} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
+                <Choice name="format" legend="Players" value={format} focus={wish.chosen} onChange={(v) => onWish({ format: v as Format, offside: v === "11v11", chosen: true })} options={FORMATS.map((f) => ({ value: f, label: formatLabel(f) }))} />
+                <Choice name="level" legend="Level" value={level} onChange={(v) => onWish({ level: v as Level })} options={LEVELS} />
+                <Choice name="length" legend="Length" value={String(length)} onChange={(v) => onWish({ length: Number(v) })} options={[...new Set([...LENGTHS, minutes])].sort((a, b) => a - b).map((m) => ({ value: String(m), label: `${m} min` }))} />
+                <Choice name="offside" legend="Offside" value={offside ? "on" : "off"} onChange={(v) => onWish({ offside: v === "on" })} options={[{ value: "on", label: "On" }, { value: "off", label: "Off" }]} />
               </>
             )}
             <Help device={device} />
@@ -345,14 +356,15 @@ export default function PlayArena({ home, away, seed, minutes, counts, settle }:
   );
 }
 
-function Choice({ name, legend, value, onChange, options }: { name: string; legend: string; value: string; onChange: (v: string) => void; options: { value: string; label: string; hint?: string }[] }) {
+/** `focus`: the choice that is made has the focus again after everything was built anew. */
+function Choice({ name, legend, value, focus, onChange, options }: { name: string; legend: string; value: string; focus?: boolean; onChange: (v: string) => void; options: { value: string; label: string; hint?: string }[] }) {
   return (
     <fieldset>
       <legend className="mb-1 text-xs font-semibold text-gold">{legend}</legend>
       <div className="flex gap-2">
         {options.map((o) => (
           <label key={o.value} className="flex flex-1 cursor-pointer flex-col rounded-lg border border-white/20 px-2.5 py-1.5 transition has-[:checked]:border-gold has-[:checked]:bg-gold/15 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring">
-            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="sr-only" />
+            <input type="radio" name={name} value={o.value} checked={value === o.value} autoFocus={focus && value === o.value} onChange={() => onChange(o.value)} className="sr-only" />
             <span className="font-semibold">{o.label}</span>
             {o.hint && <span className="text-[11px] leading-tight text-white/70">{o.hint}</span>}
           </label>

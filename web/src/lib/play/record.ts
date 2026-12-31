@@ -6,10 +6,11 @@
  */
 import type { MatchEvent, MatchResult } from "../engine/types";
 import type { Side } from "../match3d/director";
+import { PITCHES, type Format } from "../match3d/pitch";
 import { TICK } from "./ball";
 import { Tape } from "./controls";
 import { Game, PACE } from "./game";
-import { LAWS, type Laws } from "./laws";
+import { LAWS, MOST_GOALS, type Laws } from "./laws";
 import { clamp } from "./maths";
 import { other, type Body, type Level, type PlayTeam } from "./team";
 
@@ -18,15 +19,15 @@ import { other, type Body, type Level, type PlayTeam } from "./team";
  * with. The number is a fingerprint of how the match behaves; `record.test.ts` works it out and says
  * so when it has to be changed here.
  */
-export const PLAY_VERSION = "play-a0cd4b83";
+export const PLAY_VERSION = "play-641bab39";
 
 /** A match that has been arranged. Together with a tape (two in a live match, `two`) it is all there is to know about it. */
-export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws };
+export type Fixture = { play: 1; two?: true; seed: number; level: Level; minutes: number; home: PlayTeam; away: PlayTeam; laws?: Laws; /** Left out: 11 v 11. */ format?: Format };
 
 export const isFixture = (s: unknown): s is Fixture => typeof s === "object" && s !== null && (s as Fixture).play === 1;
 
 export const gameOf = (f: Fixture, unseen = false, viewer: Side = "home") =>
-  new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, laws: f.laws ?? LAWS, two: f.two, unseen, viewer });
+  new Game({ home: f.home, away: f.away, seed: f.seed, level: f.level, half: f.minutes * 30 * PACE, laws: f.laws ?? LAWS, format: f.format, two: f.two, unseen, viewer });
 
 /** Nobody needs longer than this for it: goals, restarts and somebody who takes their time included (ticks). */
 export const longest = (f: Fixture) => Math.round((f.minutes * (f.laws?.golden ? 5.4 : 4) + 4) * 60 * PACE / TICK);
@@ -53,13 +54,10 @@ export type Report = {
   manOfTheMatch: PlayedRating;
 };
 
-/** More goals than this are not written down (the database would not take the result). */
-const MOST = 20;
-
 /** The finished match for the record books: result, timeline, numbers, and a mark for every player. */
 export function reportOf(g: Game, f: Fixture): Report {
-  const cards = [...f.home.cards.slice(0, 11), ...f.away.cards.slice(0, 11)], n = { home: 0, away: 0 };
-  const goals = g.goals.filter((x) => ++n[x.side] <= MOST), score = { home: Math.min(MOST, n.home), away: Math.min(MOST, n.away) };
+  const { men } = PITCHES[f.format ?? "11v11"], cards = [...f.home.cards.slice(0, men), ...f.away.cards.slice(0, men)], n = { home: 0, away: 0 };
+  const goals = g.goals.filter((x) => ++n[x.side] <= MOST_GOALS), score = { home: Math.min(MOST_GOALS, n.home), away: Math.min(MOST_GOALS, n.away) };
   const man = (i: number) => (i < 0 ? { id: null, name: null } : { id: cards[i].id ?? null, name: cards[i].name });
   const event = (minute: number, type: MatchEvent["type"], side: Side | null, by: number, mate: number, detail: string | null): MatchEvent => {
     const a = man(by), b = man(mate);

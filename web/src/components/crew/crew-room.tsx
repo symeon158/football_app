@@ -7,6 +7,7 @@ import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, useT
 
 import { leaveCrew, loadCrew, startCrew } from "@/app/(game)/career/friends/actions";
 import { ChatPanel, type Line, type Talk } from "@/components/live/chat";
+import { InviteFriends } from "@/components/friends/invite-friends";
 import { Button } from "@/components/ui/button";
 import type { CrewData, CrewMember } from "@/lib/data/crew";
 import { Crew, type CrewEnding, type CrewState } from "@/lib/live/crew";
@@ -142,7 +143,7 @@ export function CrewRoom({ data, only }: { data: CrewData; only?: Way }) {
         ))}
       </ul>
 
-      {free > 0 && <Invite id={id} code={data.code} />}
+      {free > 0 && <Invite id={id} code={data.code} members={members} />}
 
       <div className="space-y-3">
         {leads ? (
@@ -196,13 +197,14 @@ function Player({ member: { username, star }, you, host, status, onKick }: { mem
 const never = () => () => {};
 
 /** The link, and the ways to send it. The phone's own share menu knows all the messengers. */
-function Invite({ id, code }: { id: string; code: string }) {
+function Invite({ id, code, members }: { id: string; code: string; members: CrewMember[] }) {
   const link = useSyncExternalStore(never, () => `${window.location.origin}/career/friends/${id}`, () => "");
   const canShare = useSyncExternalStore(never, () => typeof navigator.share === "function", () => false);
   const [copied, setCopied] = useState(false);
   return (
     <div className="space-y-3">
-      <p className="text-sm">Tell your friends this code. They type it under Career, Play with friends. They need an account and a career player of their own.</p>
+      <InviteFriends to={{ crew: id }} already={members.map((m) => m.userId)} />
+      <p className="text-sm">Or tell your friends this code. They type it under Career, Play with friends. They need an account and a career player of their own.</p>
       <p aria-label="Code of this room" className="select-all rounded-lg border border-gold/40 bg-gold/10 py-2 text-center font-mono text-3xl font-black tracking-[0.25em] text-gold">{code}</p>
       <p className="text-sm">Or send them the link:</p>
       <code className="block select-all break-all rounded-lg bg-muted/40 px-3 py-2 text-xs">{link}</code>

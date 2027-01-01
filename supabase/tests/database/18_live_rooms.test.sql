@@ -32,7 +32,7 @@ select throws_ok('select public.open_live_room(21)', '22023', 'INVALID_LIVE_ROOM
 select throws_ok('select public.open_live_room()', '22023', 'INVALID_LIVE_ROOM', 'a length is needed');
 select throws_ok($$select public.open_live_room(6, p_format => '4v4')$$, '22023', 'INVALID_LIVE_ROOM', 'there is no such format');
 select throws_ok('select public.open_live_room(6, p_format => null)', '22023', 'INVALID_LIVE_ROOM', 'nor none at all');
-select throws_ok('select public.open_live_room(6, null, pg_temp.who(2))', '22023', 'INVALID_LIVE_ROOM', 'somebody can be invited directly only within a league');
+select throws_ok('select public.open_live_room(6, null, pg_temp.who(2))', '42501', 'NOT_FRIENDS', 'outside a league only a friend can be invited by name');
 select public.open_live_room(6);
 select is((select format from public.live_rooms), '11v11', 'eleven play when nothing is said');
 insert into t (room) select public.open_live_room(6, p_format => '5v5');

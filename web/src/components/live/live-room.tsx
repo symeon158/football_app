@@ -168,7 +168,7 @@ function Invite({ id, invited }: { id: string; invited: string | null }) {
   return (
     <div className="space-y-3">
       <p className="text-sm">
-        {invited ? <><span className="font-semibold">{invited}</span> sees your invitation in the league and in the Match Centre. You can also send them this link:</> : "Send this link to a friend. The first one to accept plays against you."}
+        {invited ? <><span className="font-semibold">{invited}</span> sees your invitation on every page of the game. You can also send them this link:</> : "Send this link to a friend. The first one to accept plays against you."}
       </p>
       <code className="block select-all break-all rounded-lg bg-muted/40 px-3 py-2 text-xs">{link}</code>
       <div className="flex flex-wrap gap-2">

@@ -10,21 +10,24 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 import { ACCOUNT_NAV, CURRENT_PHASE, isActive, MAIN_NAV, MOBILE_TABS, navItem } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
+import { NewsCount, useNewsAt } from "./news";
+
 /** Bottom tab bar for phones/tablets (hidden on large screens). */
 export function MobileNav() {
   return <MobileNavView pathname={usePathname()} />;
 }
 
-/** Hook-free (path-wise) view; with pathname "" it is the static, prerenderable fallback. */
+/** Doesn't read the path itself; with pathname "" it is the static, prerenderable fallback. */
 export function MobileNavView({ pathname }: { pathname: string }) {
   const [open, setOpen] = useState(false);
   const tabs = MOBILE_TABS.map(navItem);
   const more = [...MAIN_NAV.filter((i) => !MOBILE_TABS.includes(i.href)), ...ACCOUNT_NAV];
   const moreActive = more.some((i) => isActive(pathname, i.href));
+  const newsAt = useNewsAt(), waiting = more.reduce((n, i) => n + newsAt(i.href).n, 0);
 
   const tabClass = (active: boolean) =>
     cn(
-      "flex flex-1 flex-col items-center gap-1 py-2 text-[11px] font-medium transition-colors",
+      "relative flex flex-1 flex-col items-center gap-1 py-2 text-[11px] font-medium transition-colors",
       active ? "text-primary" : "text-muted-foreground hover:text-foreground",
     );
 
@@ -48,6 +51,7 @@ export function MobileNavView({ pathname }: { pathname: string }) {
           <SheetTrigger className={tabClass(moreActive)}>
             <Ellipsis className="size-5" />
             More
+            <NewsCount n={waiting} label="new" className="absolute left-1/2 top-1 ml-1" />
           </SheetTrigger>
           <SheetContent side="bottom" className="max-h-[85dvh] rounded-t-2xl pb-[calc(env(safe-area-inset-bottom)+1rem)]">
             <SheetHeader>
@@ -69,6 +73,7 @@ export function MobileNavView({ pathname }: { pathname: string }) {
                     >
                       <Icon className="size-5" />
                       {label}
+                      <NewsCount {...newsAt(href)} className="absolute right-1.5 top-1.5" />
                       {phase > CURRENT_PHASE && (
                         <span className="absolute right-1.5 top-1.5 rounded bg-muted px-1 text-[9px] uppercase text-muted-foreground">
                           Soon

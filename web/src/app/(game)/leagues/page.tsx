@@ -5,6 +5,7 @@ import { Suspense } from "react";
 
 import { EmptyState, Panel } from "@/components/dashboard/panel";
 import { CreateLeagueForm, JoinLeagueForm } from "@/components/league/league-forms";
+import { NewsCount } from "@/components/shell/news";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getLeagues } from "@/lib/data/leagues";
 import { getViewer } from "@/lib/data/viewer";
@@ -18,7 +19,7 @@ export default function LeaguesPage() {
       <header>
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary">Leagues</p>
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Your friends, your rules</h1>
-        <p className="mt-1 text-sm text-muted-foreground">Everyone in a league plays by the same house rules.</p>
+        <p className="mt-1 text-sm text-muted-foreground">Everyone in a league plays by the same house rules, and has a chat with the others.</p>
       </header>
       <Suspense fallback={<Skeleton className="h-[36rem] rounded-2xl" />}>
         <LeaguesContent />
@@ -42,13 +43,14 @@ async function LeaguesContent() {
             <ul className="divide-y">
               {leagues.map((l) => (
                 <li key={l.id}>
-                  <Link href={`/leagues/${l.id}`} className="flex items-center gap-3 py-2.5 text-sm hover:text-primary">
+                  <Link href={`/leagues/${l.id}${l.unread ? "#chat" : ""}`} className="flex items-center gap-3 py-2.5 text-sm hover:text-primary">
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-semibold">{l.name}</span>
                       <span className="block text-xs text-muted-foreground">
                         {l.members} of {limits.members} members · {formatLabel(l.rules.format)} · 2 × {l.rules.halfMinutes} min
                       </span>
                     </span>
+                    <NewsCount n={l.unread} label={l.unread === 1 ? "new message" : "new messages"} />
                     <ChevronRight className="size-4 shrink-0" />
                   </Link>
                 </li>

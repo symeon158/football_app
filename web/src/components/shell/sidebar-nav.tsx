@@ -6,13 +6,16 @@ import { usePathname } from "next/navigation";
 import { CURRENT_PHASE, isActive, MAIN_NAV } from "@/lib/navigation";
 import { cn } from "@/lib/utils";
 
+import { NewsCount, useNewsAt } from "./news";
+
 /** Reads the current path (request-time data on dynamic routes — render inside <Suspense>). */
 export function SidebarNav() {
   return <SidebarNavView pathname={usePathname()} />;
 }
 
-/** Hook-free view; with pathname "" it is the static, prerenderable fallback. */
+/** With pathname "" it is the static, prerenderable fallback. */
 export function SidebarNavView({ pathname }: { pathname: string }) {
+  const newsAt = useNewsAt();
   return (
     <nav aria-label="Main" className="flex flex-col gap-1">
       {MAIN_NAV.map(({ href, label, icon: Icon, phase }) => {
@@ -31,6 +34,7 @@ export function SidebarNavView({ pathname }: { pathname: string }) {
             {active && <span aria-hidden className="absolute inset-y-1.5 left-0 w-1 rounded-full bg-primary" />}
             <Icon className={cn("size-4.5", active ? "text-primary" : "group-hover:text-foreground")} />
             <span className="flex-1">{label}</span>
+            <NewsCount {...newsAt(href)} />
             {phase > CURRENT_PHASE && (
               <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                 Soon

@@ -15,6 +15,8 @@ test("mobile: every game screen fits the phone width", async ({ page }) => {
     ["/career", "Start the career"],
     ["/career/friends", "You need a player first"],
     ["/leagues", "Create a league"],
+    ["/friends", "Your friend code"],
+    ["/matches/live", "Invite a friend"],
     ["/challenges", "Daily challenges"],
     ["/leaderboards", "Top managers"],
     ["/profile", "Badges"],

@@ -54,6 +54,18 @@ const GAME_ERROR_MESSAGES: Record<string, string> = {
   INVALID_TRAINING: "Your player has changed in the meantime. Reload the page and try again.",
   NOT_ENOUGH_POINTS: "You don't have enough skill points for that.",
   OPPONENT_NOT_IN_LEAGUE: "That manager isn't a member of this league.",
+  INVALID_MESSAGE: "Messages have 1 to 300 characters.",
+  CHAT_TOO_FAST: "Not so fast! Wait a few seconds, then send it again.",
+  MESSAGE_NOT_FOUND: "That message is gone already.",
+  FRIEND_CODE_NOT_FOUND: "This friend code isn't valid any more. Ask your friend for the new one.",
+  CANNOT_BEFRIEND_SELF: "That's you! Ask for your friend's code or manager name.",
+  MANAGER_NOT_FOUND: "There is no manager with this name.",
+  FRIENDS_FULL: "One of you has 200 friends already, which is the most there can be.",
+  TOO_MANY_REQUESTS: "Many of your requests are still waiting for an answer. Try again tomorrow, or send your friend code.",
+  REQUEST_NOT_FOUND: "This request was taken back.",
+  NOT_FRIENDS: "You can only invite your friends this way.",
+  FRIEND_HAS_NO_PLAYER: "They need a career player first.",
+  INVALID_INVITATION: "That invitation could not be sent. Please try again.",
 };
 
 const DEFAULT_MESSAGE = "Something went wrong. Please try again.";

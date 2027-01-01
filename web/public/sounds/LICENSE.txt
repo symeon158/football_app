@@ -1,0 +1,61 @@
+The sounds of Football Legends
+==============================
+
+Everything in this folder is cut by web/scripts/sounds/make.mjs out of recordings from
+Freesound that their authors have given to the public domain:
+
+CC0 1.0 Universal - https://creativecommons.org/publicdomain/zero/1.0/
+
+CC0 asks for no credit. Here it is anyway, with thanks:
+
+glove
+   Glove Catch 12 FF003.aif by martinimeniscus
+   https://freesound.org/s/164536/
+
+whistle, whistle-long
+   Referee whistle blow, gymnasium.wav by SpliceSound
+   https://freesound.org/s/218318/
+
+kick-2
+   Soccer Kick.wav by musita182
+   https://freesound.org/s/261267/
+
+post
+   Metal Pole Hit by Ev-Dawg
+   https://freesound.org/s/336000/
+
+applause
+   Crowd Cheer by FoolBoyMedia
+   https://freesound.org/s/397434/
+
+kick-3
+   Kicking the ball.WAV by 14FPanskaBubik_Lukas
+   https://freesound.org/s/418552/
+
+ooh
+   Soccer stadium Oehh.wav by Sandermotions
+   https://freesound.org/s/494362/
+
+net
+   Basketball Net Swish Sound.wav by Hann90
+   https://freesound.org/s/518048/
+
+wall
+   kicking a ball against a wall OWI.wav by 1skyland
+   https://freesound.org/s/543167/
+
+kick-1
+   Soccer Ball Kick by bittermelonheart
+   https://freesound.org/s/555042/
+
+kick-4
+   Soccer ball kick by Luisa_Sanchez
+   https://freesound.org/s/813402/
+
+crowd
+   CRWDReac-SOCCER_Millerntor Stadium Crowd Reaction General Ambience 01_PHILIPP FEIT_FCSP 29.546_Sound Of Sankt Pauli by itmightgetloud
+   https://freesound.org/s/829454/
+
+goal-1, goal-2
+   CRWDReac-SOCCER_Millerntor Stadium Crowd Reaction Goal 01_PHILIPP FEIT_FCSP 29.546_Sound Of Sankt Pauli by itmightgetloud
+   https://freesound.org/s/829455/

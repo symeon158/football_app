@@ -1,11 +1,11 @@
 "use client";
 
-import { Volume2, VolumeX } from "lucide-react";
+import { Volume1, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import type { Ground } from "@/lib/match3d/ground";
 import type { Agent, SoundCue } from "@/lib/match3d/director";
-import { MatchSound } from "@/lib/match3d/sound";
+import { keepSoundMode, keptSoundMode, MatchSound, SOUND_MODES, type SoundMode } from "@/lib/match3d/sound";
 import { cn } from "@/lib/utils";
 
 import type { ShowStatus } from "./use-show";
@@ -156,32 +156,53 @@ export function Banner({ news }: { news: Headline | null }) {
   );
 }
 
-/** Whistle, kicks and crowd. Browsers only allow audio after a user gesture: it starts on the first click, tap or key. */
-export function useSound() {
-  const [sound] = useState(() => new MatchSound());
-  const [muted, setMuted] = useState(false);
+/**
+ * Whistle, kicks and crowd. Browsers only allow audio after a user gesture: it starts on the first
+ * click, tap or key. `talking`: friends can hear each other, so the match is quieter.
+ */
+export function useSound(talking = false) {
+  // (Every match begins in the browser, after a click: there is no page from the server to agree with.)
+  const [mode, setMode] = useState<SoundMode>(keptSoundMode);
+  const [sound] = useState(() => new MatchSound(mode));
+  useEffect(() => sound.setTalking(talking), [sound, talking]);
   useEffect(() => {
-    const start = () => sound.start();
-    window.addEventListener("pointerdown", start, { once: true });
-    window.addEventListener("keydown", start, { once: true });
+    // (Not only once: an iPhone wants the finger to come up again, and takes the sound away during a call.)
+    const start = () => sound.start(), gestures = ["pointerdown", "click", "keydown"] as const;
+    for (const g of gestures) window.addEventListener(g, start);
     return () => {
-      window.removeEventListener("pointerdown", start);
-      window.removeEventListener("keydown", start);
+      for (const g of gestures) window.removeEventListener(g, start);
       sound.stop();
     };
   }, [sound]);
-  const toggle = () => {
-    sound.start();
-    sound.setMuted(!muted);
-    setMuted(!muted);
+  const next = () => {
+    const m = SOUND_MODES[(SOUND_MODES.indexOf(mode) + 1) % SOUND_MODES.length];
+    sound.setMode(m);
+    keepSoundMode(m);
+    setMode(m);
   };
-  return { play: (cue: SoundCue) => sound.play(cue), muted, toggle };
+  return { play: (cue: SoundCue) => sound.play(cue), mode, next };
 }
 
-export function MuteButton({ muted, onToggle, className }: { muted: boolean; onToggle: () => void; className?: string }) {
+const SOUND = {
+  all: { Icon: Volume2, label: "Sound: everything", next: "Without the crowd" },
+  calm: { Icon: Volume1, label: "Sound: without the crowd", next: "Sound off" },
+  off: { Icon: VolumeX, label: "Sound: off", next: "Sound on" },
+} as const;
+
+/** One tap after the other: everything, without the crowd, off. */
+export function SoundButton({ sound: { mode, next }, className }: { sound: Pick<ReturnType<typeof useSound>, "mode" | "next">; className?: string }) {
+  const { Icon, label, next: then } = SOUND[mode], [said, setSaid] = useState(0);
+  useEffect(() => {
+    if (!said) return;
+    const t = setTimeout(() => setSaid(0), 1600);
+    return () => clearTimeout(t);
+  }, [said]);
   return (
-    <button type="button" onClick={onToggle} className={cn("rounded-full bg-black/60 p-2 text-white hover:bg-black/75", className)} aria-label={muted ? "Turn sound on" : "Mute sound"}>
-      {muted ? <VolumeX className="size-4" /> : <Volume2 className="size-4" />}
-    </button>
+    <span className={cn("relative", className)}>
+      <button type="button" onClick={() => { next(); setSaid((n) => n + 1); }} className="block rounded-full bg-black/60 p-2 text-white hover:bg-black/75" aria-label={`${label}. Tap: ${then.toLowerCase()}`} title={`${label} (tap: ${then.toLowerCase()})`}>
+        <Icon className="size-4" />
+      </button>
+      {said > 0 && <span role="status" className="pointer-events-none absolute right-0 top-full z-10 mt-1 whitespace-nowrap rounded-lg bg-black/75 px-2 py-1 text-xs font-semibold text-white">{label}</span>}
+    </span>
   );
 }

@@ -4,7 +4,7 @@ import { LogOut, Maximize, Minimize, Pause, Play, RotateCcw } from "lucide-react
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import { Banner, FaceGraphic, KickoffGraphic, MuteButton, ReplaySign, ScoreGraphic, useSound, Waiting, Wipe, type Headline, type Teams } from "@/components/match/arena/graphics";
+import { Banner, FaceGraphic, KickoffGraphic, ReplaySign, ScoreGraphic, SoundButton, useSound, Waiting, Wipe, type Headline, type Teams } from "@/components/match/arena/graphics";
 import { prefersCalm, useShow } from "@/components/match/arena/use-show";
 import { useFullScreen } from "@/components/match/full-screen";
 import { SERIES_COLORS } from "@/components/players/series-colors";
@@ -50,7 +50,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
   const [news, setNews] = useState<Headline | null>(null);
   const [wipe, setWipe] = useState(0);
   const [measured, setMeasured] = useState<Measured | null>(null);
-  const sound = useSound();
+  const sound = useSound(talk.voice.view.state === "on");
   const seen = useRef({ scene, left: 0, rest: 0, cuts: game.cuts, news: game.news.id, shown: 0, stalls: 0, stalled: 0, waits: false, began: 0, pictures: 0 });
   const stamina = useRef<HTMLElement>(null), power = useRef<HTMLDivElement>(null), map = useRef<HTMLCanvasElement>(null);
   const teams: Teams = { homeTeam: fixture.home.name, awayTeam: fixture.away.name, homeColor: SERIES_COLORS[0], awayColor: SERIES_COLORS[1] };
@@ -218,7 +218,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
               {full.full ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
             </button>
           )}
-          <MuteButton muted={sound.muted} onToggle={sound.toggle} />
+          <SoundButton sound={sound} />
           {!over && <button type="button" onClick={() => window.confirm("Leave the match? It ends for both of you.") && onAgain()} aria-label="Leave the match" className="rounded-full bg-black/60 p-2 text-white hover:bg-black/75"><LogOut className="size-4" /></button>}
         </div>
       </div>

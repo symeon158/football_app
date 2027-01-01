@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 
 import { ChatButton, ChatOverlay, VoiceButton, type Talk } from "@/components/live/chat";
-import { Banner, FaceGraphic, KickoffGraphic, MuteButton, ReplaySign, ScoreGraphic, useSound, Waiting, Wipe, type Headline, type Teams } from "@/components/match/arena/graphics";
+import { Banner, FaceGraphic, KickoffGraphic, ReplaySign, ScoreGraphic, SoundButton, useSound, Waiting, Wipe, type Headline, type Teams } from "@/components/match/arena/graphics";
 import { prefersCalm, useShow } from "@/components/match/arena/use-show";
 import { useFullScreen } from "@/components/match/full-screen";
 import { SERIES_COLORS } from "@/components/players/series-colors";
@@ -54,7 +54,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
   const [news, setNews] = useState<Headline | null>(null);
   const [wipe, setWipe] = useState(0);
   const [measured, setMeasured] = useState<Measured | null>(null);
-  const sound = useSound();
+  const sound = useSound(talk.voice.view.state === "on");
   const seen = useRef({ scene, left: 0, rest: 0, own: 0, cuts: game.cuts, news: game.news.id, shown: 0 });
   const stamina = useRef<HTMLElement>(null), power = useRef<HTMLDivElement>(null), map = useRef<HTMLCanvasElement>(null);
   const teams: Teams = { homeTeam: fixture.home.name, awayTeam: fixture.away.name, homeColor: SERIES_COLORS[0], awayColor: SERIES_COLORS[1] };
@@ -231,7 +231,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
           <ChatButton open={chat} onOpen={setChat} />
           {!over && !paused && (!host || pauses > 0) && <button type="button" onClick={pause} aria-label={host ? `Pause (${pauses} left)` : "Take a break"} className={BUTTON}><Pause className="size-4" /></button>}
           {full.can && <button type="button" onClick={full.toggle} aria-label={full.full ? "Exit full screen" : "Full screen"} className={BUTTON}>{full.full ? <Minimize className="size-4" /> : <Maximize className="size-4" />}</button>}
-          <MuteButton muted={sound.muted} onToggle={sound.toggle} />
+          <SoundButton sound={sound} />
           {!over && <button type="button" onClick={() => window.confirm(host ? "Leave the match? It runs on your device, so it ends for everybody and doesn't count." : "Leave the match? The computer plays for you, and you can come back until it is over.") && onLeave(false)} aria-label="Leave the match" className={BUTTON}><LogOut className="size-4" /></button>}
         </div>
       </div>

@@ -27,7 +27,9 @@ CI (`.github/workflows/ci.yml`) runs every test suite below on each push and pul
 | — | Neighbourhood theme: home grounds, areas, derbies, area table | ✅ done |
 | — | 3D match view (stadium, animated players, scenes, replays, sound) | ✅ done |
 | — | Play it yourself: the user moves the players (keyboard, controller, touch) and their goals are the result, checked by the server | ✅ done |
-| — | "My Player" character, weekly league, daily streak, training, cup, squad missions, trading | planned |
+| — | Leagues with house rules and a chat, live matches with voice, 5 v 5 and 3 v 3, career with one's own player, friends in one team | ✅ done |
+| — | Friends: codes, links, requests, invitations on every page | ✅ done |
+| — | Daily streak, training, cup, squad missions, trading | planned |
 
 ## Prerequisites
 

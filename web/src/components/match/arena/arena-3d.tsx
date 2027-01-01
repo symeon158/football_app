@@ -8,7 +8,7 @@ import { Director, type Focus, type Highlight, type Side, type Slot } from "@/li
 import { Playback } from "@/lib/match3d/playback";
 import { cn } from "@/lib/utils";
 
-import { Banner, FaceGraphic, KickoffGraphic, MuteButton, ReplaySign, ScoreGraphic, useSound, Waiting, Wipe, type Headline } from "./graphics";
+import { Banner, FaceGraphic, KickoffGraphic, ReplaySign, ScoreGraphic, SoundButton, useSound, Waiting, Wipe, type Headline } from "./graphics";
 import { prefersCalm, useShow } from "./use-show";
 
 export type ArenaProps = {
@@ -127,7 +127,7 @@ export default function Arena3D(props: ArenaProps) {
       <Wipe n={wipe} />
       {graphics.shot === "replay" && <ReplaySign />}
       <Banner news={banner} />
-      <MuteButton muted={sound.muted} onToggle={sound.toggle} className="absolute right-2 top-2 z-10" />
+      <SoundButton sound={sound} className="absolute right-2 top-2 z-10" />
     </div>
   );
 }

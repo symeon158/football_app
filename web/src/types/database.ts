@@ -269,6 +269,116 @@ isOneToOne: false
                   Relationships: [
                     
                   ]
+                },"friend_codes": {
+                  Row: {
+                    "code": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "code"?: string,"user_id": string
+                  }
+                  Update: {
+                    "code"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "friend_codes_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: true
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"friend_invites": {
+                  Row: {
+                    "created_at": string,"crew_id": string | null,"from_id": string,"id": string,"league_id": string | null,"to_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"crew_id"?: string | null,"from_id": string,"id"?: string,"league_id"?: string | null,"to_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"crew_id"?: string | null,"from_id"?: string,"id"?: string,"league_id"?: string | null,"to_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "friend_invites_crew_id_fkey"
+      columns: ["crew_id"]
+isOneToOne: false
+      referencedRelation: "crews"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "friend_invites_from_id_fkey"
+      columns: ["from_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "friend_invites_league_id_fkey"
+      columns: ["league_id"]
+isOneToOne: false
+      referencedRelation: "leagues"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "friend_invites_to_id_fkey"
+      columns: ["to_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"friend_requests": {
+                  Row: {
+                    "created_at": string,"declined_at": string | null,"ended": boolean,"from_id": string,"to_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"declined_at"?: string | null,"ended"?: boolean,"from_id": string,"to_id": string
+                  }
+                  Update: {
+                    "created_at"?: string,"declined_at"?: string | null,"ended"?: boolean,"from_id"?: string,"to_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "friend_requests_from_id_fkey"
+      columns: ["from_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "friend_requests_to_id_fkey"
+      columns: ["to_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"friendships": {
+                  Row: {
+                    "created_at": string,"user_a": string,"user_b": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "created_at"?: string,"user_a": string,"user_b": string
+                  }
+                  Update: {
+                    "created_at"?: string,"user_a"?: string,"user_b"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "friendships_user_a_fkey"
+      columns: ["user_a"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "friendships_user_b_fkey"
+      columns: ["user_b"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"league_members": {
                   Row: {
                     "joined_at": string,"league_id": string,"user_id": string
@@ -293,6 +403,52 @@ isOneToOne: false
 isOneToOne: false
       referencedRelation: "profiles"
       referencedColumns: ["id"]
+    }
+                  ]
+                },"league_messages": {
+                  Row: {
+                    "body": string,"created_at": string,"id": number,"league_id": string,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "body": string,"created_at"?: string,"id"?: never,"league_id": string,"user_id": string
+                  }
+                  Update: {
+                    "body"?: string,"created_at"?: string,"id"?: never,"league_id"?: string,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "league_messages_league_id_fkey"
+      columns: ["league_id"]
+isOneToOne: false
+      referencedRelation: "leagues"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "league_messages_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: false
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"league_reads": {
+                  Row: {
+                    "league_id": string,"read_id": number,"user_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "league_id": string,"read_id"?: number,"user_id": string
+                  }
+                  Update: {
+                    "league_id"?: string,"read_id"?: number,"user_id"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "league_reads_league_id_user_id_fkey"
+      columns: ["league_id","user_id"]
+isOneToOne: true
+      referencedRelation: "league_members"
+      referencedColumns: ["league_id","user_id"]
     }
                   ]
                 },"leagues": {
@@ -801,7 +957,16 @@ isOneToOne: false
                 }
           }
           Functions: {
-            "buy_card":
+            "add_friend":
+{ Args: { "p_code": string }; Returns: string
+                           },
+"answer_friend":
+{ Args: { "p_user": string,"p_yes": boolean }; Returns: undefined
+                           },
+"ask_friend":
+{ Args: { "p_username": string }; Returns: string
+                           },
+"buy_card":
 { Args: { "p_card_id": string,"p_idempotency_key": string }; Returns: string
                            },
 "career_styles":
@@ -832,8 +997,14 @@ isOneToOne: false
               "difficulty": string,"format": string,"free": number,"host_username": string,"minutes": number
             }[]
                            },
+"delete_league_message":
+{ Args: { "p_id": number }; Returns: undefined
+                           },
 "delete_team":
 { Args: { "p_team_id": string }; Returns: undefined
+                           },
+"dismiss_invitation":
+{ Args: { "p_id": string }; Returns: undefined
                            },
 "find_crew":
 { Args: { "p_code": string }; Returns: string
@@ -849,6 +1020,24 @@ isOneToOne: false
                            },
 "finish_match":
 { Args: { "p_match": string,"p_payload": Json,"p_user_id": string }; Returns: string
+                           },
+"friend_invitation":
+{ Args: { "p_code": string }; Returns: {
+              "avatar_key": string,"display_name": string,"friends": boolean,"level": number,"mine": boolean,"username": string
+            }[]
+                           },
+"friend_limits":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "friends": number,"requests": number
+            }[]
+                           },
+"friend_state":
+{ Args: { "p_username": string }; Returns: string
+                           },
+"friend_suggestions":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "avatar_key": string,"display_name": string,"league": string,"level": number,"user_id": string,"username": string
+            }[]
                            },
 "friendly_limits":
 { Args: Record<PropertyKey, never>; Returns: {
@@ -873,8 +1062,18 @@ isOneToOne: false
               "claimed": boolean,"code": string,"completed": boolean,"description": string,"id": string,"metric": string,"period": Database["public"]['Enums']["challenge_period"],"period_end": string,"period_start": string,"progress": number,"reward_coins": number,"reward_xp": number,"target": number,"title": string
             }[]
                            },
+"get_friend_requests":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "avatar_key": string,"created_at": string,"display_name": string,"incoming": boolean,"level": number,"user_id": string,"username": string
+            }[]
+                           },
 "get_friendly_opponent":
 { Args: { "p_username": string }; Returns: Json
+                           },
+"get_friends":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "avatar_key": string,"display_name": string,"level": number,"since": string,"user_id": string,"username": string
+            }[]
                            },
 "get_leaderboard":
 { Args: { "p_board": string,"p_limit"?: number,"p_period"?: string }; Returns: {
@@ -887,8 +1086,14 @@ isOneToOne: false
 "get_manager_profile":
 { Args: { "p_username": string }; Returns: Json
                            },
+"invite_friend":
+{ Args: { "p_crew"?: string,"p_league"?: string,"p_user": string }; Returns: undefined
+                           },
 "is_crew_member":
 { Args: { "p_crew": string }; Returns: boolean
+                           },
+"is_league_channel":
+{ Args: { "p_topic": string }; Returns: boolean
                            },
 "is_league_member":
 { Args: { "p_league": string }; Returns: boolean
@@ -921,6 +1126,11 @@ isOneToOne: false
 "league_started":
 { Args: { "p_league": string }; Returns: boolean
                            },
+"league_unread":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "league_id": string,"unread": number
+            }[]
+                           },
 "leave_crew":
 { Args: { "p_crew": string,"p_username"?: string }; Returns: undefined
                            },
@@ -942,6 +1152,17 @@ isOneToOne: false
               "coins": number,"difficulty": string,"result": string,"xp": number
             }[]
                            },
+"my_friend_code":
+{ Args: Record<PropertyKey, never>; Returns: string
+                           },
+"my_invitations":
+{ Args: Record<PropertyKey, never>; Returns: {
+              "created_at": string,"format": string,"host": string,"id": string,"kind": string,"league": string,"minutes": number,"target": string
+            }[]
+                           },
+"my_news":
+{ Args: Record<PropertyKey, never>; Returns: Json
+                           },
 "open_crew":
 { Args: { "p_difficulty": string,"p_format": string,"p_minutes": number }; Returns: string
                            },
@@ -954,6 +1175,9 @@ isOneToOne: false
 "rarity_rank":
 { Args: { "p": Database["public"]['Enums']["card_rarity"] }; Returns: number
                            },
+"read_league_chat":
+{ Args: { "p_id": number,"p_league": string }; Returns: undefined
+                           },
 "record_match":
 { Args: { "p_idempotency_key": string,"p_payload": Json,"p_team_id": string,"p_user_id": string }; Returns: string
                            },
@@ -962,6 +1186,12 @@ isOneToOne: false
                            },
 "record_match_order":
 { Args: { "p_match": string,"p_minute": number,"p_order": Json,"p_user_id": string }; Returns: undefined
+                           },
+"remove_friend":
+{ Args: { "p_user": string }; Returns: undefined
+                           },
+"renew_friend_code":
+{ Args: Record<PropertyKey, never>; Returns: string
                            },
 "report_live_match":
 { Args: { "p_match": string,"p_saw": Json,"p_tape": string,"p_user_id": string }; Returns: boolean
@@ -977,6 +1207,9 @@ isOneToOne: false
                            },
 "search_key":
 { Args: { "p_text": string }; Returns: string
+                           },
+"send_league_message":
+{ Args: { "p_league": string,"p_text": string }; Returns: number
                            },
 "set_active_team":
 { Args: { "p_team_id": string }; Returns: undefined

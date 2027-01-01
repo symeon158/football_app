@@ -56,7 +56,7 @@ async function Content() {
         {side.ok ? (
           <>
             <OpenCrewForm />
-            <p className="mt-4 text-xs text-muted-foreground">You get a link and a short code to send. Your friends need an account and a career player; the rest of the team is yours. Each of you gets coins, XP and career XP, as in a match of your own.</p>
+            <p className="mt-4 text-xs text-muted-foreground">In your room you invite your friends with one tap, or send a link or a short code. They need an account and a career player; the rest of the team is yours. Each of you gets coins, XP and career XP, as in a match of your own.</p>
           </>
         ) : (
           <EmptyState icon={<Users className="size-5" />} title="Your team isn't complete yet" body="You and your friends need team-mates. Fill all 11 starting places first, or join a friend's team with their code." action={<Link href="/team" className={buttonVariants()}>Build your team</Link>} />

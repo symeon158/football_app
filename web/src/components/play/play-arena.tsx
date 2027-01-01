@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState, useTransition } from "react";
 
 import type { Played } from "@/app/(game)/matches/actions";
-import { Banner, FaceGraphic, KickoffGraphic, MuteButton, ReplaySign, ScoreGraphic, useSound, Waiting, Wipe, type Headline, type Teams } from "@/components/match/arena/graphics";
+import { Banner, FaceGraphic, KickoffGraphic, ReplaySign, ScoreGraphic, SoundButton, useSound, Waiting, Wipe, type Headline, type Teams } from "@/components/match/arena/graphics";
 import { prefersCalm, useShow } from "@/components/match/arena/use-show";
 import { useFullScreen } from "@/components/match/full-screen";
 import { patiently } from "@/components/match/patiently";
@@ -291,7 +291,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
               {full.full ? <Minimize className="size-4" /> : <Maximize className="size-4" />}
             </button>
           )}
-          <MuteButton muted={sound.muted} onToggle={sound.toggle} />
+          <SoundButton sound={sound} />
         </div>
       </div>
 

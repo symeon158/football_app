@@ -12,6 +12,7 @@ import {
   Trophy,
   User,
   Users,
+  UsersRound,
   type LucideIcon,
 } from "lucide-react";
 
@@ -33,7 +34,8 @@ export const MAIN_NAV: NavItem[] = [
   { href: "/marketplace", label: "Marketplace", short: "Market", icon: Store, phase: 5, description: "Buy players and open packs with transparent odds." },
   { href: "/matches", label: "Match Centre", short: "Match", icon: Swords, phase: 7, description: "Pick tactics, kick off and follow the action live." },
   { href: "/career", label: "Career", short: "Career", icon: Star, phase: 9, description: "Make your own player and play every match as that one player." },
-  { href: "/leagues", label: "Leagues", short: "Leagues", icon: Trophy, phase: 9, description: "Play your friends by your own house rules." },
+  { href: "/leagues", label: "Leagues", short: "Leagues", icon: Trophy, phase: 9, description: "Play your friends by your own house rules, and chat with them." },
+  { href: "/friends", label: "Friends", short: "Friends", icon: UsersRound, phase: 9, description: "Add your friends and invite them to play." },
   { href: "/challenges", label: "Challenges", short: "Goals", icon: Target, phase: 8, description: "Daily, weekly and team-building challenges." },
   { href: "/leaderboards", label: "Leaderboards", short: "Ranks", icon: ChartColumn, phase: 8, description: "See how your club ranks against other managers." },
 ];

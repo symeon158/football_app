@@ -26,7 +26,7 @@ export async function signUp(_prev: FormState, formData: FormData): Promise<Form
   });
   if (!parsed.success) return fieldErrors(parsed.error);
 
-  const supabase = await createClient();
+  const supabase = await createClient(), next = safeNextPath(formData.get("next"));
 
   const { data: available, error: rpcError } = await supabase.rpc("is_username_available", {
     p_username: parsed.data.username,
@@ -42,7 +42,7 @@ export async function signUp(_prev: FormState, formData: FormData): Promise<Form
     options: {
       // Read by the on_auth_user_created trigger to create the profile.
       data: { username: parsed.data.username },
-      emailRedirectTo: `${publicEnv().NEXT_PUBLIC_SITE_URL}/auth/confirm?next=/dashboard`,
+      emailRedirectTo: `${publicEnv().NEXT_PUBLIC_SITE_URL}/auth/confirm?next=${encodeURIComponent(next).replaceAll("%2F", "/")}`,
     },
   });
 
@@ -65,7 +65,7 @@ export async function signUp(_prev: FormState, formData: FormData): Promise<Form
     };
   }
 
-  redirect("/dashboard");
+  redirect(next);
 }
 
 export async function signIn(_prev: FormState, formData: FormData): Promise<FormState> {

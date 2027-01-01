@@ -5,7 +5,6 @@ import { Suspense } from "react";
 
 import { EmptyState, Panel } from "@/components/dashboard/panel";
 import { Coins } from "@/components/game/coins";
-import { Invitations } from "@/components/live/live-forms";
 import { KickoffForm } from "@/components/match/kickoff-form";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -74,7 +73,6 @@ async function MatchesContent() {
       </section>
 
       <div className="space-y-4 sm:space-y-6">
-        <Invitations userId={viewer.userId} />
         <Panel title="Play live">
           <p className="text-sm text-muted-foreground">You against a friend, both at the same time, each on their own device.</p>
           <Link href="/matches/live" className={cn(buttonVariants(), "mt-3 w-full gap-2")}>

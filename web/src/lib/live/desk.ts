@@ -39,3 +39,27 @@ const desk = (topic: string): OpenDesk => async (onMessage) => {
       });
   });
 };
+
+/**
+ * Listens to what the database says about a league's chat. `onNews` is also called whenever the line
+ * is up (again): something may have been missed. Returns how to stop.
+ */
+export function listenToLeague(league: string, onNews: () => void, onLine: (up: boolean) => void): () => void {
+  const supabase = createClient();
+  let stopped = false, channel: ReturnType<typeof supabase.channel> | null = null;
+  void (async () => {
+    await leaving;
+    await supabase.realtime.setAuth();
+    if (stopped) return;
+    channel = supabase.channel(`league:${league}`, { config: { private: true } });
+    channel.on("broadcast", { event: "*" }, onNews).subscribe((status) => {
+      if (stopped) return;
+      onLine(status === "SUBSCRIBED");
+      if (status === "SUBSCRIBED") onNews();
+    });
+  })().catch(() => {}); // (no line: the page looks from time to time)
+  return () => {
+    stopped = true;
+    if (channel) leaving = supabase.removeChannel(channel).catch(() => {});
+  };
+}

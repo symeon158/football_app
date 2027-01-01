@@ -4,10 +4,12 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { Suspense } from "react";
 
+import { FriendButton } from "@/components/friends/friend-forms";
 import { ProfileView } from "@/components/progression/profile-view";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getCareer } from "@/lib/data/career";
+import { getFriendState } from "@/lib/data/friends";
 import { getManagerArea, getManagerProfile } from "@/lib/data/progression";
 import { getViewer } from "@/lib/data/viewer";
 import { usernameSchema } from "@/lib/validation/auth";
@@ -31,7 +33,7 @@ async function ManagerContent({ params }: Pick<PageProps<"/managers/[username]">
   await getViewer();
   const username = decodeURIComponent((await params).username);
   if (!usernameSchema.safeParse(username).success) notFound();
-  const [profile, area, career] = await Promise.all([getManagerProfile(username), getManagerArea(username), getCareer(username)]);
+  const [profile, area, career, friend] = await Promise.all([getManagerProfile(username), getManagerArea(username), getCareer(username), getFriendState(username)]);
   if (!profile) notFound();
   if (profile.is_me) redirect("/profile");
   return (
@@ -40,6 +42,7 @@ async function ManagerContent({ params }: Pick<PageProps<"/managers/[username]">
         <Link href={`/matches/challenge/${encodeURIComponent(profile.username)}`} className={buttonVariants({ className: "gap-2" })}>
           <Swords className="size-4" /> Challenge {profile.username}
         </Link>
+        {friend !== "me" && <FriendButton username={profile.username} state={friend} />}
         {area && <span className="rounded-full border border-primary/40 bg-primary/10 px-2.5 py-0.5 text-sm font-medium text-primary">📍 {area}</span>}
       </div>
       <ProfileView p={profile} career={career} />

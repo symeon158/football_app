@@ -30,11 +30,11 @@ export type LiveResult = { ok: boolean; message?: string };
 const SIGNED_OUT: LiveResult = { ok: false, message: toUserMessage({ message: "NOT_AUTHENTICATED" }) };
 
 const openSchema = z.union([
-  z.object({ minutes: z.number().refine((m) => (LENGTHS as readonly number[]).includes(m)), format: z.enum(FORMATS) }),
+  z.object({ minutes: z.number().refine((m) => (LENGTHS as readonly number[]).includes(m)), format: z.enum(FORMATS), friend: z.uuid().optional() }),
   z.object({ league: z.uuid(), invited: z.uuid() }),
 ]);
 
-/** Invites to a live match: whoever gets the link, or one member of a league by the league's rules. */
+/** Invites to a live match: whoever gets the link, one friend, or one member of a league by the league's rules. */
 export async function openLive(input: z.input<typeof openSchema>): Promise<LiveResult> {
   const parsed = openSchema.safeParse(input);
   if (!parsed.success) return { ok: false, message: "Choose a length and try again." };
@@ -48,7 +48,7 @@ export async function openLive(input: z.input<typeof openSchema>): Promise<LiveR
 
   const { data: id, error } = await (await createClient()).rpc("open_live_room", "league" in parsed.data
     ? { p_league: parsed.data.league, p_invited: parsed.data.invited }
-    : { p_minutes: parsed.data.minutes, p_format: parsed.data.format });
+    : { p_minutes: parsed.data.minutes, p_format: parsed.data.format, p_invited: parsed.data.friend });
   if (error) return { ok: false, message: toUserMessage(error) };
   redirect(`/matches/live/${id}`);
 }

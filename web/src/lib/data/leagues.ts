@@ -7,14 +7,15 @@ import type { LeagueRules } from "@/lib/validation/league";
 /** The leagues the viewer is a member of (RLS shows no others), newest first. */
 export async function getLeagues() {
   const supabase = await createClient();
-  const [leagues, limits] = await Promise.all([
+  const [leagues, limits, unread] = await Promise.all([
     supabase.from("leagues").select("id, name, rules, owner_id, league_members(count)").order("created_at", { ascending: false }),
     supabase.rpc("league_limits").single(),
+    supabase.rpc("league_unread"),
   ]);
   if (leagues.error) throw new Error(`Failed to load leagues: ${leagues.error.message}`);
   if (limits.error) throw new Error(`Failed to load leagues: ${limits.error.message}`);
   return {
-    leagues: leagues.data.map((l) => ({ id: l.id, name: l.name, rules: l.rules as LeagueRules, ownerId: l.owner_id, members: l.league_members[0]?.count ?? 0 })),
+    leagues: leagues.data.map((l) => ({ id: l.id, name: l.name, rules: l.rules as LeagueRules, ownerId: l.owner_id, members: l.league_members[0]?.count ?? 0, unread: unread.data?.find((u) => u.league_id === l.id)?.unread ?? 0 })),
     limits: limits.data,
   };
 }

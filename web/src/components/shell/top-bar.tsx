@@ -7,6 +7,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { getViewer } from "@/lib/data/viewer";
 import { levelProgress } from "@/lib/game/progression";
 
+import { FriendsLink } from "./news";
 import { UserMenu } from "./user-menu";
 
 async function ViewerStatus() {
@@ -25,7 +26,7 @@ async function ViewerStatus() {
   const progress = levelProgress(viewer.xp, viewer.level);
   return (
     // Hidden during a live match replay (see MatchViewer) so it can't spoil the result.
-    <div className="flex items-center gap-3 transition-opacity sm:gap-4 [[data-match-live]_&]:invisible">
+    <div className="flex items-center gap-2 transition-opacity sm:gap-4 [[data-match-live]_&]:invisible">
       <div className="hidden min-w-32 sm:block" title={`${viewer.xp} XP`}>
         <div className="flex justify-between text-[11px] font-medium text-muted-foreground">
           <span>Level {viewer.level}</span>
@@ -38,6 +39,7 @@ async function ViewerStatus() {
       <div className="rounded-full border border-gold/30 bg-gold/10 px-3 py-1.5 text-sm text-gold">
         <Coins amount={viewer.balance} short />
       </div>
+      <FriendsLink />
       <UserMenu name={viewer.displayName} username={viewer.username} level={viewer.level} avatarKey={viewer.avatar_key} />
     </div>
   );
@@ -57,7 +59,7 @@ export function TopBar() {
   return (
     <header className="sticky top-0 z-20 border-b bg-background/75 backdrop-blur-lg">
       <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        <Logo href="/dashboard" className="lg:hidden" />
+        <Logo href="/dashboard" className="max-sm:[&>span]:text-base max-[374px]:[&>span]:sr-only lg:hidden" />
         <div className="hidden lg:block" />
         <Suspense fallback={<ViewerStatusSkeleton />}>
           <ViewerStatus />

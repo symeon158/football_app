@@ -85,11 +85,11 @@ const MODES: Record<
  * sent here. Only this waits for the address. The fields are part of the page from the start and
  * are never swapped: a form that is replaced while the page loads loses what was already typed.
  */
-function FromAddress({ answered }: { answered: boolean }) {
+function FromAddress({ answered, mode }: { answered: boolean; mode: Mode }) {
   const address = useSearchParams();
   return (
     <>
-      {address.get("error") === "confirmation_failed" && !answered && (
+      {mode === "login" && address.get("error") === "confirmation_failed" && !answered && (
         <p role="status" className="rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-sm">
           That confirmation link is invalid or has expired. Please sign in or sign up again.
         </p>
@@ -99,6 +99,13 @@ function FromAddress({ answered }: { answered: boolean }) {
     </>
   );
 }
+
+/** To the other form, with the page to open afterwards: a friend's link works for somebody without an account, too. */
+function OtherForm({ href, children }: { href: string; children: string }) {
+  const next = useSearchParams().get("next");
+  return <FooterLink href={next ? `${href}?next=${encodeURIComponent(next)}` : href}>{children}</FooterLink>;
+}
+const FooterLink = ({ href, children }: { href: string; children: string }) => <Link href={href} className="font-medium text-primary hover:underline">{children}</Link>;
 
 export function AuthForm({ mode, action }: Props) {
   const config = MODES[mode];
@@ -122,9 +129,9 @@ export function AuthForm({ mode, action }: Props) {
 
       <form action={formAction} onSubmit={(e) => rememberTyped(e.currentTarget)} noValidate>
         <CardContent className="space-y-4">
-          {mode === "login" && (
+          {(mode === "login" || mode === "signup") && (
             <Suspense fallback={null}>
-              <FromAddress answered={Boolean(state.message)} />
+              <FromAddress answered={Boolean(state.message)} mode={mode} />
             </Suspense>
           )}
           {state.message && (
@@ -184,9 +191,9 @@ export function AuthForm({ mode, action }: Props) {
           {config.footer && (
             <p className="text-sm text-muted-foreground">
               {config.footer.text}
-              <Link href={config.footer.href} className="font-medium text-primary hover:underline">
-                {config.footer.link}
-              </Link>
+              <Suspense fallback={<FooterLink href={config.footer.href}>{config.footer.link}</FooterLink>}>
+                <OtherForm href={config.footer.href}>{config.footer.link}</OtherForm>
+              </Suspense>
             </p>
           )}
         </CardFooter>

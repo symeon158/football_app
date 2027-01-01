@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getChallengeActivity } from "@/lib/data/friendly";
+import { getFriends } from "@/lib/data/friends";
 import { getLeaderboard } from "@/lib/data/progression";
 import { getViewer } from "@/lib/data/viewer";
 import { usernameSchema } from "@/lib/validation/auth";
@@ -42,12 +43,17 @@ async function PickerContent({ searchParams }: Pick<PageProps<"/matches/challeng
   const invalid = query !== "" && !usernameSchema.safeParse(query).success;
   if (query && !invalid) redirect(`/matches/challenge/${encodeURIComponent(query)}`);
 
-  const [activity, top] = await Promise.all([getChallengeActivity(viewer.userId), getLeaderboard("level", "all", 15)]);
+  const [activity, top, friends] = await Promise.all([getChallengeActivity(viewer.userId), getLeaderboard("level", "all", 15), getFriends()]);
   const managers = top.filter((m) => !m.is_me).slice(0, 12);
 
   return (
     <div className="grid gap-4 sm:gap-6 lg:grid-cols-2">
       <div className="space-y-4 sm:space-y-6">
+        {friends.length > 0 && (
+          <Panel title="Your friends" href="/friends" linkLabel="All friends">
+            <ManagerList rows={friends.slice(0, 8).map((f) => ({ username: f.username, sub: `Lv ${f.level}` }))} />
+          </Panel>
+        )}
         <Panel title="Find a manager">
           <form action="/matches/challenge" className="flex gap-2">
             <label htmlFor="manager" className="sr-only">Manager name</label>

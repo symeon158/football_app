@@ -12,7 +12,7 @@ import { createClient } from "@/lib/supabase/server";
 /** `star`: their career player; null when they have retired him since they came in. */
 export type CrewMember = { userId: string; username: string; star: { name: string; number: number; position: CareerPosition; overall: number } | null };
 export type CrewData = {
-  id: string; me: string; host: string; minutes: number; format: Format; difficulty: Level; members: CrewMember[];
+  id: string; /** To be typed instead of opening the link. */ code: string; me: string; host: string; minutes: number; format: Format; difficulty: Level; members: CrewMember[];
   /** A match of this crew that had not ended when the page was opened: a device that comes back into it needs it. */
   running: CrewMatch | null;
 };
@@ -24,7 +24,7 @@ export async function getCrew(id: string, userId: string): Promise<CrewData | nu
   const supabase = await createClient();
   const { data, error } = await supabase
     .from("crews")
-    .select("id, host_id, minutes, format, difficulty, created_at, closed_at, crew_members(user_id, joined_at, profiles(username))")
+    .select("id, code, host_id, minutes, format, difficulty, created_at, closed_at, crew_members(user_id, joined_at, profiles(username))")
     .eq("id", id)
     .maybeSingle();
   if (error) throw new Error(`Failed to load the crew: ${error.message}`);
@@ -37,7 +37,7 @@ export async function getCrew(id: string, userId: string): Promise<CrewData | nu
     })),
     lastMatch(id, userId),
   ]);
-  return { id, me: userId, host: data.host_id, minutes: data.minutes, format: data.format as Format, difficulty: data.difficulty as Level, members, running };
+  return { id, code: data.code, me: userId, host: data.host_id, minutes: data.minutes, format: data.format as Format, difficulty: data.difficulty as Level, members, running };
 }
 
 type Row = { id: string; fixture: unknown; players: string[] };

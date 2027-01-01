@@ -237,14 +237,14 @@ isOneToOne: false
                   ]
                 },"crews": {
                   Row: {
-                    "closed_at": string | null,"created_at": string,"difficulty": string,"format": string,"host_id": string,"id": string,"minutes": number
+                    "closed_at": string | null,"code": string,"created_at": string,"difficulty": string,"format": string,"host_id": string,"id": string,"minutes": number
                   }
                   ComputedFields: never
                   Insert: {
-                    "closed_at"?: string | null,"created_at"?: string,"difficulty": string,"format": string,"host_id": string,"id"?: string,"minutes": number
+                    "closed_at"?: string | null,"code"?: string,"created_at"?: string,"difficulty": string,"format": string,"host_id": string,"id"?: string,"minutes": number
                   }
                   Update: {
-                    "closed_at"?: string | null,"created_at"?: string,"difficulty"?: string,"format"?: string,"host_id"?: string,"id"?: string,"minutes"?: number
+                    "closed_at"?: string | null,"code"?: string,"created_at"?: string,"difficulty"?: string,"format"?: string,"host_id"?: string,"id"?: string,"minutes"?: number
                   }
                   Relationships: [
                     {
@@ -834,6 +834,9 @@ isOneToOne: false
                            },
 "delete_team":
 { Args: { "p_team_id": string }; Returns: undefined
+                           },
+"find_crew":
+{ Args: { "p_code": string }; Returns: string
                            },
 "finish_career_match":
 { Args: { "p_did": Json,"p_match": string,"p_payload": Json,"p_user_id": string }; Returns: string

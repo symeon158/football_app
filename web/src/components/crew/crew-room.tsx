@@ -142,7 +142,7 @@ export function CrewRoom({ data, only }: { data: CrewData; only?: Way }) {
         ))}
       </ul>
 
-      {free > 0 && <Invite id={id} />}
+      {free > 0 && <Invite id={id} code={data.code} />}
 
       <div className="space-y-3">
         {leads ? (
@@ -196,16 +196,18 @@ function Player({ member: { username, star }, you, host, status, onKick }: { mem
 const never = () => () => {};
 
 /** The link, and the ways to send it. The phone's own share menu knows all the messengers. */
-function Invite({ id }: { id: string }) {
+function Invite({ id, code }: { id: string; code: string }) {
   const link = useSyncExternalStore(never, () => `${window.location.origin}/career/friends/${id}`, () => "");
   const canShare = useSyncExternalStore(never, () => typeof navigator.share === "function", () => false);
   const [copied, setCopied] = useState(false);
   return (
     <div className="space-y-3">
-      <p className="text-sm">Send this link to your friends. They need an account and a career player of their own.</p>
+      <p className="text-sm">Tell your friends this code. They type it under Career, Play with friends. They need an account and a career player of their own.</p>
+      <p aria-label="Code of this room" className="select-all rounded-lg border border-gold/40 bg-gold/10 py-2 text-center font-mono text-3xl font-black tracking-[0.25em] text-gold">{code}</p>
+      <p className="text-sm">Or send them the link:</p>
       <code className="block select-all break-all rounded-lg bg-muted/40 px-3 py-2 text-xs">{link}</code>
       <div className="flex flex-wrap gap-2">
-        {canShare && <Button className="gap-1.5" onClick={() => void navigator.share({ title: "Football Legends", text: "Play with me in one team!", url: link }).catch(() => {})}><Share2 className="size-4" /> Send</Button>}
+        {canShare && <Button className="gap-1.5" onClick={() => void navigator.share({ title: "Football Legends", text: `Play with me in one team! Code: ${code}`, url: link }).catch(() => {})}><Share2 className="size-4" /> Send</Button>}
         <Button variant="outline" className="gap-1.5" onClick={() => void navigator.clipboard?.writeText(link).then(() => setCopied(true), () => {})}>
           {copied ? <Check className="size-4" /> : <Copy className="size-4" />} {copied ? "Copied" : "Copy link"}
         </Button>

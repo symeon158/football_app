@@ -192,8 +192,14 @@ export async function openRoom(host: Player, format: string) {
   await host.page.waitForURL(/\/career\/friends\/[0-9a-f-]{36}$/);
   return host.page.url();
 }
-export async function joinTeam(guest: Player, link: string, host: Player) {
-  await guest.page.goto(link);
+/** By the link, or with the code of the room. */
+export async function joinTeam(guest: Player, link: string, host: Player, code?: string) {
+  if (code) {
+    await guest.page.goto("/career/friends");
+    await guest.page.getByRole("textbox", { name: "Code" }).fill(code);
+    await guest.page.getByRole("button", { name: "Go", exact: true }).click();
+    await guest.page.waitForURL(link);
+  } else await guest.page.goto(link);
   await expect(guest.page.getByRole("heading", { name: `${host.username} wants you in the team` })).toBeVisible();
   await guest.page.getByRole("button", { name: "Join the team" }).click();
   await expect(inTeam(host.page, guest)).toContainText("Here", { timeout: 30_000 });

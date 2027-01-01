@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { Suspense } from "react";
 
-import { OpenCrewForm } from "@/components/crew/crew-forms";
+import { CodeForm, OpenCrewForm } from "@/components/crew/crew-forms";
 import { EmptyState, Panel } from "@/components/dashboard/panel";
 import { buttonVariants } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -38,7 +38,7 @@ async function Content() {
   const viewer = await getViewer();
   const [career, side, open] = await Promise.all([getCareer(viewer.username), getOwnSide(viewer.userId), getMyCrew(viewer.userId)]);
   if (!career) {
-    return <EmptyState icon={<Users className="size-5" />} title="You need a player first" body="Make your own footballer. Then you can take a place in a team with your friends." action={<Link href="/career" className={buttonVariants()}>Make a player</Link>} />;
+    return <EmptyState icon={<Users className="size-5" />} title="You need a player first" body="Make your own footballer. Then come back here and type your friend's code, or open their link." action={<Link href="/career" className={buttonVariants()}>Make a player</Link>} />;
   }
   return (
     <>
@@ -48,14 +48,18 @@ async function Content() {
           <Link href={`/career/friends/${open.id}`} className={cn(buttonVariants({ size: "sm" }), "shrink-0")}>Open</Link>
         </div>
       )}
+      <Panel title="Join with a code" className="max-w-2xl">
+        <p className="mb-3 text-sm text-muted-foreground">A friend has opened a room? Type the code they see there.</p>
+        <CodeForm />
+      </Panel>
       <Panel title="Play in your team" className="max-w-2xl">
         {side.ok ? (
           <>
             <OpenCrewForm />
-            <p className="mt-4 text-xs text-muted-foreground">You get a link to send. Your friends need an account and a career player; the rest of the team is yours. Each of you gets coins, XP and career XP, as in a match of your own.</p>
+            <p className="mt-4 text-xs text-muted-foreground">You get a link and a short code to send. Your friends need an account and a career player; the rest of the team is yours. Each of you gets coins, XP and career XP, as in a match of your own.</p>
           </>
         ) : (
-          <EmptyState icon={<Users className="size-5" />} title="Your team isn't complete yet" body="You and your friends need team-mates. Fill all 11 starting places first, or join a friend's team with their link." action={<Link href="/team" className={buttonVariants()}>Build your team</Link>} />
+          <EmptyState icon={<Users className="size-5" />} title="Your team isn't complete yet" body="You and your friends need team-mates. Fill all 11 starting places first, or join a friend's team with their code." action={<Link href="/team" className={buttonVariants()}>Build your team</Link>} />
         )}
       </Panel>
     </>

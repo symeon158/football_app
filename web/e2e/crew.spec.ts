@@ -20,7 +20,12 @@ test("friends: three of them play in one team to full time, and each gets it in 
   const link = await openRoom(host, "5v5"), crew = link.split("/").at(-1)!, kick = host.page.getByRole("button", { name: /^Kick off/ });
   await expect(kick).toBeDisabled();
   await join(ana, link, host);
-  await join(bo, link, host);
+  // One has the link, the other was told the code.
+  await bo.page.goto("/career/friends");
+  await bo.page.getByRole("textbox", { name: "Code" }).fill("000000");
+  await bo.page.getByRole("button", { name: "Go", exact: true }).click();
+  await expect(bo.page.getByText("There is no open room with this code.", { exact: false })).toBeVisible();
+  await join(bo, link, host, (await host.page.getByLabel("Code of this room").innerText()).toLowerCase());
   await expect(row(ana.page, bo)).toContainText("Here", { timeout: 30_000 });
 
   await ana.page.getByRole("button", { name: "Good luck!" }).click();

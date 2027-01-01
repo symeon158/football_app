@@ -1,7 +1,7 @@
 -- Friends in one team: who may come in, and what a match brings each of them.
 begin;
 create extension if not exists pgtap with schema extensions;
-select plan(55);
+select plan(62);
 
 insert into auth.users (id, email, raw_user_meta_data) select format('cececece-0000-0000-0000-%s', lpad(n::text, 12, '0'))::uuid, 'crew' || n || '@example.test', jsonb_build_object('username', 'crewman' || n) from generate_series(1, 6) n;
 
@@ -13,8 +13,8 @@ create function pg_temp.result(h int, a int) returns jsonb language sql as $$
     (select coalesce(jsonb_agg(jsonb_build_object('minute', n, 'type', 'goal', 'side', case when n <= h then 'home' else 'away' end, 'player_name', 'X')), '[]') from generate_series(1, h + a) n)) $$;
 create function pg_temp.did(r numeric, g int default 0, a int default 0, m boolean default false) returns jsonb language sql as $$ select jsonb_build_object('rating', r, 'goals', g, 'assists', a, 'motm', m) $$;
 create function pg_temp.fixture(n int) returns jsonb language sql as $$ select jsonb_build_object('play', 1, 'seed', 5, 'home', '{"name":"Ours"}'::jsonb, 'away', '{"name":"Theirs"}'::jsonb, 'crew', (select jsonb_agg(10 - i) from generate_series(1, n) i)) $$;
-create temporary table t (crew uuid, m uuid);
-insert into t values (null, null);
+create temporary table t (crew uuid, m uuid, code text);
+insert into t values (null, null, null);
 create function pg_temp.crew() returns uuid language sql as $$ select crew from t $$;
 create function pg_temp.start(who int[], about jsonb default '{"tactic":"balanced","opponentRating":70}') returns uuid language sql as $$
   select public.start_crew_match(pg_temp.who(who[1]), pg_temp.crew(), (select array_agg(pg_temp.who(w) order by o) from unnest(who) with ordinality x(w, o)), pg_temp.fixture(cardinality(who)), about, 'play-test') $$;
@@ -34,7 +34,7 @@ select ok((select bool_and(relrowsecurity) from pg_class where oid in ('public.c
 select is((select array_agg(distinct table_name || ':' || grantee || ':' || privilege_type order by table_name || ':' || grantee || ':' || privilege_type) from information_schema.role_table_grants where table_schema = 'public' and table_name like 'crew%' and grantee in ('anon', 'PUBLIC', 'authenticated')),
           array['crew_members:authenticated:SELECT', 'crews:authenticated:SELECT'], 'signed-in users may only read crews and members, visitors nothing');
 select ok(not has_function_privilege('anon', f, 'execute') and has_function_privilege('authenticated', f, 'execute'), f || ' is for signed-in users')
-  from unnest(array['public.is_crew_member(uuid)', 'public.open_crew(integer, text, text)', 'public.crew_invitation(uuid)', 'public.join_crew(uuid)', 'public.leave_crew(uuid, text)']) f;
+  from unnest(array['public.is_crew_member(uuid)', 'public.open_crew(integer, text, text)', 'public.crew_invitation(uuid)', 'public.join_crew(uuid)', 'public.leave_crew(uuid, text)', 'public.find_crew(text)']) f;
 select ok(not has_function_privilege('authenticated', f, 'execute') and not has_function_privilege('anon', f, 'execute') and has_function_privilege('service_role', f, 'execute'), f || ' is for the server only')
   from unnest(array['public.start_crew_match(uuid, uuid, uuid[], jsonb, jsonb, text)', 'public.finish_crew_match(uuid, jsonb, jsonb)']) f;
 
@@ -48,6 +48,8 @@ select throws_ok(format('select public.open_crew(%L, %L, %L)', m, f, d), '22023'
 update t set crew = public.open_crew(6, '3v3', 'hard');
 select results_eq('select host_id, format, difficulty from public.crews', $$select pg_temp.who(1), '3v3', 'hard'$$, 'the host sees the crew');
 select is((select count(*)::int from public.crew_members), 1, 'and is in it');
+update t set code = (select code from public.crews);
+select matches((select code from t), '^[A-HJ-NP-Z2-9]{6}$', 'and has a code to pass on');
 select ok(public.is_live_channel('crew:' || pg_temp.crew()), 'and in its channel');
 select throws_ok($$insert into public.crew_members (crew_id, user_id) values (pg_temp.crew(), pg_temp.who(2))$$, '42501', null, 'nobody is put in by hand');
 
@@ -55,6 +57,9 @@ select pg_temp.act_as(2);
 select is((select count(*)::int from public.crews) + (select count(*)::int from public.crew_members), 0, 'others see nothing of it');
 select ok(not public.is_live_channel('crew:' || pg_temp.crew()), 'and hear nothing');
 select results_eq('select host_username, minutes::int, format, difficulty, free from public.crew_invitation(pg_temp.crew())', $$values ('crewman1', 6, '3v3', 'hard', 1)$$, 'the link tells who invites, to what, and how many can still come');
+select is(public.find_crew((select code from t)), pg_temp.crew(), 'the code leads to the same room');
+select is(public.find_crew((select ' ' || lower(left(code, 3)) || '-' || lower(right(code, 3)) from t)), pg_temp.crew(), 'however it is typed');
+select ok(public.find_crew('000000') is null and public.find_crew('') is null and public.find_crew(null) is null, 'any other leads nowhere');
 select lives_ok('select public.join_crew(pg_temp.crew())', 'a friend comes in');
 select lives_ok('select public.join_crew(pg_temp.crew())', 'pressed twice');
 select is((select count(*)::int from public.crew_members), 2, 'they see each other');
@@ -71,6 +76,8 @@ select lives_ok($$select public.leave_crew(pg_temp.crew(), 'CrewMan2')$$, 'the h
 select is((select count(*)::int from public.crew_members), 1, 'and they are gone');
 update t set crew = public.open_crew(6, '11v11', 'normal');
 select is((select count(*)::int from public.crews), 1, 'one crew at a time');
+select is(public.find_crew((select code from t)), null, 'the old code is dead');
+update t set code = (select code from public.crews);
 do $$ begin for n in 2 .. 4 loop perform pg_temp.act_as(n); perform public.join_crew(pg_temp.crew()); end loop; end $$;
 select pg_temp.act_as(5);
 select throws_ok('select public.join_crew(pg_temp.crew())', 'P0001', 'CREW_FULL', 'eleven a side: four');
@@ -106,6 +113,7 @@ select pg_temp.act_as(1);
 select lives_ok('select public.leave_crew(pg_temp.crew())', 'the host closes it');
 select pg_temp.act_as(5);
 select is((select count(*)::int from public.crew_invitation(pg_temp.crew())), 0, 'the link is dead');
+select is(public.find_crew((select code from t)), null, 'and the code');
 select pg_temp.act_as(3);
 select ok(not public.is_live_channel('crew:' || pg_temp.crew()), 'and so is the channel');
 

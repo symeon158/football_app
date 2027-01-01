@@ -54,7 +54,7 @@ async function Content({ params, searchParams }: PageProps<"/career/friends/[id]
         <JoinCrew crew={id} />
       ) : (
         <div className="space-y-3">
-          <p className="text-sm">You don&apos;t have a player yet. Make one, then open this link again.</p>
+          <p className="text-sm">You don&apos;t have a player yet. Make one, then open this link or type the code again.</p>
           <Link href="/career" className={buttonVariants()}>Make a player</Link>
         </div>
       )}

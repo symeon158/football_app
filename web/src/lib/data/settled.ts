@@ -25,8 +25,8 @@ export async function broughtBy(matchId: string, userId: string): Promise<Settle
   if (paid.error || profile.error) return { ok: false, message: toUserMessage(paid.error ?? profile.error), retry: true };
   const { reward_coins: coins, xp_gained: xp, rewarded } = paid.data;
   const settled: Settled = { ok: true, coins, xp, rewarded, level: xp > 0 && profile.data.level > levelForXp(profile.data.xp - xp) ? profile.data.level : null };
-  // (The result stands, with or without these numbers. Null when it was no career match.)
-  const gain = await getCareerGain(matchId, profile.data.username).catch(() => null);
+  // (The result stands, with or without these numbers, but a busy database gets a second chance. Null when it was no career match.)
+  const read = () => getCareerGain(matchId, profile.data.username), gain = await read().catch(read).catch(() => null);
   if (!gain) return settled;
   const { total, points: left, ...did } = gain;
   return { ...settled, career: { ...did, left, points: Math.floor(total / XP_PER_POINT) - Math.floor((total - did.xp) / XP_PER_POINT) } };

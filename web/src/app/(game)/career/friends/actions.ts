@@ -25,6 +25,7 @@ import { createClient, getUserId } from "@/lib/supabase/server";
 export type CrewResult = { ok: boolean; message?: string };
 
 const refused = (code: string): { ok: false; message: string } => ({ ok: false, message: toUserMessage({ message: code }) });
+const NO_ROOM = "There is no open room with this code. Check the letters, or ask your friend for a new one.";
 const TEAM = "Fill all 11 starting places of your team first.";
 
 const openSchema = z.object({
@@ -44,6 +45,21 @@ export async function openCrew(input: z.input<typeof openSchema>): Promise<CrewR
   const { minutes, format, difficulty } = parsed.data;
   const { data: id, error } = await (await createClient()).rpc("open_crew", { p_minutes: minutes, p_format: format, p_difficulty: difficulty });
   if (error) return { ok: false, message: toUserMessage(error) };
+  redirect(`/career/friends/${id}`);
+}
+
+/** Leads to the room with this code. (Somebody may also paste the whole link.) */
+export async function findCrew(text: string): Promise<CrewResult> {
+  const typed = z.string().max(300).safeParse(text);
+  if (!typed.success) return { ok: false, message: NO_ROOM };
+  if (!(await getUserId())) return refused("NOT_AUTHENTICATED");
+  let id: string | null = typed.data.match(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}/i)?.[0] ?? null;
+  if (!id) {
+    const { data, error } = await (await createClient()).rpc("find_crew", { p_code: typed.data });
+    if (error) return { ok: false, message: toUserMessage(error) };
+    id = data;
+  }
+  if (!id) return { ok: false, message: NO_ROOM };
   redirect(`/career/friends/${id}`);
 }
 

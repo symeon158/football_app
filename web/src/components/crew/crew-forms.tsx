@@ -3,7 +3,7 @@
 import { Users } from "lucide-react";
 import { useState, useSyncExternalStore, useTransition } from "react";
 
-import { joinCrew, openCrew, type CrewResult } from "@/app/(game)/career/friends/actions";
+import { findCrew, joinCrew, openCrew, type CrewResult } from "@/app/(game)/career/friends/actions";
 import { Button } from "@/components/ui/button";
 import { graphicsCard } from "@/lib/match3d/device";
 import { FORMATS, type Format } from "@/lib/match3d/pitch";
@@ -50,6 +50,21 @@ export function OpenCrewForm() {
       {!webgl && <p role="alert" className="text-sm text-gold">This browser can&apos;t show 3D. Turn on graphics acceleration or try another device.</p>}
       <Problem r={r} />
       <Button type="submit" size="lg" disabled={pending || !hydrated || !webgl} className="h-11 w-full gap-2 text-base"><Users className="size-5" /> {pending ? "One moment…" : "Invite friends"}</Button>
+    </form>
+  );
+}
+
+/** For a friend who was told the code of a room. */
+export function CodeForm() {
+  const [code, setCode] = useState(""), [r, setR] = useState<CrewResult | null>(null), [pending, start] = useTransition(), hydrated = useHydrated();
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); start(async () => setR(await findCrew(code))); }} className="space-y-3">
+      <div className="flex gap-2">
+        <input type="text" aria-label="Code" value={code} onChange={(e) => setCode(e.target.value)} placeholder="ABC DEF" maxLength={300} autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} enterKeyHint="go"
+          className="h-11 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-center font-mono text-lg uppercase tracking-[0.2em] outline-none placeholder:text-muted-foreground/50 focus-visible:ring-2 focus-visible:ring-ring" />
+        <Button type="submit" size="lg" className="h-11 px-6" disabled={pending || !hydrated || !code.trim()}>{pending ? "One moment…" : "Go"}</Button>
+      </div>
+      <Problem r={r} />
     </form>
   );
 }

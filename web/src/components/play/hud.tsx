@@ -18,6 +18,8 @@ export type Situation = {
   held: boolean;
   /** Near enough to shoot. */
   close: boolean;
+  /** A cross is on its way to the user's man. */
+  cross: boolean;
   /** A restart the user takes, or a penalty against them. */
   restart: RestartKind | null;
   against: boolean;
@@ -49,7 +51,7 @@ export function labelsFor(s: Situation): Labels {
   }
   if (s.held) return { ...NONE, A: "Long kick", B: "Pass" };
   if (s.pro && s.attacking && !s.mine) return { ...NONE, B: "To me!", Y: "Ahead!" };
-  if (s.attacking) return { A: s.close ? "Shoot" : "Long ball", B: "Pass", X: "Skill", Y: "Through" };
+  if (s.attacking) return { A: s.cross ? "Header" : s.close ? "Shoot" : "Long ball", B: "Pass", X: "Skill", Y: "Through" };
   return s.pro ? { A: "Slide", B: "Press!", X: "Tackle", Y: "" } : { A: "Slide", B: "Switch", X: "Tackle", Y: "2nd man" };
 }
 
@@ -69,7 +71,7 @@ export function kindsFor(s: Situation): Partial<Record<Kicks, Kinds>> {
     }
   }
   if (s.held) return { B: { up: "Long kick" } };
-  if (s.attacking) return s.pro && !s.mine ? {} : { A: { ...(s.close && SHOT), left: "Fake" }, B: PASS, Y: { up: "Lofted", down: "Send a run" } };
+  if (s.attacking) return s.pro && !s.mine ? {} : { A: s.cross ? undefined : { ...(s.close && SHOT), left: "Fake" }, B: PASS, Y: { up: "Lofted", down: "Send a run" } };
   return s.pro ? {} : { Y: { down: "Keeper out" } };
 }
 
@@ -88,7 +90,7 @@ export function hintFor(s: Situation, device: Device): string | null {
   if (device === "touch")
     switch (s.restart) {
       case "penalty": return s.against ? "Swipe to the side where he is to dive" : "Swipe to the corner of the goal where you want it";
-      case "corner": return "Cross it in, or tap a team-mate";
+      case "corner": return "Cross it in, then press Header while the ball is in the air";
       case "throw": return "Tap a team-mate to throw it to him";
       case "kickoff": return "Tap a team-mate to start";
       case "free": return s.close ? "Swipe at the goal to shoot, or tap a team-mate" : "Tap a team-mate to pass to him";
@@ -97,7 +99,7 @@ export function hintFor(s: Situation, device: Device): string | null {
   const { A, B } = CAPS[device];
   switch (s.restart) {
     case "penalty": return s.against ? "Hold left or right to dive that way" : `Point left or right, then hold ${A} for power`;
-    case "corner": return `${A}: cross into the box · ${B}: short pass`;
+    case "corner": return `${A}: cross into the box, then ${A} again for the header · ${B}: short pass`;
     case "throw": return `Point at a team-mate and press ${B}`;
     case "kickoff": return `Press ${B} to pass and start`;
     case "free": return s.close ? `Hold ${A} to shoot · ${B} to pass` : `Point at a team-mate · ${B} to pass`;
@@ -192,9 +194,9 @@ export function drawGauges(g: Game, gauges: Gauges, colours: Record<Side, string
 type Rows = [string, string][];
 
 const WITH: Record<Device, Rows> = {
-  keys: [["Arrow keys", "move"], ["Shift", "sprint"], ["A or Space", "shoot · hold for power"], ["S or B", "pass · hold for a longer one"], ["W", "through ball, into the space ahead"], ["D or X", "skill move"], ["P", "pause"]],
-  pad: [["Left stick", "move"], ["RT", "sprint"], ["A", "shoot · hold for power"], ["B", "pass · hold for a longer one"], ["Y", "through ball, into the space ahead"], ["X", "skill move"], ["Start", "pause"]],
-  touch: [["Left thumb", "move · further out: sprint"], ["Shoot, Pass, Through", "hold for power"], ["Swipe off a button", "another kind of kick: hold it to see which"], ["Big button", "hold: sprint · tap or swipe: skill move"]],
+  keys: [["Arrow keys", "move"], ["Shift", "sprint"], ["A or Space", "shoot · hold for power"], ["A, cross in the air", "header · the arrows choose the corner"], ["S or B", "pass · hold for a longer one"], ["W", "through ball, into the space ahead"], ["D or X", "skill move"], ["P", "pause"]],
+  pad: [["Left stick", "move"], ["RT", "sprint"], ["A", "shoot · hold for power"], ["A, cross in the air", "header · the stick chooses the corner"], ["B", "pass · hold for a longer one"], ["Y", "through ball, into the space ahead"], ["X", "skill move"], ["Start", "pause"]],
+  touch: [["Left thumb", "move · further out: sprint"], ["Shoot, Pass, Through", "hold for power"], ["Header", "while a cross is in the air · the stick chooses the corner"], ["Swipe off a button", "another kind of kick: hold it to see which"], ["Big button", "hold: sprint · tap or swipe: skill move"]],
 };
 const WITHOUT: Record<Device, Rows> = {
   keys: [["D or X", "tackle · hold: stay close and win the ball"], ["Shift", "near him: the same, at a sprint"], ["A or Space", "slide tackle"], ["S or B", "switch player"], ["W", "a second man helps · with E: the goalkeeper comes out"]],

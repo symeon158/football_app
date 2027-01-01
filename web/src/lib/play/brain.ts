@@ -168,10 +168,9 @@ function attack(g: Game, side: Side, at: Vec) {
   // Nobody waits for the ball in an offside position.
   const line = Math.max(g.offsideAt(side) - 0.1, u); // (a pass that is on its way they may follow)
   const top = Math.min(front, Math.max(u + 24 * k, 2)), back = clamp(u - 17 * k + push, -33 * k, 12 * k + push);
-  const s = at.z >= 0 ? 1 : -1, cross = !g.pitch.cage && u > 24 && Math.abs(at.z) > 12;
   const order = [...men].sort((p, q) => q.line - p.line || p.i - q.i).filter((p) => p.i !== g.ball.owner);
-  const spots: Vec[] = [];
-  order.forEach((p, n) => {
+  const spots: Vec[] = [], fill = boxed(g, order, d, at);
+  order.forEach((p) => {
     p.job = null;
     p.waited = 0;
     p.away = false;
@@ -183,10 +182,9 @@ function attack(g: Game, side: Side, at: Vec) {
     }
     let to: Vec, pace = 0;
     const flank = Math.abs(p.a.base.z) > 14 * k;
-    if (cross && n < 4) {
-      // The ball is out wide: they fill the box (near post, far post, middle, edge).
-      const c = [[47, 2.6 * s], [45.5, -4.6 * s], [41.5, -0.5 * s], [35, 3 * s]][n];
-      to = { x: c[0] * d, z: c[1] };
+    const post = fill.get(p);
+    if (post) {
+      to = post;
       pace = g.topSpeed(p) * 0.92;
     } else {
       // Full-backs join in once the ball is in the other half.
@@ -229,6 +227,24 @@ function attack(g: Game, side: Side, at: Vec) {
   });
   // They have said where they want the ball.
   for (const h of pros) if (h.call) g.bodies[h.me].away = h.call.ahead;
+}
+
+/** The ball is out wide: four of them fill the box (near post, far post, middle, edge). On its way through the air those who are there go for the nearest of these places, and nobody runs out of the box. */
+function boxed(g: Game, order: readonly Body[], d: number, at: Vec): Map<Body, Vec> {
+  const fill = new Map<Body, Vec>(), from = g.crossing ? g.struckAt : at, s = from.z >= 0 ? 1 : -1;
+  if (g.pitch.cage || (!g.crossing && (at.x * d <= 24 || Math.abs(at.z) <= 12))) return fill;
+  const posts = [[47, 2.6 * s], [45.5, -4.6 * s], [41.5, -0.5 * s], [35, 3 * s]].map(([x, z]) => ({ x: x * d, z }));
+  if (!g.crossing) {
+    posts.forEach((to, n) => order[n] && fill.set(order[n], to));
+    return fill;
+  }
+  const near = order.filter((p) => p.i !== g.receiver && p.a.pos.x * d > 30 && Math.abs(p.a.pos.z) < 18);
+  for (const to of posts) {
+    const p = g.nearest(near.filter((q) => !fill.has(q)), to);
+    if (p) fill.set(p, to);
+  }
+  for (const p of near) if (!fill.has(p)) fill.set(p, { ...p.a.pos });
+  return fill;
 }
 
 /** No opponent stands in the way between two points. */
@@ -300,19 +316,19 @@ function defend(g: Game, side: Side, at: Vec) {
   }
 
   // Everybody else: his place in the formation, pulled towards the most dangerous opponent near it.
-  const rest = men.filter((p) => !p.job && !users.includes(p));
+  const rest = men.filter((p) => !p.job && !users.includes(p) && !(g.crossing && p.i === g.rival));
   const foes = g.outfield(other(side)).filter((o) => o.i !== g.ball.owner && o.i !== g.receiver).sort((p, q) => p.a.pos.x * d - q.a.pos.x * d || p.i - q.i);
   for (const o of foes) {
-    const deep = o.a.pos.x * d;
+    const deep = o.a.pos.x * d, close = g.crossing && deep < -L + 20; // (a high ball comes into the box: everybody stays with his man)
     let m: Body | null = null, bd = g.pitch.cage ? 25 : 10;
     for (const p of rest) {
-      const far = dist(p.spot, o.a.pos);
+      const far = dist(close ? p.a.pos : p.spot, o.a.pos);
       if (far < bd) [bd, m] = [far, p];
     }
     if (!m) continue;
     rest.splice(rest.indexOf(m), 1);
     const toGoal = unit(goal.x - o.a.pos.x, goal.z - o.a.pos.z), toBall = unit(at.x - o.a.pos.x, at.z - o.a.pos.z);
-    const tight = clamp(0.95 - (deep + 28 * k) / (55 * k), 0.3, 0.95) * g.mindOf(side).mark;
+    const mark = g.mindOf(side).mark, tight = clamp(0.95 - (deep + 28 * k) / (55 * k), 0.3, 0.95) * (close ? 0.7 + 0.3 * mark : mark);
     const by = { x: o.a.pos.x + o.a.vel.x * 0.25 + toGoal.x * 1.3 + toBall.x * 0.7, z: o.a.pos.z + o.a.vel.z * 0.25 + toGoal.z * 1.3 + toBall.z * 0.7 };
     m.spot = { x: mix(m.spot.x, by.x, tight), z: mix(m.spot.z, by.z, tight) };
   }

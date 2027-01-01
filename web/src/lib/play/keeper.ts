@@ -44,9 +44,11 @@ export function readCross(g: Game, k: Body, at: Vec, t: number) {
 
 /** His place: halfway between the ways to both posts, further out the further the ball is away. */
 export function guard(g: Game, k: Body) {
-  const { L, G } = g, b = g.ball, gx = -k.dir * L, far = len(b.pos.x - gx, b.pos.z);
-  const dx = Math.max(0.6, (b.pos.x - gx) * k.dir) * k.dir, near = unit(dx, b.pos.z - G), wide = unit(dx, b.pos.z + G);
-  const to = unit(near.x + wide.x, near.z + wide.z), middle = clamp(b.pos.z - (to.z / Math.abs(to.x)) * Math.abs(dx), -G + 0.5, G - 0.5);
+  const { L, G } = g, b = g.ball, gx = -k.dir * L;
+  // (A cross: he moves across to where he wants to be for the header.)
+  const at = g.crossing && !g.unread(k.side) ? g.meeting : b.pos, far = len(at.x - gx, at.z);
+  const dx = Math.max(0.6, (at.x - gx) * k.dir) * k.dir, near = unit(dx, at.z - G), wide = unit(dx, at.z + G);
+  const to = unit(near.x + wide.x, near.z + wide.z), middle = clamp(at.z - (to.z / Math.abs(to.x)) * Math.abs(dx), -G + 0.5, G - 0.5);
   if (g.aerial && g.now < k.goTill) {
     k.spot = { x: g.meeting.x - k.dir * 0.3, z: g.meeting.z };
     k.pace = g.topSpeed(k);

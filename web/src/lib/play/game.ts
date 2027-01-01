@@ -172,15 +172,16 @@ export class Game implements Stage {
   private struck = 0;
   /** Who was offside when the ball was last played by a team-mate: he must not touch it. */
   private readonly flagged = new Set<number>();
-  private struckAt: Vec = { x: 0, z: 0 };
+  struckAt: Vec = { x: 0, z: 0 };
 
   private phase: Phase = { kind: "line-up" };
   /** A kick on its way: who, when the foot meets the ball, and where he stands then (measured from the ball). */
   private swing: { by: number; at: number; go: () => void; x: number; z: number; way: number } | null = null;
   /** A leg that has gone in for the ball at an opponent's feet: whose, against whom, and when it is there. */
   private jab: { by: number; on: number; at: number; hard: boolean } | null = null;
-  /** The high ball that is coming down: who goes up for it (−1 = nobody yet). */
+  /** The high ball that is coming down: who goes up for it (−1 = nobody yet), and the defender who runs there too. */
   private leaper = -1;
+  rival = -1;
   /** The touch shown in the replay of a goal. */
   private filmTouch: Touch | null = null;
   private meetAt = Infinity;
@@ -660,8 +661,20 @@ export class Game implements Stage {
         this.meetAt = this.now + (on && on.y < 1.3 && Math.abs(on.x) < this.L && Math.abs(on.z) < this.W && this.timeTo(r, on) < on.t + 0.1 ? on.t : at.t);
       }
     }
+    if (this.crossing) this.rival = this.challenger();
     for (const h of this.users) this.followPlay(h);
     plan(this);
+  }
+
+  /** A high ball comes into the box: the defender who gets there best (not one whom a user is leading somewhere). */
+  private challenger() {
+    let best = -1, bt = Infinity;
+    for (const p of this.outfield(other(this.bodies[this.last].side))) {
+      if (p.a.fall > 0 || this.handOf(p)?.pointing()) continue;
+      const t = this.timeTo(p, this.meeting) - (p.i === this.rival ? 0.2 : 0);
+      if (t < bt) [bt, best] = [t, p.i];
+    }
+    return best;
   }
 
   /**
@@ -738,7 +751,9 @@ export class Game implements Stage {
 
     // The stick moves him, always. (A pass that is coming he goes to meet by himself, unless the stick asks for something else.)
     if (!dir) h.carried = null;
-    if (!dir || b.held || (this.receiver === h.me && b.owner === null && this.meant(h, me, dir))) return;
+    // (Going up for a cross, with the shot asked for, the stick only points at a corner of the goal.)
+    const heads = this.aerial && this.receiver === h.me && (h.queued?.key === A || (h.keys & A) !== 0);
+    if (!dir || b.held || heads || (this.receiver === h.me && b.owner === null && this.meant(h, me, dir))) return;
     // Tackling he goes for the ball by himself too, as long as the stick does not lead him away from it.
     if (this.jockey(h) && !away) return;
     // A key still held for the last man does not send the new one the wrong way: for a moment he does what he was doing.
@@ -1039,6 +1054,10 @@ export class Game implements Stage {
 
   /** A ball in the air in front of goal, to be met with the head. */
   aerial = false;
+  /** It is still on its way to where it is met. */
+  get crossing() {
+    return this.aerial && this.now < this.meetAt;
+  }
   cross(from: Body, to: Body) {
     this.begin(from, "chip", to.a.pos, SWING.chip, () => {
       const b = this.ball, gx = from.dir * this.L;
@@ -1051,7 +1070,7 @@ export class Game implements Stage {
       this.strike(from, f.vel, f.vy);
       this.sendTo(from, to, t);
       this.aerial = true;
-      this.leaper = -1;
+      this.leaper = this.rival = -1;
       this.meeting = at;
       readCross(this, this.keeper(other(from.side)), at, t);
     });
@@ -1098,15 +1117,16 @@ export class Game implements Stage {
   shoot(b: Body, power: number, aim: number | null, { style = 0, windup, kind = style === DOWN ? "finesse" : style === UP ? "chip" : style === RIGHT ? "power" : "shot" }: ShotWay = {}) {
     const gx = b.dir * this.L, keeper = this.keeper(other(b.side)), from = this.ball.pos;
     const far = dist(from, { x: gx, z: 0 }), wide = this.G / 3.66, tall = this.pitch.goalHeight / 2.44; // (a smaller goal: closer to its middle)
-    const z0 = aim === null ? this.farSide(keeper, from) * (this.byHand(b) ? 2.35 : 1.5 + 1.7 * this.dice.next()) * wide : aim * 3.05 * wide;
+    const head = kind === "header", near = this.pressure(b);
+    const z0 = aim === null ? this.farSide(keeper, from) * (head ? 1 + 1.3 * this.dice.next() : this.byHand(b) ? 2.35 : 1.5 + 1.7 * this.dice.next()) * wide : aim * (head ? 2.2 : 3.05) * wide;
     const run = clamp(len(b.a.vel.x, b.a.vel.z) / 9, 0, 1), calm = kind === "penalty" ? 0.6 : 1;
-    const e = calm * (1.35 - 0.85 * b.skill.shot) * (1 + 0.5 * this.pressure(b) + 0.2 * run) * (this.byHand(b) ? 0.85 : this.mind(b).error * this.mind(b).wild);
+    const e = calm * (1.35 - 0.85 * b.skill.shot) * (1 + 0.5 * near + 0.2 * run) * (this.byHand(b) ? 0.85 : this.mind(b).error * (head ? 1 : this.mind(b).wild));
     const bends = style === DOWN, over = style === UP, hard = style === RIGHT;
-    // The harder he hits it, the less he knows where it goes. (With the inside of his foot he places it.)
-    const wild = e * (0.75 + 0.5 * power * power) * (kind === "header" ? 0.6 : 1) * (bends ? 0.7 : over ? 0.8 : hard ? 1.15 + 1.3 * Math.max(0, power - 0.5) : 1);
+    // The harder he hits it, the less he knows where it goes. (With the inside of his foot he places it; with somebody at his shoulder no header goes quite where he wants.)
+    const wild = e * (0.75 + 0.5 * power * power) * (head ? 1.4 + 1.1 * near : 1) * (bends ? 0.7 : over ? 0.8 : hard ? 1.15 + 1.3 * Math.max(0, power - 0.5) : 1);
     const z = z0 + this.dice.error() * wild * (0.2 + 0.045 * far);
-    const y = Math.max(BALL_REST, 0.2 + power * power * 1.6 * tall + this.dice.error() * wild * (0.1 + 0.022 * far) * (0.35 + power));
-    const speed = ((kind === "header" ? 11 : 15.5) + power * (kind === "header" ? 6 : 13.5) * (0.85 + 0.3 * b.skill.shot)) * (bends ? 0.82 : hard ? 1.2 : 1);
+    const y = Math.max(BALL_REST, 0.2 + (head ? 1.5 * this.dice.next() : power * power * 1.6) * tall + this.dice.error() * wild * (0.1 + 0.022 * far) * (head ? 1 : 0.35 + power));
+    const speed = ((head ? 12.5 : 15.5) + power * (head ? 6 : 13.5) * (0.85 + 0.3 * b.skill.shot)) * (bends ? 0.82 : hard ? 1.2 : 1);
     // From outside round the goalkeeper: struck with the inside of the right foot it bends to the left. (Less with the foot he likes less.)
     const foot = z * b.dir > 0 ? -1 : 1, curl = bends ? foot * (0.3 + 0.16 * b.skill.shot) * (foot === b.foot ? 1 : 0.75) : 0;
     // (Lifted it needs touch: a little too much, and it goes over the bar, a little too little, and he has it.)
@@ -1502,12 +1522,13 @@ export class Game implements Stage {
     const left = this.meetAt - this.now;
     if (this.swing || left > SWING.header || left < 0.06) return;
     if (this.leaper < 0) {
-      // The taller, stronger and better placed man wins it.
+      // The taller, stronger and better placed man wins it. (Who defends has the ball and the play in front of him.)
+      const ours = this.bodies[this.last].side;
       let bs = -9;
       for (const q of this.bodies) {
         const { pos, vel, fall, tackle, isKeeper } = q.a, d = dist({ x: pos.x + vel.x * left, z: pos.z + vel.z * left }, this.meeting);
         if (q.out || isKeeper || (this.flagged.has(q.i) && q.i !== this.receiver) || fall > 0 || tackle > 0 || d > 1 || this.now < q.touchAt - left) continue;
-        const s = 0.6 * q.skill.strength - d * 0.9 + (q.i === this.receiver ? 0.35 : 0) + this.dice.next() * 0.5;
+        const s = 0.6 * q.skill.strength - d * 0.9 + 0.4 * this.mindOf(q.side).duel + (q.i === this.receiver ? 0.35 : q.side === ours ? 0 : 0.75) + this.dice.next();
         if (s > bs) [bs, this.leaper] = [s, q.i];
       }
       if (this.leaper < 0) return;
@@ -1768,6 +1789,7 @@ export class Game implements Stage {
         else carry(this, p);
         if (!b.held) this.keepClose(p, { ...p.want });
       } else if (this.receiver === p.i && !this.swing) this.meetPass(p);
+      else if (this.crossing && this.rival === p.i && !this.unread(p.side)) this.meetPass(p);
       else if (this.first[p.side]?.i === p.i && (!p.a.isKeeper || this.receiver < 0) && !this.unread(p.side)) this.chaseLoose(p);
       else if (h && this.jockey(h)) press(this, p, 0.25);
       else if (h?.used && this.led(h)) {
@@ -1805,7 +1827,9 @@ export class Game implements Stage {
   private meetPass(p: Body) {
     const eta = Math.max(0.04, this.meetAt - this.now), b = this.ball;
     if (this.aerial) {
-      const dx = this.meeting.x - p.a.pos.x, dz = this.meeting.z - p.a.pos.z, d = len(dx, dz), v = Math.min(this.topSpeed(p), d / eta);
+      // (The defender keeps between him and the goal.)
+      const back = p.i === this.receiver ? 0 : 0.5, goal = unit(-p.dir * this.L - this.meeting.x, -this.meeting.z);
+      const dx = this.meeting.x + goal.x * back - p.a.pos.x, dz = this.meeting.z + goal.z * back - p.a.pos.z, d = len(dx, dz), v = Math.min(this.topSpeed(p), d / eta);
       p.want = d > 0.05 ? { x: (dx / d) * v, z: (dz / d) * v } : { x: 0, z: 0 };
       return;
     }

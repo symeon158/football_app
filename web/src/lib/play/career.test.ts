@@ -58,7 +58,7 @@ describe("joining the team", () => {
   });
 });
 
-describe("one man for the whole match", { timeout: 30_000 }, () => {
+describe("one man for the whole match", () => {
   it("stays the user's, whoever has the ball, and the others play by themselves", () => {
     const f = career("CM"), g = gameOf(f, true), tape = new Tape();
     let passes = 0, others = 0;

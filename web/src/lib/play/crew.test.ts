@@ -5,7 +5,8 @@ import type { Slot } from "../match3d/director";
 import { FORMATS } from "../match3d/pitch";
 import { TICK } from "./ball";
 import { mostFriends, withFriends, type Star } from "./career";
-import { A, B, GONE, IDLE, pack, SPRINT, Tape, X } from "./controls";
+import { A, B, GONE, IDLE, pack, Tape } from "./controls";
+import { fidget, random } from "./fidget";
 import type { Game } from "./game";
 import { gameOf, replayCrew, reportOf, type Fixture } from "./record";
 import type { PlayTeam } from "./team";
@@ -20,15 +21,13 @@ const fixture = (o: Partial<Fixture> = {}): Fixture => ({ play: 1, seed: 11, lev
 const NAMES = ["Ana", "Bo", "Cleo", "Dan"], USUAL: CareerPosition[] = ["ST", "CM", "CB", "LW"];
 const crew = (n: number, format: Fixture["format"] = "11v11", o: Partial<Fixture> = {}) => withFriends(fixture(o), format!, USUAL.slice(0, n).map((p, i) => star(NAMES[i], p, { shooting: 60 + 5 * i })));
 
-/** Somebody who presses this and that, and now and then is away for a while. */
-function fidget(seed: number) {
-  let a = seed * 7919, code = IDLE, away = 0;
-  const dice = () => (a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+/** Hands that do everything, and now and then are away for a while. */
+function friend(seed: number) {
+  const hands = fidget(seed), dice = random(seed + 50);
+  let away = 0;
   return (tick: number) => {
-    if (tick % 14 === 0) {
-      code = pack(dice() * 2 - 0.4, dice() * 2 - 1, [0, 0, SPRINT, A, B, B, X, X | SPRINT][Math.floor(dice() * 8)]);
-      if (away-- <= 0 && dice() < 0.01) away = 30;
-    }
+    const code = hands(tick);
+    if (tick % 14 === 0 && away-- <= 0 && dice() < 0.01) away = 30;
     return away > 0 ? GONE : code;
   };
 }
@@ -58,9 +57,9 @@ describe("friends joining one team", () => {
   });
 });
 
-describe("friends in one team", { timeout: 30_000 }, () => {
+describe("friends in one team", () => {
   it.each([["11v11", 4], ["5v5", 3], ["3v3", 2]] as const)("play a match that comes out the same from their tapes (%s, %i of them)", (format, n) => {
-    const f = crew(n, format), g = gameOf(f, false, "home", 1), hands = NAMES.slice(0, n).map((_, i) => fidget(i + 3)), tapes = hands.map(() => new Tape());
+    const f = crew(n, format), g = gameOf(f, false, "home", 1), hands = NAMES.slice(0, n).map((_, i) => friend(i + 3)), tapes = hands.map(() => new Tape());
     g.start();
     expect(g.me).toBe(f.crew![1]);
     while (g.state !== "over") {

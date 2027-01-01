@@ -67,7 +67,7 @@ describe("the league's rules in a match", () => {
   });
 });
 
-describe("an existing match", { timeout: 60_000 }, () => {
+describe("an existing match", () => {
   it("is replayed identically, with or without the new field in it", () => {
     const f = old(), { g, tape } = play(f), text = tape.toString(), before = print(g, f);
     expect(g.score.home + g.score.away + g.stats.home.shots).toBeGreaterThan(0); // something happened

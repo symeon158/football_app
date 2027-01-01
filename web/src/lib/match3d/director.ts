@@ -19,7 +19,7 @@ export type Vec = { x: number; z: number };
 export type Slot = { x: number; y: number }; // formation grid 0–100 (x across, y from own goal)
 
 /** What kind of kick a player is making (the renderer picks the matching animation). */
-export type KickKind = "pass" | "chip" | "shot" | "penalty" | "header" | "volley" | "keeper" | "punt";
+export type KickKind = "pass" | "chip" | "shot" | "penalty" | "header" | "volley" | "keeper" | "punt" | "finesse" | "power";
 
 export type Agent = {
   side: Side;
@@ -87,6 +87,8 @@ export type Ball = {
   spin: number;
   /** Struck at goal: only the goalkeeper may touch it until it stops or the scene ends. */
   shot: boolean;
+  /** Struck at goal with side spin: how fast its way bends in the air (radians a second; positive = towards +z for a ball that flies towards +x). */
+  curl?: number;
   /** Went in between the posts: the net holds it. */
   netted: boolean;
 };
@@ -116,7 +118,7 @@ export const TACKLE_TIME = 1.3;
 const SLIDE_TIME = 0.65;
 export const FALL_TIME = 1.9;
 /** Wind-up before the foot meets the ball (seconds). */
-const WINDUP = { pass: 0.22, chip: 0.25, shot: 0.26, penalty: 0.3, header: 0, volley: 0, keeper: 0.3, punt: 0.3 } as const;
+const WINDUP = { pass: 0.22, chip: 0.25, shot: 0.26, penalty: 0.3, header: 0, volley: 0, keeper: 0.3, punt: 0.3, finesse: 0.26, power: 0.3 } as const;
 /** Slow-motion factor for replays. */
 const REPLAY_SLOW = 2.4;
 /** Slow motion while the result of a pressed button is on its way from the server. */
@@ -185,6 +187,12 @@ export function stepBall(b: Ball, dt: number, pitch: Pitch = PITCH): boolean {
     const k = Math.max(0, 1 - P.airDrag * dt);
     b.vel.x *= k;
     b.vel.z *= k;
+    if (b.shot && b.curl) {
+      // (It turns, and gets no faster.)
+      const w = b.curl * dt, n = 1 / Math.sqrt(1 + w * w), x = b.vel.x;
+      b.vel.x = (x - b.vel.z * w) * n;
+      b.vel.z = (b.vel.z + x * w) * n;
+    }
     b.vy = b.vy * k - P.gravity * dt;
     b.pos.x += b.vel.x * dt;
     b.pos.z += b.vel.z * dt;

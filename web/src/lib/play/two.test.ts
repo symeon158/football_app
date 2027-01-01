@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { PITCH, type Side, type Slot } from "../match3d/director";
-import { A, B, IDLE, pack, SPRINT, Tape, X } from "./controls";
+import { A, B, DOWN, IDLE, pack, sweepTo, swipeAt, Tape, tapOn, X } from "./controls";
+import { fidget } from "./fidget";
 import { Game, type GameOptions, type Restart } from "./game";
 import { LAWS } from "./laws";
 import { gameOf, replay, type Fixture } from "./record";
@@ -31,14 +32,6 @@ function alone(g: Game, side: Side, far = 16) {
   g.take(me);
   g.keeper(other(side)).a.pos = { x: d * 50.8, z: 0.2 };
   return me;
-}
-function fidget(seed: number) {
-  let a = seed * 7919, code = IDLE;
-  const dice = () => (a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-  return (tick: number) => {
-    if (tick % 14 === 0) code = pack(dice() * 2 - 1, dice() * 2 - 1, [0, 0, SPRINT, A, B, B, X][Math.floor(dice() * 7)]);
-    return code;
-  };
 }
 /** What happens in a match, without what only one of the two screens shows. */
 const print = (g: Game) => JSON.stringify([g.tick, g.state, g.score, g.goals, g.notes, g.stats, g.ball, g.hands, g.agents.map((a) => [a.pos, a.vel, a.facing]), g.bodies.map((b) => b.did)]);
@@ -80,17 +73,40 @@ describe.each(SIDES)("the user of the %s side", (side) => {
     expect(g.bodies[theirs].side).toBe(other(side));
   });
 
+  it("says with a finger on the pitch what is to be done, and the other user's fingers say nothing about it", () => {
+    const g = make({ laws: { ...LAWS, offside: false } }), me = alone(g, side, 45), mate = g.bodies[me.i - 1], foe = other(side), finger = pack(0, 0, 0, 0, tapOn({ who: mate.i, ahead: false, twice: false }));
+    mate.a.pos = { x: me.a.pos.x + me.dir * 12, z: me.a.pos.z + 6 };
+    only(g, foe, finger); // "go for that one"
+    only(g, foe, IDLE);
+    for (let i = 0; i < 20; i++) only(g, side, IDLE);
+    expect(g.stats[side].passes).toBe(0);
+    only(g, side, finger);
+    for (let i = 0; i < 90; i++) only(g, side, IDLE);
+    expect(g.ball.owner).toBe(mate.i);
+    expect(g.stats[side].found).toBe(1);
+    only(g, foe, pack(0, 0, 0, DOWN, sweepTo({ x: 0, z: 1 })));
+    expect(g.bodies[g.hands[foe]!.me].a.tackle).toBeGreaterThan(0);
+    for (const aim of [-0.9, 0.9]) {
+      const s = make();
+      alone(s, side, 14);
+      only(s, side, pack(0, 0, 0, 0, swipeAt({ aim, power: 0.5 })));
+      for (let i = 0; i < 90 && Math.abs(s.ball.pos.x) < PITCH.halfLength - 2; i++) only(s, side, IDLE);
+      expect(s.stats[side].shots).toBe(1);
+      expect(Math.sign(s.ball.pos.z)).toBe(Math.sign(aim)); // (along the picture, for both of them)
+    }
+  });
+
   it("switches players, tackles, and takes their own restarts", () => {
     const g = make(), foe = alone(g, other(side), 45), near = g.bodies[side === "home" ? 6 : 17], h = g.hands[side]!;
     near.a.pos = { x: foe.a.pos.x + foe.dir * 0.9, z: foe.a.pos.z };
     g.bodies[near.i + 1].a.pos = { x: foe.a.pos.x + foe.dir * 6, z: foe.a.pos.z + 3 };
     h.me = near.i;
-    only(g, side, pack(0, 0, X));
+    only(g, side, pack(0, 0, B));
     expect(h.me).not.toBe(near.i);
     h.me = near.i;
     let won = false;
     for (let i = 0; i < 400 && !won; i++) {
-      only(g, side, pack(0, 0, B));
+      only(g, side, pack(0, 0, X));
       won = g.stats[side].won > 0;
     }
     expect(won).toBe(true);
@@ -124,10 +140,10 @@ describe.each(SIDES)("the user of the %s side", (side) => {
   });
 });
 
-describe("a match between two people", { timeout: 20_000 }, () => {
+describe("a match between two people", () => {
   /** Both screens play the same match; each shows its own side. */
   const both = (seed: number, half = 45) => {
-    const screens = SIDES.map((viewer) => make({ seed, half, viewer })), hands = [fidget(seed), fidget(seed + 50)], tapes = [new Tape(), new Tape()];
+    const screens = SIDES.map((viewer) => make({ seed, half, viewer })), hands = [fidget(seed, 0), fidget(seed + 50, 0)], tapes = [new Tape(), new Tape()];
     screens.forEach((g) => g.start());
     while (screens[0].state !== "over") {
       const t = screens[0].tick, codes = hands.map((h) => h(t));
@@ -148,7 +164,7 @@ describe("a match between two people", { timeout: 20_000 }, () => {
 
   it("can be played again from both tapes", () => {
     const f: Fixture = { play: 1, two: true, seed: 4, level: "normal", minutes: 1, home: team("Home", 70), away: team("Away", 78) };
-    const g = gameOf(f), hands = [fidget(1), fidget(2)], tapes = [new Tape(), new Tape()];
+    const g = gameOf(f), hands = [fidget(1, 0), fidget(2, 0)], tapes = [new Tape(), new Tape()];
     g.start();
     while (g.state !== "over") {
       const codes = hands.map((h) => h(g.tick));
@@ -187,11 +203,11 @@ describe("a match between two people", { timeout: 20_000 }, () => {
   });
 });
 
-describe.each(["5v5", "3v3"] as const)("a live match of %s", { timeout: 20_000 }, (format) => {
+describe.each(["5v5", "3v3"] as const)("a live match of %s", (format) => {
   const f = smaller({ play: 1, two: true, seed: 5, level: "normal", minutes: 1, home: team("Home"), away: team("Away") }, format);
 
   it("gives both users a player of their own from the first picture on, and is the same on both screens", () => {
-    const home = gameOf(f, false, "home"), away = gameOf(f, false, "away"), left = fidget(3), right = fidget(4), tapes = [new Tape(), new Tape()];
+    const home = gameOf(f, false, "home"), away = gameOf(f, false, "away"), left = fidget(3, 0), right = fidget(4, 0), tapes = [new Tape(), new Tape()];
     for (const g of [home, away]) {
       expect(g.bodies[g.me]?.side).toBe(g.viewer); // (before the match, too: the page shows who it is)
       g.start();

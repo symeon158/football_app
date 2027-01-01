@@ -1,4 +1,4 @@
-import { expect, test } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { manageTheTeam, noHorizontalOverflow, signUp } from "./helpers";
 
@@ -40,6 +40,16 @@ test("mobile: tap-to-place in the team builder", async ({ page }) => {
   await expect(page.getByText("Unsaved changes", { exact: true })).toBeVisible(); // sticky save bar
 });
 
+/** One finger on the screen, as the browser gets it from the glass: it goes down, moves and comes up when it is told to. */
+async function finger(page: Page) {
+  const glass = await page.context().newCDPSession(page), to = (type: string, points: { x: number; y: number }[]) => glass.send("Input.dispatchTouchEvent", { type: type as "touchStart", touchPoints: points });
+  return { down: (x: number, y: number) => to("touchStart", [{ x, y }]), move: (x: number, y: number) => to("touchMove", [{ x, y }]), up: () => to("touchEnd", []) };
+}
+const middle = async (at: Locator) => {
+  const { x, y, width, height } = (await at.boundingBox())!;
+  return { x: x + width / 2, y: y + height / 2, r: width / 2 };
+};
+
 test("mobile: a match played by hand fills the screen, with a stick and buttons", async ({ page }) => {
   test.setTimeout(240_000);
   await signUp(page, "mob");
@@ -57,27 +67,45 @@ test("mobile: a match played by hand fills the screen, with a stick and buttons"
   await start.tap();
   await expect(match).toHaveAttribute("data-state", "restart", { timeout: 60_000 });
   await expect(match.getByRole("group", { name: /^Stick/ })).toBeVisible();
+  // While a button is held, what a thumb that slides off it would do is written above it.
+  const hand = await finger(page), pass = match.getByRole("button", { name: "Pass", exact: true }), driven = match.getByText("Driven", { exact: true });
   await expect(async () => {
-    await match.getByRole("button", { name: "B: Pass" }).tap();
+    const { x, y } = await middle(pass);
+    await hand.down(x, y);
+    await expect(driven).toBeVisible();
+    await hand.move(x + 60, y);
+    await hand.up();
+    await expect(driven).toBeHidden();
     await expect(match).toHaveAttribute("data-state", "play", { timeout: 3_000 });
   }).toPass({ timeout: 60_000 });
-  // The sprint button is as big as a thumb and apart from the others, whichever way the phone is held.
-  const sprint = match.getByRole("button", { name: /^Sprint/ });
+  // The buttons are as big as a thumb and apart from each other, whichever way the phone is held.
+  const sprint = match.getByRole("button", { name: /^Sprint/ }), buttons = match.getByRole("group", { name: "Buttons" }).getByRole("button");
+  await expect(buttons).toHaveCount(4);
   for (const [width, height] of [[568, 320], [320, 568], [view.width, view.height]]) {
     await page.setViewportSize({ width, height });
-    await expect(sprint).toBeInViewport({ ratio: 1 });
-    const a = (await sprint.boundingBox())!;
-    expect(Math.min(a.width, a.height)).toBeGreaterThanOrEqual(44);
-    for (const name of ["A: ", "B: ", "X: "]) {
-      const b = (await match.getByRole("button", { name: new RegExp(`^${name}`) }).boundingBox())!;
-      const apart = a.x + a.width <= b.x + 1 || b.x + b.width <= a.x + 1 || a.y + a.height <= b.y + 1 || b.y + b.height <= a.y + 1;
-      expect(apart, `Sprint and ${name}on ${width} × ${height}`).toBe(true);
+    const round: Awaited<ReturnType<typeof middle>>[] = [];
+    for (const b of await buttons.all()) {
+      await expect(b).toBeInViewport({ ratio: 1 });
+      round.push(await middle(b));
     }
+    round.forEach((a, i) => {
+      expect(a.r).toBeGreaterThanOrEqual(24);
+      for (const b of round.slice(0, i)) expect(Math.hypot(a.x - b.x, a.y - b.y), `two buttons on ${width} × ${height}`).toBeGreaterThan(a.r + b.r + 4);
+    });
   }
-  await sprint.tap(); // a tap keeps it on
-  await expect(sprint).toHaveAttribute("aria-pressed", "true");
-  await sprint.tap();
+  const { x, y } = await middle(sprint);
+  await hand.down(x, y);
+  await expect(sprint).toHaveAttribute("aria-pressed", "true"); // for as long as it is held
+  await hand.up();
   await expect(sprint).toHaveAttribute("aria-pressed", "false");
+  // A finger on the picture leaves a line.
+  const picture = await middle(match.getByRole("img", { name: "3D match view" })), drawn = match.locator("polyline");
+  await hand.down(picture.x, picture.y);
+  await hand.move(picture.x + 40, picture.y - 10);
+  await hand.move(picture.x + 80, picture.y - 20);
+  await expect(drawn).toHaveCSS("opacity", "0.9");
+  await hand.up();
+  await expect(drawn).toHaveCSS("opacity", "0");
   await match.getByRole("button", { name: "Pause" }).tap();
   await expect(match.getByRole("link", { name: "Leave the match" })).toBeVisible();
   expect(await noHorizontalOverflow(page), "the match overflows horizontally").toBeLessThanOrEqual(0);

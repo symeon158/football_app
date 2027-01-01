@@ -10,9 +10,11 @@ import { prefersCalm, useShow } from "@/components/match/arena/use-show";
 import { useFullScreen } from "@/components/match/full-screen";
 import { SERIES_COLORS } from "@/components/players/series-colors";
 import { Devices, type Device } from "@/components/play/devices";
-import { Bottom, ButtonHints, drawGauges, hintFor, labelsFor, TouchPad } from "@/components/play/hud";
+import { Fingers } from "@/components/play/fingers";
+import { Bottom, ButtonHints, drawGauges, hintFor, labelsFor } from "@/components/play/hud";
 import { ACTIONS, Numbers, PANEL, Scorers } from "@/components/play/report";
 import { look, same } from "@/components/play/scene";
+import { FingerLayer, TouchPad } from "@/components/play/touch";
 import { Button, buttonVariants } from "@/components/ui/button";
 import type { Crew, CrewState } from "@/lib/live/crew";
 import { Follow, Lead } from "@/lib/live/crew-sync";
@@ -47,6 +49,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
   const [paused, setPaused] = useState(false), [pauses, setPauses] = useState(PAUSES), [chat, setChat] = useState(false);
   const [devices] = useState(() => new Devices(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys"));
   const [device, setDevice] = useState<Device>(devices.device);
+  const [fingers] = useState(() => new Fingers(game, devices));
   /** On phones and tablets nothing but the match is on the screen: no menus under the thumbs. */
   const [alone] = useState(device === "touch");
   const stage = useRef<HTMLElement>(null), full = useFullScreen(stage);
@@ -62,6 +65,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
   const { box, status, retry } = useShow(game, { ...teams, ground: fixture.ground }, (delta, view) => {
     const was = seen.current, now = performance.now();
     devices.poll();
+    fingers.look(view);
     if (view) {
       if (game.state === "line-up") game.start();
       const time = Math.min(delta, 0.25) * PACE;
@@ -171,7 +175,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
   const outcome = useCrewOutcome(over ? () => ({ match: id, version: PLAY_VERSION, tapes: sync.tapes(), print: sync.print, score: { ...game.score } }) : null, host);
   const report = useMemo(() => (over ? reportOf(game, fixture) : null), [over, game, fixture]);
   const live = status.at === "live", labels = labelsFor(scene), benched = game.crew[seat].benched, me = game.agents[scene.me];
-  const hint = benched ? "Sent off, and there is nobody left for you to play. Cheer for your friends!" : hintFor(scene);
+  const hint = benched ? "Sent off, and there is nobody left for you to play. Cheer for your friends!" : hintFor(scene, device);
   const face = scene.face >= 0 ? game.agents[scene.face] : null, boss = names[0];
   const list = (seats: number[]) => LIST.format(seats.map((s) => names[s])), waiting = measured?.waiting ?? 0;
   const why = !live || over || !measured ? null
@@ -194,6 +198,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
         )}
       >
         <div ref={box} className="absolute inset-0" />
+        {live && !over && !paused && <FingerLayer fingers={fingers} />}
         <Waiting status={status} onRetry={retry} />
         {live && <ScoreGraphic teams={teams} score={scene} clock={`${scene.minute}'`} />}
         {live && scene.state === "line-up" && <FaceGraphic face={face} teams={teams} />}
@@ -204,7 +209,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
           <>
             {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} booked={scene.booked} touch={device === "touch"} />}
             {hint && <p className="pointer-events-none absolute inset-x-0 top-[14%] mx-auto w-fit max-w-[90%] rounded-md bg-slate-950/75 px-3 py-1 text-center text-xs font-bold text-white sm:text-sm">{hint}</p>}
-            {device !== "touch" && scene.steering && <ButtonHints labels={labels} device={device} />}
+            {device !== "touch" && scene.steering && <ButtonHints labels={labels} scene={scene} device={device} />}
           </>
         )}
         <Banner news={over ? null : news} />
@@ -235,7 +240,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
           {!over && <button type="button" onClick={() => window.confirm(host ? "Leave the match? It runs on your device, so it ends for everybody and doesn't count." : "Leave the match? The computer plays for you, and you can come back until it is over.") && onLeave(false)} aria-label="Leave the match" className={BUTTON}><LogOut className="size-4" /></button>}
         </div>
       </div>
-      {live && !over && device === "touch" && <TouchPad devices={devices} labels={labels} />}
+      {live && !over && device === "touch" && <TouchPad devices={devices} fingers={fingers} labels={labels} scene={scene} />}
 
       {over && report && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-3">

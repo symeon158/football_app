@@ -1,17 +1,15 @@
 "use client";
 
-import { ChevronsRight } from "lucide-react";
-import { useRef, type PointerEvent, type Ref, type RefObject } from "react";
+import type { Ref, RefObject } from "react";
 
 import { CardSign } from "@/components/match/arena/graphics";
 import type { Side } from "@/lib/match3d/director";
-import { A, B, X } from "@/lib/play/controls";
 import type { Game, RestartKind } from "@/lib/play/game";
 import { cn } from "@/lib/utils";
 
-import type { Device, Devices } from "./devices";
+import type { Device } from "./devices";
 
-/** What lies over the picture while a match is played by hand: what the buttons do right now, the touch controls, stamina and power, and a small map. */
+/** What lies over the picture while a match is played by hand: what the buttons do right now, stamina and power, and a small map. (The touch controls: `touch.tsx`.) */
 
 export type Situation = {
   /** The user's side has the ball. */
@@ -30,153 +28,98 @@ export type Situation = {
   lost: "offside" | "covered" | null;
 };
 
-type Labels = { A: string; B: string; X: string };
+export type Labels = { A: string; B: string; X: string; Y: string };
+/** What becomes of a kick when the thumb slides off its button that way (on a keyboard: with Q, E or both held). */
+export type Kinds = { up?: string; down?: string; left?: string; right?: string };
+type Kicks = "A" | "B" | "Y";
+
+const NONE: Labels = { A: "", B: "", X: "", Y: "" };
 
 export function labelsFor(s: Situation): Labels {
   if (s.restart) {
-    if (s.against) return { A: "", B: "", X: "" };
+    if (s.against) return NONE;
     switch (s.restart) {
-      case "penalty": return { A: "Shoot", B: "", X: "" };
-      case "corner": return { A: "Cross", B: "Short pass", X: "" };
-      case "throw": return { A: "", B: "Throw", X: "" };
-      case "free": return { A: s.close ? "Shoot" : "Long ball", B: "Pass", X: "" };
-      case "goalkick": return { A: "Long kick", B: "Pass", X: "" };
-      default: return { A: "", B: "Pass", X: "" };
+      case "penalty": return { ...NONE, A: "Shoot" };
+      case "corner": return { ...NONE, A: "Cross", B: "Short pass" };
+      case "throw": return { ...NONE, B: "Throw" };
+      case "free": return { ...NONE, A: s.close ? "Shoot" : "Long ball", B: "Pass", Y: "Through" };
+      case "goalkick": return { ...NONE, A: "Long kick", B: "Pass" };
+      default: return { ...NONE, B: "Pass" };
     }
   }
-  if (s.held) return { A: "Long kick", B: "Pass", X: "" };
-  if (s.pro && s.attacking && !s.mine) return { A: "Through ball", B: "Pass to me", X: "" };
-  if (s.attacking) return { A: s.close ? "Shoot" : "Long ball", B: "Pass", X: "Skill" };
-  return { A: "Slide", B: "Tackle", X: s.pro ? "Press!" : "Switch" };
+  if (s.held) return { ...NONE, A: "Long kick", B: "Pass" };
+  if (s.pro && s.attacking && !s.mine) return { ...NONE, B: "To me!", Y: "Ahead!" };
+  if (s.attacking) return { A: s.close ? "Shoot" : "Long ball", B: "Pass", X: "Skill", Y: "Through" };
+  return s.pro ? { A: "Slide", B: "Press!", X: "Tackle", Y: "" } : { A: "Slide", B: "Switch", X: "Tackle", Y: "2nd man" };
 }
 
+const SHOT: Kinds = { up: "Chip", down: "Finesse", right: "Power" };
+const PASS: Kinds = { up: "Lob", down: "Give & go", left: "Driven lob", right: "Driven" };
+
+export function kindsFor(s: Situation): Partial<Record<Kicks, Kinds>> {
+  if (s.restart) {
+    if (s.against) return {};
+    switch (s.restart) {
+      case "penalty": return { A: SHOT };
+      case "free": return { A: s.close ? SHOT : undefined, B: PASS, Y: { up: "Lofted" } };
+      case "goalkick": return { B: { up: "Lob", right: "Driven" } };
+      case "corner": return { B: { up: "Cross", down: "Give & go" } };
+      case "kickoff": return { B: { down: "Give & go", right: "Driven" } };
+      default: return {};
+    }
+  }
+  if (s.held) return { B: { up: "Long kick" } };
+  if (s.attacking) return s.pro && !s.mine ? {} : { A: { ...(s.close && SHOT), left: "Fake" }, B: PASS, Y: { up: "Lofted", down: "Send a run" } };
+  return s.pro ? {} : { Y: { down: "Keeper out" } };
+}
+
+/** What is written on the buttons. (On a keyboard the letters A, B, X and Y work as well, but these four lie next to each other.) */
+const CAPS: Record<"keys" | "pad", Labels & { sprint: string; kinds: string[] }> = {
+  keys: { A: "A", B: "S", X: "D", Y: "W", sprint: "Shift", kinds: ["Q", "E"] },
+  pad: { A: "A", B: "B", X: "X", Y: "Y", sprint: "RT", kinds: ["LB", "RB"] },
+};
+
 /** One line on what to do, when that is not obvious. */
-export function hintFor(s: Situation): string | null {
+export function hintFor(s: Situation, device: Device): string | null {
   if (s.pro && s.against) return null;
   if (s.lost === "offside") return "Offside! Come back behind the last defender";
   if (s.lost === "covered") return "No way through to you. Find some space";
-  if (s.restart === "penalty") return s.against ? "Hold left or right to dive that way" : "Point left or right, then hold A for power";
-  if (!s.restart || s.against) return null;
-  if (s.restart === "corner") return "A: cross into the box · B: short pass";
-  if (s.restart === "throw") return "Point at a team-mate and press B";
-  if (s.restart === "kickoff") return "Press B to pass and start";
-  if (s.restart === "free") return s.close ? "Hold A to shoot · B to pass" : "Point at a team-mate · B to pass";
-  return "B: pass · A: long kick";
-}
-
-const LOOK = {
-  A: "bg-emerald-500 text-emerald-950 ring-emerald-300",
-  B: "bg-rose-500 text-rose-950 ring-rose-300",
-  X: "bg-sky-500 text-sky-950 ring-sky-300",
-} as const;
-const KEY = { A, B, X } as const;
-
-/** Keyboard or game controller: a reminder of what each button does now. */
-export function ButtonHints({ labels, device }: { labels: Labels; device: Device }) {
-  return (
-    <div className="pointer-events-none absolute bottom-3 right-3 flex flex-wrap justify-end gap-x-3 gap-y-1" aria-hidden>
-      <span className="flex items-center gap-1.5 text-xs font-bold text-white drop-shadow">
-        <b className="flex h-6 items-center rounded-full bg-gold px-2 text-[11px] font-black text-slate-950">{device === "pad" ? "RT" : "Shift"}</b>
-        <span className="rounded bg-slate-950/60 px-1.5 py-0.5">Sprint</span>
-      </span>
-      {(["X", "B", "A"] as const).map((k) => (
-        <span key={k} className={cn("flex items-center gap-1.5 text-xs font-bold text-white drop-shadow transition-opacity", !labels[k] && "opacity-0")}>
-          <b className={cn("flex size-6 items-center justify-center rounded-full text-sm font-black", LOOK[k])}>{k}</b>
-          <span className="rounded bg-slate-950/60 px-1.5 py-0.5">{labels[k] || "–"}</span>
-        </span>
-      ))}
-    </div>
-  );
-}
-
-/** How far the thumb travels for full speed (pixels); beyond that the player sprints. */
-const REACH = 46;
-
-/** Touch: the stick appears where the left thumb lands, the buttons are under the right one. Below the picture, or over it when the phone is held sideways. */
-export function TouchPad({ devices, labels }: { devices: Devices; labels: Labels }) {
-  const base = useRef<HTMLDivElement>(null), knob = useRef<HTMLDivElement>(null);
-  const from = useRef<{ id: number; x: number; y: number } | null>(null);
-  const run = useRef<HTMLButtonElement>(null);
-  /** The button is lit whenever he sprints, whichever way that was asked for. */
-  const light = () => run.current?.setAttribute("aria-pressed", String(devices.sprinting));
-
-  const start = (e: PointerEvent<HTMLDivElement>) => {
-    if (from.current) return;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    from.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    const box = e.currentTarget.getBoundingClientRect(), b = base.current;
-    if (b) {
-      b.style.left = `${e.clientX - box.left}px`;
-      b.style.top = `${e.clientY - box.top}px`;
-      b.style.opacity = "1";
+  if (!s.restart || (s.against && s.restart !== "penalty")) return null;
+  if (device === "touch")
+    switch (s.restart) {
+      case "penalty": return s.against ? "Swipe to the side where he is to dive" : "Swipe to the corner of the goal where you want it";
+      case "corner": return "Cross it in, or tap a team-mate";
+      case "throw": return "Tap a team-mate to throw it to him";
+      case "kickoff": return "Tap a team-mate to start";
+      case "free": return s.close ? "Swipe at the goal to shoot, or tap a team-mate" : "Tap a team-mate to pass to him";
+      default: return "Tap a team-mate, or swipe for a long kick";
     }
-  };
-  const move = (e: PointerEvent<HTMLDivElement>) => {
-    const f = from.current;
-    if (!f || f.id !== e.pointerId) return;
-    const x = e.clientX - f.x, y = e.clientY - f.y, l = Math.hypot(x, y), k = Math.min(1, REACH / (l || 1)), sprint = l > REACH * 1.35;
-    devices.stick(x / REACH, y / REACH, sprint);
-    if (knob.current) knob.current.style.transform = `translate(${x * k}px, ${y * k}px)`;
-    if (base.current) base.current.dataset.sprint = String(sprint);
-    light();
-  };
-  const end = (e: PointerEvent<HTMLDivElement>) => {
-    if (from.current?.id !== e.pointerId) return;
-    from.current = null;
-    devices.stick(0, 0, false);
-    if (base.current) base.current.style.opacity = "0.35";
-    if (knob.current) knob.current.style.transform = "";
-    light();
-  };
-  const sprint = (down: boolean, at: number) => {
-    devices.touchSprint(down, at);
-    light();
-  };
+  const { A, B } = CAPS[device];
+  switch (s.restart) {
+    case "penalty": return s.against ? "Hold left or right to dive that way" : `Point left or right, then hold ${A} for power`;
+    case "corner": return `${A}: cross into the box · ${B}: short pass`;
+    case "throw": return `Point at a team-mate and press ${B}`;
+    case "kickoff": return `Press ${B} to pass and start`;
+    case "free": return s.close ? `Hold ${A} to shoot · ${B} to pass` : `Point at a team-mate · ${B} to pass`;
+    default: return `${B}: pass · ${A}: long kick`;
+  }
+}
 
+const LOOK = { A: "bg-emerald-500 text-emerald-950", B: "bg-rose-500 text-rose-950", X: "bg-sky-500 text-sky-950", Y: "bg-yellow-400 text-yellow-950" } as const;
+
+/** Keyboard or game controller: a reminder of what each button does now. (In two rows: the map in the middle needs its place.) */
+export function ButtonHints({ labels, scene, device }: { labels: Labels; scene: Situation; device: "keys" | "pad" }) {
+  const caps = CAPS[device], others = (scene.attacking || scene.restart !== null) && Object.keys(kindsFor(scene)).length > 0;
+  const hint = (keys: string[], look: string, text: string, shown = true) => (
+    <span key={keys.join()} className={cn("flex items-center gap-1 text-xs font-bold text-white drop-shadow transition-opacity", !shown && "opacity-0")}>
+      {keys.map((k) => <b key={k} className={cn("flex h-6 min-w-6 items-center justify-center rounded-full font-black", k.length > 1 ? "px-2 text-[11px]" : "text-sm", look)}>{k}</b>)}
+      <span className="ml-0.5 rounded bg-slate-950/60 px-1.5 py-0.5">{text}</span>
+    </span>
+  );
   return (
-    <div className="relative h-60 shrink-0 touch-none select-none border-t border-white/10 bg-slate-950 landscape:pointer-events-none landscape:absolute landscape:inset-0 landscape:h-auto landscape:border-0 landscape:bg-transparent" onContextMenu={(e) => e.preventDefault()}>
-      <div className="absolute inset-y-0 left-0 w-1/2 touch-none landscape:pointer-events-auto landscape:top-14" onPointerDown={start} onPointerMove={move} onPointerUp={end} onPointerCancel={end} role="group" aria-label="Stick: drag to move, further to sprint">
-        <div ref={base} className="group pointer-events-none absolute left-24 top-1/2 size-24 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-white/50 bg-black/25 opacity-35 data-[sprint=true]:border-gold landscape:top-[68%]">
-          <div ref={knob} className="absolute left-1/2 top-1/2 -ml-5 -mt-5 size-10 rounded-full bg-white/70 group-data-[sprint=true]:bg-gold" />
-        </div>
-      </div>
-      <div className="absolute right-4 top-1/2 grid -translate-y-1/2 grid-cols-2 gap-x-3 gap-y-1 landscape:pointer-events-auto landscape:bottom-4 landscape:right-5 landscape:top-auto landscape:translate-y-0">
-        {(["X", "", "B", "A"] as const).map((k, i) =>
-          k === "" ? (
-            <button
-              key={i} ref={run} type="button" aria-label="Sprint: hold, or tap to keep sprinting" aria-pressed={false}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                sprint(true, e.timeStamp);
-              }}
-              onPointerUp={(e) => sprint(false, e.timeStamp)}
-              onPointerCancel={(e) => sprint(false, e.timeStamp + 1e6)}
-              className="group/run flex flex-col items-center gap-0.5 active:scale-95"
-            >
-              <span className="flex size-[4.25rem] items-center justify-center rounded-full bg-slate-800 text-gold shadow-lg ring-4 ring-gold/60 group-aria-pressed/run:bg-gold group-aria-pressed/run:text-slate-950 landscape:size-14"><ChevronsRight className="size-8" strokeWidth={3} /></span>
-              <span className="h-4 rounded bg-slate-950/70 px-1.5 text-[11px] font-bold leading-4 text-white">Sprint</span>
-            </button>
-          ) : (
-            <button
-              key={k}
-              type="button"
-              aria-label={`${k}: ${labels[k] || "nothing"}`}
-              onPointerDown={(e) => {
-                e.preventDefault();
-                e.currentTarget.setPointerCapture(e.pointerId);
-                devices.touch(KEY[k], true);
-              }}
-              onPointerUp={() => devices.touch(KEY[k], false)}
-              onPointerCancel={() => devices.touch(KEY[k], false)}
-              className={cn("flex flex-col items-center gap-0.5 transition-opacity active:scale-95", !labels[k] && "opacity-40")}
-            >
-              <span className={cn("flex size-[4.25rem] items-center justify-center rounded-full text-2xl font-black shadow-lg ring-4 landscape:size-14", LOOK[k])}>{k}</span>
-              <span className="h-4 rounded bg-slate-950/70 px-1.5 text-[11px] font-bold leading-4 text-white">{labels[k]}</span>
-            </button>
-          ),
-        )}
-      </div>
+    <div className="pointer-events-none absolute bottom-3 right-3 flex flex-col items-end gap-1" aria-hidden>
+      <div className="flex gap-3">{hint(caps.kinds, "bg-white text-slate-950", "Other kicks", others)}{hint([caps.sprint], "bg-gold text-slate-950", "Sprint")}{hint([caps.X], LOOK.X, labels.X || "–", Boolean(labels.X))}</div>
+      <div className="flex gap-3">{(["Y", "B", "A"] as const).map((k) => hint([caps[k]], LOOK[k], labels[k] || "–", Boolean(labels[k])))}</div>
     </div>
   );
 }
@@ -246,27 +189,45 @@ export function drawGauges(g: Game, gauges: Gauges, colours: Record<Side, string
 
 /* ------------------------------------------------------------------ help */
 
-const HELP: Record<Device, [string, string][]> = {
-  keys: [["Arrow keys", "move"], ["Shift", "sprint"], ["A", "shoot · hold for power"], ["B or S", "pass · hold for a long ball"], ["X or D", "skill move"], ["P", "pause"]],
-  pad: [["Left stick", "move"], ["RT", "sprint"], ["A", "shoot · hold for power"], ["B", "pass · hold for a long ball"], ["X", "skill move"], ["Start", "pause"]],
-  touch: [["Left thumb", "move"], ["Sprint", "hold, or tap to keep sprinting"], ["A", "shoot · hold for power"], ["B", "pass · hold for a long ball"], ["X", "skill move"]],
+type Rows = [string, string][];
+
+const WITH: Record<Device, Rows> = {
+  keys: [["Arrow keys", "move"], ["Shift", "sprint"], ["A or Space", "shoot · hold for power"], ["S or B", "pass · hold for a longer one"], ["W", "through ball, into the space ahead"], ["D or X", "skill move"], ["P", "pause"]],
+  pad: [["Left stick", "move"], ["RT", "sprint"], ["A", "shoot · hold for power"], ["B", "pass · hold for a longer one"], ["Y", "through ball, into the space ahead"], ["X", "skill move"], ["Start", "pause"]],
+  touch: [["Left thumb", "move · further out: sprint"], ["Shoot, Pass, Through", "hold for power"], ["Swipe off a button", "another kind of kick: hold it to see which"], ["Big button", "hold: sprint · tap or swipe: skill move"]],
 };
-const DEFENCE: [string, string][] = [["A", "slide tackle"], ["B", "hold: stay close and win the ball"], ["X", "switch player"]];
+const WITHOUT: Record<Device, Rows> = {
+  keys: [["D or X", "tackle · hold: stay close and win the ball"], ["Shift", "near him: the same, at a sprint"], ["A or Space", "slide tackle"], ["S or B", "switch player"], ["W", "a second man helps · with E: the goalkeeper comes out"]],
+  pad: [["X", "tackle · hold: stay close and win the ball"], ["RT", "near him: the same, at a sprint"], ["A", "slide tackle"], ["B", "switch player"], ["Y", "a second man helps · with RB: the goalkeeper comes out"]],
+  touch: [["Big button", "hold: go after the ball · tap: tackle · swipe: hard tackle"], ["Slide", "slide tackle"], ["Switch", "another player"], ["2nd man", "a team-mate helps · swipe down: the goalkeeper comes out"]],
+};
 /** Career: he plays with the others, and they play by themselves. */
-const MATES: [string, string][] = [["B", "“Pass to me!”"], ["A", "“Through ball!” into the space ahead of you"], ["Let go", "your player finds a good place alone"]];
-const PRO_DEFENCE: [string, string][] = [["A", "slide tackle"], ["B", "hold: go to the ball and win it"], ["X", "“Press!” the others go in hard"]];
+const MATES = (d: Device): Rows => (d === "touch" ? [["To me!", "a pass to your feet"], ["Ahead!", "a through ball into the space in front of you"]] : [[d === "pad" ? "B" : "S or B", "“To me!”"], [d === "pad" ? "Y" : "W", "“Ahead!” into the space in front of you"]]);
+const PRO_WITHOUT = (d: Device): Rows => [...WITHOUT[d].slice(0, d === "touch" ? 2 : 3), [d === "touch" ? "Press!" : d === "pad" ? "B" : "S or B", "the others go in hard"]];
 
-const SKILLS: [string, string][] = [["Straight on", "spin"], ["To the side", "sharp cut"], ["Back", "drag the ball back and turn"], ["Sprint, straight on", "knock it past and chase"], ["No direction", "step-over"]];
+/** The same buttons, other kicks. (On a touch screen they are written above the button while it is held.) */
+const KICKS: Record<"keys" | "pad", Rows> = {
+  keys: [["Q + A", "chip"], ["E + A", "finesse shot, round the goalkeeper"], ["Q + E + A", "power shot"], ["A, then S", "fake shot"], ["Q + S", "lob or cross"], ["E + S", "give and go"], ["Q + E + S", "hard, low pass"], ["Q + W", "high through ball"], ["E + W", "send a team-mate forward"]],
+  pad: [["LB + A", "chip"], ["RB + A", "finesse shot, round the goalkeeper"], ["LB + RB + A", "power shot"], ["A, then B", "fake shot"], ["LB + B", "lob or cross"], ["RB + B", "give and go"], ["LB + RB + B", "hard, low pass"], ["LB + Y", "high through ball"], ["RB + Y", "send a team-mate forward"]],
+};
+const FINGER: Rows = [["Tap a team-mate", "pass · in front of him: through ball · twice: lob"], ["Swipe at the goal", "shot · curved: finesse · back and forth: power"], ["Tap the goal", "chip"], ["Tap the man on the ball", "go after him"], ["Tap your own man", "without the ball: play him · the goalkeeper: he comes out"], ["Swipe", "without the ball: slide tackle · far out: long ball"], ["Tap the grass twice", "without the ball: a second man helps"]];
 
-const RULES: [string, string][] = [["Offside", "a red ring marks a team-mate who stands too far forward"], ["Cards", "a slide that misses the ball can cost a yellow or a red card"]];
+const STICK: Rows = [["Straight on", "spin"], ["To the side", "sharp cut"], ["Back", "drag the ball back and turn"], ["Sprint, straight on", "knock it past and chase"], ["No direction", "step-over"]];
+const SKILLS: Record<Device, [string, Rows]> = {
+  keys: ["Skill moves: D or X and a direction", STICK],
+  pad: ["Skill moves: X and a direction", STICK],
+  touch: ["Skill moves: the big button", [["Tap", "spin · standing still: step-over"], ["Swipe forward", "knock it past and chase"], ["Swipe to the side", "sharp cut"], ["Swipe back", "drag the ball back and turn"]]],
+};
+
+const RULES: Rows = [["Offside", "a red ring marks a team-mate who stands too far forward"], ["Cards", "a slide or a hard tackle that misses the ball can cost a yellow or a red card"]];
 
 export function Help({ device, pro }: { device: Device; pro?: boolean }) {
-  const list = (title: string, rows: [string, string][]) => (
-    <div>
+  const list = (title: string, rows: Rows, wide = false) => (
+    <div className={cn(wide && "sm:col-span-2")}>
       <p className="text-xs font-semibold text-gold">{title}</p>
-      <dl className="mt-1 space-y-1">
+      <dl className={cn("mt-1", wide && "gap-x-5 sm:columns-2")}>
         {rows.map(([k, v]) => (
-          <div key={k} className="flex items-baseline gap-2">
+          <div key={k} className="flex break-inside-avoid items-baseline gap-2 pb-1">
             <dt className="shrink-0 rounded bg-white/15 px-1.5 text-xs font-bold text-white">{k}</dt>
             <dd className="text-xs text-white/80">{v}</dd>
           </div>
@@ -276,11 +237,12 @@ export function Help({ device, pro }: { device: Device; pro?: boolean }) {
   );
   return (
     <div className="grid gap-x-5 gap-y-3 sm:grid-cols-2">
-      {list("With the ball", HELP[device])}
-      {pro && list("A team-mate has the ball", MATES)}
-      {list("Without the ball", pro ? PRO_DEFENCE : DEFENCE)}
-      <div className="sm:col-span-2">{list("The referee", RULES)}</div>
-      <div className="sm:col-span-2">{list(`Skill moves: ${device === "keys" ? "X or D" : "X"} and a direction`, SKILLS)}</div>
+      {list("With the ball", WITH[device])}
+      {pro && list("A team-mate has the ball", MATES(device))}
+      {list("Without the ball", pro ? PRO_WITHOUT(device) : WITHOUT[device])}
+      {device === "touch" ? list("With a finger on the picture", FINGER, true) : list("Other kicks: hold them together", KICKS[device], true)}
+      {list(...SKILLS[device], true)}
+      {list("The referee", RULES, true)}
     </div>
   );
 }

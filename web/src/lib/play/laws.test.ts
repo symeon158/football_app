@@ -207,7 +207,7 @@ describe("cards", () => {
   });
 });
 
-describe("golden goal and first to N", { timeout: 30_000 }, () => {
+describe("golden goal and first to N", () => {
   /** Runs through the match without goals: only the clock counts. */
   const whistle = (g: Game) => {
     (g as unknown as { played: number; half0: number }).played = (g as unknown as { half0: number }).half0;

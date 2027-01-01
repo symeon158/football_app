@@ -9,8 +9,8 @@ import type { Game } from "./game";
 import { clamp, dist, len, mix, unit } from "./maths";
 import { other, type Body } from "./team";
 
-/** A diving goalkeeper's hands are this far from his feet (metres). */
-const ARMS = 1.2;
+/** A diving goalkeeper's hands are this far from his feet, and nothing above this does he reach with both of them in the air (metres). */
+const ARMS = 1.2, REACH = 2.65;
 
 /** A goalkeeper going for a shot. */
 export type Save = {
@@ -25,6 +25,8 @@ export type Save = {
   /** The ball has come; he is up again this long after that. */
   met: boolean;
   down: number;
+  /** He runs back to his line first: the arms only go up just before the ball is there. */
+  back?: boolean;
 };
 
 const inBox = ({ L, pitch: { box } }: Game, k: Body, p: Vec) => p.x * -k.dir > L - box.deep && Math.abs(p.x) <= L && Math.abs(p.z) < box.half;
@@ -63,6 +65,11 @@ export function guard(g: Game, k: Body) {
       out = clamp(far * 0.38, 1.5, 6);
       hurry = true;
     }
+  }
+  if (!b.held && g.possession !== k.side && g.users.some((h) => h.side === k.side && g.now < h.rush)) {
+    // "Come out!": right up to the ball, but not far beyond his box.
+    out = clamp(far - 0.7, out, g.pitch.box.deep + 3 * g.k);
+    hurry = true;
   }
   k.spot = { x: gx + k.dir * Math.max(0.5, Math.abs(to.x) * out), z: middle + to.z * out };
   k.pace = hurry ? g.topSpeed(k) * 0.85 : clamp(dist(k.a.pos, k.spot) * 2.5, 1.2, 5.6);
@@ -144,13 +151,33 @@ function goFor(g: Game, k: Body) {
     return { t: mix(p.t, q.t, f), z: mix(p.z, q.z, f), y: mix(p.y, q.y, f), v: q.v };
   };
   shot.read = Infinity; // decided
-  const at = crossing(a.pos.x + k.dir * 0.3), line = crossing(gx);
+  let at = crossing(a.pos.x + k.dir * 0.3), back = 0;
+  const line = crossing(gx);
   if (!at) return; // too weak to reach him: a loose ball
   const on = line !== null && Math.abs(line.z) < G + 0.3 && line.y < H + 0.25;
   if (!on && (line === null || Math.abs(line.z) > G + 1.1 || line.y > H + 0.9)) return; // he sees that it goes wide
+  if (line !== null && at.y > REACH) {
+    // Over his head: back to his line as fast as he can.
+    const home = { x: gx + k.dir * 0.4, z: clamp(line.z, -G, G) }, need = (0.25 + dist(a.pos, home) / (4.4 + 1.3 * keep)) * (1 + 0.12 * g.dice.error()), part = Math.min(1, line.t / need);
+    k.save = {
+      t: 0, eta: line.t, side: 0, will: part < 1 || !on ? "miss" : g.dice.next() < 0.5 + 0.4 * keep ? "hold" : "parry", met: false, down: 0.45, back: true,
+      from: { ...a.pos }, to: { x: mix(a.pos.x, home.x, part), z: mix(a.pos.z, home.z, part) },
+    };
+    a.reachY = line.y;
+    return;
+  }
 
+  const pace = (3.3 + 1.5 * k.skill.keep) * g.mind(k).keep;
+  if (b.curl) {
+    // It bends in from outside: perhaps he gets to it better a little further back.
+    const spare = (q: { t: number; z: number }, s: number) => clamp((q.t - 0.05) * pace, 0, 2.6) - len(q.z - a.pos.z, s);
+    for (let s = 0.6; s < (a.pos.x - gx) * k.dir - 0.3; s += 0.6) {
+      const q = crossing(a.pos.x + k.dir * (0.3 - s));
+      if (q && spare(q, s) > spare(at, back)) [at, back] = [q, s];
+    }
+  }
   let eta = Math.max(0.05, at.t), side = at.z >= a.pos.z ? 1 : -1;
-  const gap = Math.abs(at.z - a.pos.z), pace = (3.3 + 1.5 * k.skill.keep) * g.mind(k).keep;
+  const gap = len(at.z - a.pos.z, back);
   let move = clamp((eta - 0.05) * pace, 0, 2.6), wrong = false;
   if (shot.penalty) {
     // From eleven metres he has to choose a side before the ball is struck.
@@ -173,7 +200,7 @@ function goFor(g: Game, k: Body) {
   k.save = {
     t: 0, eta, side: stand ? 0 : side, will, met: false, down: stand ? (will === "hold" ? 0.45 : 0.2) : 0.95,
     from: { ...a.pos },
-    to: { x: clamp(a.pos.x, -L + 0.3, L - 0.3), z: stand ? at.z : will === "miss" ? a.pos.z + side * move : at.z - side * ARMS },
+    to: { x: clamp(a.pos.x - k.dir * back, -L + 0.3, L - 0.3), z: stand ? at.z : will === "miss" ? a.pos.z + side * move : at.z - side * ARMS },
   };
   a.contactIn = eta;
   a.reachY = at.y;
@@ -192,6 +219,10 @@ export function finishSave(g: Game, k: Body) {
   a.vel = s.side ? { x: 0, z: 0 } : { x: (x - a.pos.x) / TICK, z: (z - a.pos.z) / TICK };
   a.pos.x = x;
   a.pos.z = z;
+  if (s.back && s.eta - s.t < 0.5) {
+    s.back = false;
+    if (s.will !== "miss") Object.assign(a, { contactIn: s.eta - s.t, catching: s.eta - s.t + s.down });
+  }
   if (!s.met) {
     if ((b.pos.x - a.pos.x) * k.dir > 0.35 && s.t < s.eta + 0.06) return;
     s.met = true;

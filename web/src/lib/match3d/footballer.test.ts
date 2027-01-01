@@ -93,7 +93,7 @@ describe("footballers' movement", () => {
     expect(p95).toBeLessThan(0.7);
     expect(lowest).toBeGreaterThan(-0.01);
     expect(snaps / samples).toBeLessThan(0.00005);
-  }, 60_000);
+  });
 
   it("a match leaves its marks: sweat from running, and shirts that swing but stay on the body", () => {
     const { d, men, step } = match();
@@ -151,5 +151,5 @@ describe("footballers' movement", () => {
     expect(shot).toBe(true);
     // From the middle of the head to the middle of the ball is about 25 cm when they touch.
     for (const [k, v] of Object.entries(gaps)) expect(v.reduce((s, x) => s + x, 0) / v.length, k).toBeLessThan(k === "header" ? 0.6 : 0.45);
-  }, 60_000);
+  });
 });

@@ -80,7 +80,7 @@ describe("simulateMatch — determinism", () => {
   });
 });
 
-describe("simulateMatch — invariants over many matches", { timeout: 30_000 }, () => {
+describe("simulateMatch — invariants over many matches", () => {
   it("events are consistent with the score and the line-ups", () => {
     for (let seed = 0; seed < 300; seed++) {
       const home = userTeam(seed, 70), away = team(seed + 5000, 70);
@@ -135,7 +135,7 @@ describe("simulateMatch — invariants over many matches", { timeout: 30_000 }, 
 });
 
 // Deliberately heavy (2,000 simulations per test): allow for a busy machine.
-describe("simulateMatch — football sense (statistical, 2,000 matches each)", { timeout: 30_000 }, () => {
+describe("simulateMatch — football sense (statistical, 2,000 matches each)", () => {
   const N = 2000;
   const eq = (i: number, home: Partial<TeamSheet> = {}, away: Partial<TeamSheet> = {}, bonus = 0): MatchInput => ({
     seed: 50_000 + i, home: team(i * 2, 70, home), away: team(i * 2 + 1, 70, away), homeBonusPct: bonus,

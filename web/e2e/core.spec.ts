@@ -322,10 +322,10 @@ test.describe("Football Legends — core journeys", () => {
     await match.getByRole("button", { name: "Kick off" }).click({ timeout: 90_000 }); // the stadium is ready
     await state("ceremony");
     await state("restart");
-    await expect(match.getByText("Press B to pass and start")).toBeVisible();
-    // The kick-off waits for the user (for nine seconds of the match): B passes the ball.
+    await expect(match.getByText("Press S to pass and start")).toBeVisible();
+    // The kick-off waits for the user (for nine seconds of the match): S passes the ball.
     await expect(async () => {
-      await page.keyboard.press("b", { delay: 120 });
+      await page.keyboard.press("s", { delay: 120 });
       await expect(match).toHaveAttribute("data-state", "play", { timeout: 3_000 });
     }).toPass({ timeout: 60_000 });
 

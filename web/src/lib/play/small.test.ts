@@ -83,7 +83,7 @@ describe("the boards of a small pitch", () => {
   });
 });
 
-describe.each(SMALL)("a match of %s", { timeout: 40_000 }, (format: Format) => {
+describe.each(SMALL)("a match of %s", (format: Format) => {
   const { men, halfLength: L, halfWidth: W } = PITCHES[format], f = smaller(fixture(), format);
 
   it("is played from kick-off to full time without the ball ever going out", () => {

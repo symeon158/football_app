@@ -3,7 +3,7 @@ import { expect, it } from "vitest";
 import { FORMATS } from "../match3d/pitch";
 import { kickabout } from "./kickabout";
 
-it("a match to look at goes on by itself: goals are celebrated, but not shown again", { timeout: 30_000 }, () => {
+it("a match to look at goes on by itself: goals are celebrated, but not shown again", () => {
   for (const format of FORMATS) {
     const { game, step } = kickabout("Home", "Visitors", format), { halfLength: L } = game.pitch;
     let replay = 0, longest = 0, wide = 0, n = 0;

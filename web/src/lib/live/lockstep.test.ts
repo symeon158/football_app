@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Side, Slot } from "../match3d/director";
 import { TICK } from "../play/ball";
-import { A, B, IDLE, pack, SPRINT, Tape, X } from "../play/controls";
+import { IDLE, pack, SPRINT, Tape } from "../play/controls";
+import { fidget, random } from "../play/fidget";
 import { PACE } from "../play/game";
 import { gameOf, replay, type Fixture } from "../play/record";
 import { smaller } from "../play/small";
@@ -12,11 +13,6 @@ import { delayFor, fingerprint, Lockstep } from "./lockstep";
 const SLOTS: Slot[] = [[50, 6], [15, 28], [37, 24], [63, 24], [85, 28], [30, 50], [50, 46], [70, 50], [18, 76], [50, 84], [82, 76]].map(([x, y]) => ({ x, y }));
 const team = (name: string, r = 74): PlayTeam => ({ name, slots: SLOTS, cards: SLOTS.map((_, i) => ({ name: `${name} ${i + 1}`, overall: r, pace: r, shooting: r, passing: r, dribbling: r, defending: r, physicality: r })) });
 const fixture: Fixture = { play: 1, two: true, seed: 11, level: "normal", minutes: 1, home: team("Home"), away: team("Away") };
-
-function random(seed: number) {
-  let a = seed * 7919 + 1;
-  return () => (a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-}
 
 /**
  * `ms` one way, up to `jitter` more, and this part of all packets never arrives. `pictures`: per second, on each device.
@@ -28,11 +24,11 @@ type Net = { ms: number; jitter?: number; loss?: number; pictures?: [number, num
 function connect({ ms, jitter = 0, loss = 0, pictures = [60, 60], clock = 0, seconds = 400, cheat = 0, cut, every = 16, hangs }: Net) {
   const dice = random(5), mail: { at: number; to: number; text: string }[] = [];
   const devices = (["home", "away"] as Side[]).map((side, i) => {
-    const hands = random(i + 40);
-    let code = IDLE;
+    const hands = fidget(i + 40, 0);
+    let steps = 0;
     return {
       sync: new Lockstep(side, delayFor(2 * ms + jitter)), game: gameOf(fixture), rest: 0, next: hangs && i ? 3500 : 0, sent: 0, waited: 0, longest: 0, delays: [] as number[], sizes: [] as number[],
-      read: () => (hands() < 0.08 ? (code = pack(hands() * 2 - 1, hands() * 2 - 1, [0, 0, SPRINT, A, B, B, X][Math.floor(hands() * 7)])) : code),
+      read: () => hands(steps++),
     };
   });
   devices.forEach((d) => d.game.start());
@@ -78,7 +74,7 @@ function connect({ ms, jitter = 0, loss = 0, pictures = [60, 60], clock = 0, sec
 }
 const result = (g: ReturnType<typeof gameOf>) => JSON.stringify([g.tick, g.state, g.score, g.goals, g.stats, g.ball.pos, g.agents.map((x) => x.pos)]);
 
-describe("two devices in one match", { timeout: 60_000 }, () => {
+describe("two devices in one match", () => {
   it.each([
     ["next to each other", { ms: 2 }, 60],
     ["in the same country", { ms: 20, jitter: 10, loss: 0.01 }, 100],
@@ -108,7 +104,7 @@ describe("two devices in one match", { timeout: 60_000 }, () => {
     expect(fingerprint(again)).toBe(saw[0]);
     expect(again.score).toEqual(a.game.score);
     const better = new Tape(), pressed = home.player();
-    for (let t = 0; t < home.ticks; t++) better.record(t, t > 1000 && t < 1030 ? pack(1, 0, SPRINT) : pressed(t));
+    for (let t = 0; t < home.ticks; t++) better.record(t, t > 1000 && t < 1300 ? pack(1, 0, SPRINT) : pressed(t));
     expect(fingerprint(replay(stored, better, true, away))).not.toBe(saw[0]);
   });
 

@@ -5,7 +5,6 @@
  */
 import type { Side, Vec } from "../match3d/director";
 import { arrival, rolling } from "./ball";
-import { B } from "./controls";
 import type { Game, RestartKind } from "./game";
 import { guard } from "./keeper";
 import { clamp, cos, dist, len, mix, sin, unit } from "./maths";
@@ -72,22 +71,51 @@ function meet(g: Game, m: Body, high: boolean) {
   return { at, t };
 }
 
+/** How fast a ball played into space still rolls where he runs onto it. */
+const SOFT = 5.5;
+
+/**
+ * A ball into the space in front of him: as far ahead as he still gets to it before anybody else
+ * (their goalkeeper comes out for it, too). `t`: when the ball is there; `speed`: along the grass.
+ */
+export function space(g: Game, m: Body, high: boolean) {
+  const { L, W } = g, b = g.ball.pos, foes = [...g.outfield(other(m.side)), g.keeper(other(m.side))], v = g.lead(m), late = g.late(m, v), edge = g.pitch.cage ? 2.5 : 5;
+  let best = { at: m.a.pos, t: 0.7, speed: 12 }, bs = -Infinity;
+  for (const part of [1, 0.75, 0.5]) {
+    let t = 0.8, at = m.a.pos, speed = 12;
+    for (let i = 0; i < 6; i++) {
+      const on = Math.max(0, Math.min(t, 2.6) - late) * part; // (he has to get going first)
+      at = { x: clamp(m.a.pos.x + v.x * on, -L + edge, L - edge), z: clamp(m.a.pos.z + v.z * on, -W + 2, W - 2) };
+      const d = dist(b, at);
+      if (high) t = 0.85 + d / 34;
+      else ({ speed, time: t } = rolling(d, SOFT));
+    }
+    let spare = 9;
+    for (const o of foes) spare = Math.min(spare, g.timeTo(o, at) + 0.1 + 0.6 * g.mind(o).react - t);
+    const s = clamp(spare, -1, 0.5) + 0.4 * part;
+    if (s > bs) [bs, best] = [s, { at, t, speed }];
+  }
+  return best;
+}
+
 /**
  * The team-mate a pass in this direction is meant for. The direction counts most, then a free man
- * at a sensible distance (`far`: how far the user has charged it).
+ * at a sensible distance (`far`: how far the user has charged it). `into`: the one who can best run
+ * onto a ball in front of him.
  */
-export function choosePass(g: Game, from: Body, dir: Vec, high: boolean, far?: number): { to: Body } | null {
+export function choosePass(g: Game, from: Body, dir: Vec, high: boolean, far?: number, into = false): { to: Body } | null {
   const line = g.offsideAt(from.side), b = g.ball.pos, marked = g.handOf(from)?.mate;
   let best: Body | null = null, bs = Infinity;
   for (const m of g.bodies) {
-    if (m.side !== from.side || m === from || m.out || m.a.fall > 0) continue;
-    const on = high ? 0.9 : 0.45, v = g.onward(m), x = m.a.pos.x + v.x * on - b.x, z = m.a.pos.z + v.z * on - b.z, d = len(x, z);
-    if (d < 2.5 || d > (high ? 54 : 38)) continue;
+    if (m.side !== from.side || m === from || m.out || m.a.fall > 0 || (into && m.a.isKeeper)) continue;
+    const on = high ? 0.9 : into ? 0.7 : 0.45, v = into ? g.lead(m) : g.onward(m), x = m.a.pos.x + v.x * on - b.x, z = m.a.pos.z + v.z * on - b.z, d = len(x, z);
+    if (d < 2.5 || d > (high ? 54 : into ? 42 : 38)) continue;
     const c = (x * dir.x + z * dir.z) / d;
     if (c < 0.42) continue; // more than 65° off
-    const { at, t } = meet(g, m, high);
+    const { at, t } = into ? space(g, m, high) : meet(g, m, high);
     let s = (1 - c) * 9 + (1 - safety(g, from.side, at, t, high)) * 0.9;
-    s += far !== undefined ? Math.abs(d - far) / 12 : high ? Math.abs(d - 26 * g.k) / 30 : d / 26 + (d < 5 ? 0.3 : 0);
+    s += far !== undefined ? Math.abs(d - far) / 12 : high ? Math.abs(d - 26 * g.k) / 30 : into ? Math.abs(d - 16 * g.k) / 30 : d / 26 + (d < 5 ? 0.3 : 0);
+    if (into) s += (g.offside(m, line) ? 1.4 : 0) - 0.5 * clamp(((at.x - b.x) * m.dir) / (15 * g.k), -1, 1);
     if (m.a.isKeeper) s += 1.2;
     if (g.offside(m, line)) s += 1.6; // only when he is clearly the one that is meant
     if (m.i === marked) s -= 0.2; // the marked man stays the marked man unless another is clearly better
@@ -96,15 +124,15 @@ export function choosePass(g: Game, from: Body, dir: Vec, high: boolean, far?: n
   return best && { to: best };
 }
 
-/** From out wide near the goal line: the team-mate in front of goal a cross is meant for. */
-export function attackerFor(g: Game, from: Body): Body | null {
+/** From out wide near the goal line: the team-mate in front of goal a cross is meant for (`only`: this one, if he waits there). */
+export function attackerFor(g: Game, from: Body, only: Body | null = null): Body | null {
   const d = from.dir;
   if (g.pitch.cage || from.a.pos.x * d < 27 || Math.abs(from.a.pos.z) < 12.5) return null;
   const line = g.offsideAt(from.side);
   let best: Body | null = null, bs = -Infinity;
   for (const m of g.outfield(from.side)) {
     const u = m.a.pos.x * d, z = Math.abs(m.a.pos.z);
-    if (m === from || m.a.fall > 0 || u < 34 || z > 13 || g.offside(m, line)) continue;
+    if (m === from || (only && m !== only) || m.a.fall > 0 || u < 34 || z > 13 || g.offside(m, line)) continue;
     const foe = g.nearest(g.outfield(other(from.side)), m.a.pos);
     const s = 0.3 * Math.min(4, foe ? dist(foe.a.pos, m.a.pos) : 4) + 0.6 * m.skill.strength - 0.05 * Math.abs(u - 44) - 0.04 * z;
     if (s > bs) [bs, best] = [s, m];
@@ -162,13 +190,16 @@ function attack(g: Game, side: Side, at: Vec) {
       pace = g.topSpeed(p) * 0.92;
     } else {
       // Full-backs join in once the ball is in the other half.
-      const line = clamp(p.line + (flank && p.line < 0.3 && u > -4 * k - push * 2 ? 0.36 + push * 0.04 : 0), 0, 1);
-      const x = mix(back, top, line), z = clamp(p.a.base.z * 1.12 + at.z * 0.2, -W + 2, W - 2);
-      const run = p.line > 0.45 && u > -20 * k && g.ball.owner !== null && (g.now * 0.23 + p.i * 0.381966) % 1 < (p.line > 0.62 ? 0.7 : 0.3) * (1 + push * 0.07);
+      const row = clamp(p.line + (flank && p.line < 0.3 && u > -4 * k - push * 2 ? 0.36 + push * 0.04 : 0), 0, 1);
+      const x = mix(back, top, row), z = clamp(p.a.base.z * 1.12 + at.z * 0.2, -W + 2, W - 2);
+      const sent = g.now < p.dash;
+      const run = sent || (p.line > 0.45 && u > -20 * k && g.ball.owner !== null && (g.now * 0.23 + p.i * 0.381966) % 1 < (p.line > 0.62 ? 0.7 : 0.3) * (1 + push * 0.07));
       if (run) {
-        to = { x: Math.min(L - 8 * k, Math.max(last, u) + 8 * k) * d, z: z * 0.72 };
+        // (Who is sent runs on from wherever he is.)
+        const here = p.a.pos.x * d;
+        to = { x: Math.min(L - 8 * k, Math.max(last, u, sent ? here : -L) + 8 * k) * d, z: sent ? p.a.pos.z * 0.9 : z * 0.72 };
         pace = g.topSpeed(p);
-        p.away = to.x * d > line;
+        p.away = to.x * d > Math.max(0, here);
       } else {
         const near = len(x * d - at.x, z - at.z) < 30;
         let bs = -Infinity;
@@ -244,10 +275,11 @@ function defend(g: Game, side: Side, at: Vec) {
   const free = order.filter((p) => !users.includes(p));
   // The user's own man does the pressing if he is near enough; after a while a team-mate helps him.
   // (Who plays one man leaves it to the others until he goes in himself.)
-  const goes = hands.map((h, i) => dist(users[i].a.pos, at) < Math.max(7, 11 * k) && (h.pro ? (h.keys & B) !== 0 : g.now - h.lost < g.help)), his = goes.includes(true);
-  const hard = g.pros(side).some((h) => g.now < h.urge);
+  const goes = hands.map((h, i) => dist(users[i].a.pos, at) < Math.max(7, 11 * k) && (h.pro ? g.jockey(h) : g.now - h.lost < g.help)), his = goes.includes(true);
+  // A user wants somebody else to go in, too.
+  const hard = g.users.some((h) => h.side === side && g.now < h.urge);
   g.presser[side] = free[0]?.i ?? -1; // (the job does not hop from one man to the next)
-  if (free[0]) free[0].job = !his ? "press" : few ? null : "cover";
+  if (free[0]) free[0].job = !his || hard ? "press" : few ? null : "cover";
   if (free[1] && !his && !few) free[1].job = hard ? "press" : "cover";
   users.forEach((p, i) => {
     if (!p.a.isKeeper) p.job = goes[i] ? "cover" : null;

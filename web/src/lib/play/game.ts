@@ -19,9 +19,9 @@ import {
 import { PITCHES, type Format, type Pitch } from "../match3d/pitch";
 import type { Pointer, Stage, Touch } from "../match3d/stage";
 import { arrival, flight, flightTo, predict, roll, rolling, soon, TICK, type Point } from "./ball";
-import { attackerFor, carry, choosePass, plan, press, restartBy } from "./brain";
-import { A, B, IDLE, SPRINT, X } from "./controls";
-import { Hands } from "./hands";
+import { attackerFor, carry, choosePass, plan, press, restartBy, space } from "./brain";
+import { A, B, DOWN, IDLE, LEFT, RIGHT, SPRINT, UP, X, Y, type Tap } from "./controls";
+import { Hands, type Order } from "./hands";
 import { finishSave, keepGoal, readCross, readTime } from "./keeper";
 import { beyond, cardFor, EXTRA, FREE_FROM, LAWS, MOST_GOALS, offsideLine, type Booking, type Card, type Laws } from "./laws";
 import { ahead, clamp, Dice, dist, facingOf, len, mix, PI, unit, wrap } from "./maths";
@@ -29,8 +29,10 @@ import { MATES, MINDS, noDeeds, other, skillOf, type Body, type Deeds, type Leve
 
 /** A ball this close to his foot is his (metres); this close the foot gets to it in his stride, and this close when he stretches for it. */
 const REACH = 0.62, TOUCH = 0.46, STRETCH = 0.6;
-/** The user's tackle: from this far away he still gets to the ball with one long step (metres from his foot). */
-const LUNGE = 1.2;
+/** The user's tackle: from this far away he still gets to the ball with one long step, or by throwing himself into it (metres from his foot). */
+const LUNGE = 1.2, LEAP = 1.9;
+/** Sprinting this close to the man on the ball the user's man goes for him by himself; with the stick at rest already from this far away (metres). */
+const CLOSE = 4.5, NEAR = 25;
 /** Nobody gets a foot to the ball in no time: a touch that was not planned takes this long (seconds). */
 const QUICK = 0.067;
 /** At the strike the ball lies this far in front of the kicker, and this far to the side of his kicking foot (metres). */
@@ -43,10 +45,21 @@ const MOVES: Record<SkillMove, { time: number; grip: number }> = {
 };
 /** The slide itself (seconds of TACKLE_TIME); the rest is getting up. */
 const SLIDE = 0.65;
-/** Holding the button this long gives a full-power shot / the longest pass; shorter than TAP is a pass along the ground. */
+/** Holding the button this long gives a full-power shot / the longest pass; shorter than TAP the nearest man in that direction will do. */
 const FULL = 0.8, TAP = 0.22;
 /** From the start of the swing to the contact (seconds): the leg has to go back before it comes through. */
-const SWING = { pass: 0.18, chip: 0.25, shot: 0.3, penalty: 0.66, header: 0.36, volley: 0.22, keeper: 0.42, punt: 0.36 } as const;
+const SWING = { pass: 0.18, chip: 0.25, shot: 0.3, penalty: 0.66, header: 0.36, volley: 0.22, keeper: 0.42, punt: 0.36, finesse: 0.3, power: 0.52 } as const;
+/** A pass asked for with a finger on the man waits this long for a second tap (then it goes over everybody's head); and so long the leg goes back for a shot that never comes. */
+const TAPPED = 0.26, FEINT = 0.24;
+/** What kind of pass a button asks for: into the space in front of the man, through the air, struck hard; and how far (held longer: further). `k`: the scale of the pitch. */
+const passFor = (key: number, t: number, flick: number, k: number) => {
+  const high = flick === UP || flick === LEFT;
+  return { into: key === Y, high, firm: flick === LEFT || flick === RIGHT, far: t > TAP ? ((high ? 14 : 10) + ((Math.min(t, FULL) - TAP) / (FULL - TAP)) * 27) * k : undefined };
+};
+/** How a ball is played to a team-mate: into the space in front of him, hard, and then the passer runs on. */
+type PassWay = { into?: boolean; firm?: boolean; go?: boolean; windup?: number; kind?: KickKind };
+/** UP over the goalkeeper, DOWN round him with the inside of the foot, RIGHT as hard as he can. */
+type ShotWay = { style?: number; windup?: number; kind?: KickKind };
 /** A goal is shown again: from this long before it, at this part of normal speed. */
 const REPLAY = { before: 3.4, after: 0.5, speed: 0.45 };
 
@@ -153,7 +166,7 @@ export class Game implements Stage {
   path: Point[] = [];
   first: Record<Side, { i: number; at: Point } | null> = { home: null, away: null };
   /** The shot on its way to goal: whose, and when the goalkeeper has read it. */
-  shot: { by: number; penalty: boolean; read: number } | null = null;
+  shot: { by: number; penalty: boolean; read: number; over: boolean } | null = null;
   /** Last player to touch the ball, and when he struck it. */
   last = 0;
   private struck = 0;
@@ -165,12 +178,14 @@ export class Game implements Stage {
   /** A kick on its way: who, when the foot meets the ball, and where he stands then (measured from the ball). */
   private swing: { by: number; at: number; go: () => void; x: number; z: number; way: number } | null = null;
   /** A leg that has gone in for the ball at an opponent's feet: whose, against whom, and when it is there. */
-  private jab: { by: number; on: number; at: number } | null = null;
+  private jab: { by: number; on: number; at: number; hard: boolean } | null = null;
   /** The high ball that is coming down: who goes up for it (−1 = nobody yet). */
   private leaper = -1;
   /** The touch shown in the replay of a goal. */
   private filmTouch: Touch | null = null;
   private meetAt = Infinity;
+  /** A ball into the space in front of him: when he is to run onto it. */
+  private onto = 0;
   /** The defender who is dealing with the man on the ball, for each side (−1 when none). */
   readonly presser: Record<Side, number> = { home: -1, away: -1 };
   /** A penalty against a user: the corner he sends his goalkeeper to (−1, 1 along z; 0 = waits; null = the goalkeeper decides). */
@@ -192,7 +207,9 @@ export class Game implements Stage {
   readonly G: number;
   readonly k: number;
   /** From further away nobody scores: there A is a long ball forward. */
-  private readonly range: number;
+  readonly range: number;
+  /** … and at a free kick. */
+  readonly freeRange: number;
   /** The outfield players of each side who are on the pitch. */
   private men: Record<Side, Body[]> = { home: [], away: [] };
   private readonly film: Float32Array;
@@ -211,6 +228,7 @@ export class Game implements Stage {
     this.G = pitch.goalHalf;
     this.k = pitch.scale;
     this.range = Math.min(38, 1.1 * this.L);
+    this.freeRange = Math.min(32, 0.95 * this.L);
     this.dice = new Dice(o.seed);
     this.half0 = o.half;
     this.crew = (o.crew ?? []).map((i) => new Hands("home", i, true));
@@ -231,7 +249,7 @@ export class Game implements Stage {
     const team = (side: Side, t: PlayTeam) => t.cards.slice(0, n).map((c, i): Body => ({
       i: (side === "home" ? 0 : n) + i, side, dir: side === "home" ? 1 : -1, skill: skillOf(c), foot: c.foot ? (c.foot === "left" ? 1 : -1) : i % 4 === 3 ? 1 : -1, onlyFoot: c.foot ? 0.24 : 0.1,
       a: agent(side, i, c.name, basePosition(t.slots[i], side, pitch), c), line: clamp((t.slots[i].y - 20) / 62, 0, 1),
-      energy: 1, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 }, spot: { x: 0, z: 0 }, pace: 0, watch: false, job: null, from: -1, touchAt: 0, trap: null, quick: false, duelAt: 0, skillAt: 0, knock: 0, slowTill: 0,
+      energy: 1, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 }, spot: { x: 0, z: 0 }, pace: 0, watch: false, job: null, dash: 0, from: -1, touchAt: 0, trap: null, quick: false, duelAt: 0, skillAt: 0, knock: 0, slowTill: 0,
       thinkAt: 0, heading: { x: side === "home" ? 1 : -1, z: 0 }, waited: 0, goTill: 0, slide: null, save: null, away: false, card: null, out: false, did: noDeeds(),
     }));
     this.bodies = [...team("home", o.home), ...team("away", o.away)];
@@ -636,7 +654,11 @@ export class Game implements Stage {
       // The receiver of a pass runs to where he can meet it (a cross is met in the air: see `cross`).
       const r = this.bodies[this.receiver], at = this.earliest(r, 1.3);
       if (!at || (at.t > 2.6 && this.first[r.side]?.i !== r.i)) this.receiver = -1;
-      else if (!this.aerial) this.meetAt = this.now + at.t;
+      else if (!this.aerial) {
+        // Played into the space in front of him he runs on, as far as he can without somebody else getting there first.
+        const until = Math.min(this.onto - this.now, (this.first[other(r.side)]?.at.t ?? 9) - 0.25), on = until > at.t ? this.path.find((q) => q.t >= until) : undefined;
+        this.meetAt = this.now + (on && on.y < 1.3 && Math.abs(on.x) < this.L && Math.abs(on.z) < this.W && this.timeTo(r, on) < on.t + 0.1 ? on.t : at.t);
+      }
     }
     for (const h of this.users) this.followPlay(h);
     plan(this);
@@ -656,7 +678,7 @@ export class Game implements Stage {
     if (!best || best === me) return;
     const at = b.owner !== null ? this.agents[b.owner].pos : (first?.at ?? b.pos);
     if (me.a.isKeeper) return this.control(h, best);
-    if (me.a.tackle > 0 || (h.keys & (A | B)) !== 0) return;
+    if (me.a.tackle > 0 || (h.keys & (A | X)) !== 0 || this.now < h.mark) return;
     const gain = this.timeTo(me, at) - this.timeTo(best, at), since = this.now - h.switched, loose = b.owner === null && this.receiver < 0;
     if (b.owner !== null && this.now - h.lost < 0.2 ? gain > 0.4 : h.used && h.pointing() ? since > 2 && gain > 1.4 && dist(me.a.pos, at) > 15 * this.k : since > 1.2 && gain > (loose ? 0.5 : 1)) this.control(h, best);
   }
@@ -694,35 +716,23 @@ export class Game implements Stage {
       h.mate = -1;
       return;
     }
-    const me = this.bodies[h.me], b = this.ball, { pressed, released } = h;
+    const me = this.bodies[h.me], b = this.ball, { pressed } = h;
     const dir = h.pointing();
     const mine = b.owner === h.me;
     const ours = mine || (b.owner === null && (this.receiver === h.me || (this.receiver < 0 && this.possession === h.side && this.first[h.side]?.i === h.me)));
+    // (The stick leads him away from the ball.)
+    const away = dir !== null && dir.x * (b.pos.x - me.a.pos.x) + dir.z * (b.pos.z - me.a.pos.z) <= 0.3 * dist(b.pos, me.a.pos);
     if (!ours) h.charge = null;
-    h.mate = mine && !this.swing ? (choosePass(this, me, dir ?? ahead(me.a.facing), h.charge?.key === B && h.charge.t > TAP)?.to.i ?? -1) : -1;
+    h.mate = mine && !this.swing ? (this.meantBy(h, me, dir ?? ahead(me.a.facing))?.i ?? -1) : -1;
 
     if (ours) {
-      const key = pressed & A ? A : pressed & B ? B : 0;
-      if (key) h.charge = { key, t: 0 };
-      const c = h.charge;
-      if (c) {
-        c.t += TICK;
-        if (released & c.key || c.t >= FULL + 0.1) {
-          h.charge = null;
-          if (mine) this.play(h, me, c.key, c.t);
-          else h.queued = { key: c.key, t: c.t, till: this.now + 1.5 }; // as soon as the ball arrives
-        }
-      }
+      const o = this.order(h);
+      if (o?.key === Y && o.flick === DOWN) this.sendForward(h, me);
+      else if (o && mine) this.play(h, me, o);
+      else if (o) h.queued = { ...o, till: this.now + 1.5 }; // as soon as the ball arrives
       if (pressed & X && mine && !b.held) this.trick(me, this.moveFor(h, me));
-    } else if (this.possession === h.foe) {
-      if (h.keys & B) this.lunge(me);
-      if (pressed & A) this.slideIn(me, dir);
-      if (pressed & X && h.pro) h.urge = this.now + 3;
-      else if (pressed & X) {
-        const next = this.defender(h.side, h.me);
-        if (next) this.control(h, next, true);
-      }
-    } else if (h.pro && pressed & (A | B)) h.call = { ahead: (pressed & A) !== 0, till: this.now + 1.6 };
+    } else if (this.possession === h.foe) this.winBack(h, me, dir, away);
+    else if (h.pro && (pressed & (A | B | Y) || h.tap)) h.call = { ahead: (pressed & (A | Y)) !== 0 || h.tap?.who === -1 || Boolean(h.tap?.ahead), till: this.now + 1.6 };
     if (h.call && this.now > h.call.till) h.missed = this.now;
     if (h.call && (ours || this.possession !== h.side || this.now > h.call.till)) h.call = null;
 
@@ -730,7 +740,7 @@ export class Game implements Stage {
     if (!dir) h.carried = null;
     if (!dir || b.held || (this.receiver === h.me && b.owner === null && this.meant(h, me, dir))) return;
     // Tackling he goes for the ball by himself too, as long as the stick does not lead him away from it.
-    if (this.jockey(h) && dir.x * (b.pos.x - me.a.pos.x) + dir.z * (b.pos.z - me.a.pos.z) > 0.3 * dist(b.pos, me.a.pos)) return;
+    if (this.jockey(h) && !away) return;
     // A key still held for the last man does not send the new one the wrong way: for a moment he does what he was doing.
     const c = h.carried;
     if (c && !ours && this.now - h.switched < 0.35 && dir.x * c.x + dir.z * c.z > 0.9) return;
@@ -748,13 +758,97 @@ export class Game implements Stage {
     return (c !== null && dir.x * c.x + dir.z * c.z > 0.9) || dir.x * to.x + dir.z * to.z > 0.4;
   }
 
-  /** A tackle on his feet: one long step to the ball, and the leg goes in. */
-  private lunge(me: Body) {
+  /**
+   * What the user wants done with the ball: said when a button is let go (or has been held long
+   * enough), or with a finger on the pitch.
+   */
+  private order(h: Hands): Order | null {
+    const { pressed, released, flick, tap, swipe, sweep } = h;
+    if (swipe) return { key: A, t: swipe.power * FULL, flick, aim: swipe.aim };
+    if (sweep) return flick ? null : { key: A, t: FULL / 2, flick: 0, way: sweep }; // (meant as a slide: too late)
+    const to = tap && tap.who >= 0 && tap.who !== h.me ? this.bodies[tap.who] : null;
+    if (tap && to?.side === h.side && !to.out) {
+      if (tap.twice && this.swing?.by === h.me) this.swing = null; // (the first tap's pass has not gone yet)
+      return { key: tap.ahead ? Y : B, t: 0, flick: tap.twice ? UP : 0, who: to.i };
+    }
+    const key = pressed & A ? A : pressed & B ? B : pressed & Y ? Y : 0, was = h.charge;
+    if (key) h.charge = { key, t: 0 };
+    if (key === B && was?.key === A) {
+      // About to shoot, and now the pass: he only pretends.
+      h.charge = null;
+      return { key: A, t: 0, flick: LEFT };
+    }
+    const c = h.charge;
+    if (!c) return null;
+    c.t += TICK;
+    if (!(released & c.key) && c.t < FULL + 0.1) return null;
+    h.charge = null;
+    return { key: c.key, t: c.t, flick };
+  }
+
+  /** The team-mate the ball would go to if the button were let go now. */
+  private meantBy(h: Hands, from: Body, way: Vec): Body | null {
+    const c = h.charge, { high, far, into } = passFor(c?.key ?? B, c?.t ?? 0, h.flick, this.k);
+    return choosePass(this, from, way, high, far, into)?.to ?? null;
+  }
+
+  /** "Go!": a team-mate in the direction of the stick (at rest: the two who are furthest forward) runs in behind the defence. */
+  private sendForward(h: Hands, me: Body) {
+    const dir = h.pointing(), { pos } = me.a;
+    const mark = (p: Body) => {
+      const u = unit(p.a.pos.x - pos.x, p.a.pos.z - pos.z);
+      return 1.5 * p.line - dist(p.a.pos, pos) / 60 + (dir ? 3 * (u.x * dir.x + u.z * dir.z) : 0);
+    };
+    const men = this.outfield(h.side).filter((p) => p !== me && p.a.fall <= 0 && !this.byHand(p)).sort((p, q) => mark(q) - mark(p) || p.i - q.i);
+    for (const p of men.slice(0, dir ? 1 : 2)) p.dash = this.now + 2.6;
+  }
+
+  /** Without the ball: tackles, another player, and help from a team-mate or the goalkeeper. */
+  private winBack(h: Hands, me: Body, dir: Vec | null, away: boolean) {
+    const { pressed, tap } = h, slide = h.flick === DOWN ? h.sweep : null;
+    if (pressed & X) {
+      h.struck = this.now;
+      if (h.flick) this.lunge(me, true);
+      h.mark = Math.max(h.mark, this.now + 0.4); // (a moment too early is early enough)
+    }
+    if (tap) this.pointAt(h, tap);
+    if (pressed & A || slide) this.slideIn(me, slide ?? dir);
+    if (pressed & B && !h.pro) {
+      const next = this.defender(h.side, h.me);
+      if (next) this.control(h, next, true);
+    }
+    // (Who plays one man has nobody to switch to: for him that is "go in hard!", too.)
+    if (pressed & Y || (h.pro && pressed & B)) h.urge = this.now + (h.pro ? 3 : 1.2);
+    else if (h.keys & Y) h.urge = Math.max(h.urge, this.now + 0.3);
+    if (h.released & Y && h.flick === DOWN) h.rush = this.now + 1.8;
+    if (h.keys & X || (this.jockey(h) && !away)) this.lunge(me);
+  }
+
+  /** … with a finger: on the man with the ball "go for him", on a team-mate "him!", on the goalkeeper "come out!", and twice anywhere "two of you!". */
+  private pointAt(h: Hands, { who, twice }: Tap) {
+    const p = who < 0 ? null : this.bodies[who];
+    if (twice) h.urge = this.now + 3;
+    if (!p || p.out) return;
+    if (p.side === h.foe) h.mark = this.now + 2.5;
+    else if (p.a.isKeeper) h.rush = this.now + 1.8;
+    else this.control(h, p, true);
+  }
+
+  /**
+   * A tackle on his feet: one long step to the ball, and the leg goes in. `hard`: he throws himself
+   * into it, from further away; when that goes wrong he is out of it for a while, and it may be a foul.
+   */
+  private lunge(me: Body, hard = false) {
     const b = this.ball, a = me.a;
     if (b.owner === null || b.held || this.jab || this.swing?.by === me.i || this.bodies[b.owner].side === me.side || this.now < me.duelAt || a.fall > 0 || a.tackle > 0) return;
     const gap = this.gap(me);
-    if (gap > LUNGE) return;
-    this.goIn(me, b.owner, clamp((gap - 0.35) / 6, QUICK, 0.16));
+    if (gap > (hard ? LEAP : LUNGE)) return;
+    const t = clamp((gap - 0.35) / (hard ? 7 : 6), QUICK, hard ? 0.22 : 0.16);
+    if (hard) {
+      const q = soon(b, t), d = dist(q, a.pos), v = clamp((d - 0.55) / t, len(a.vel.x, a.vel.z), 8.5), u = unit(q.x - a.pos.x, q.z - a.pos.z);
+      a.vel = { x: u.x * v, z: u.z * v };
+    }
+    this.goIn(me, b.owner, t, hard);
   }
 
   /** The velocity the stick asks for. */
@@ -766,35 +860,68 @@ export class Game implements Stage {
     return { x: dir.x * v, z: dir.z * v };
   }
 
-  /** The user is after the ball at an opponent's feet (B). */
-  private jockey(h: Hands) {
-    return this.possession === h.foe && (h.keys & B) !== 0;
+  /** The user is after the ball at an opponent's feet: with the tackle button, with a finger on him, or sprinting when he is close to him (or has let go of the stick). */
+  jockey(h: Hands) {
+    if (this.possession !== h.foe) return false;
+    if (h.keys & X || this.now < h.mark) return true;
+    const b = this.ball;
+    return (h.keys & SPRINT) !== 0 && b.owner !== null && !b.held && dist(this.bodies[h.me].a.pos, b.pos) < (h.pointing() ? CLOSE : NEAR);
   }
 
-  /** The button's meaning with the ball at his feet: A shoots, B passes (held longer: further, and through the air). */
-  private play(h: Hands, me: Body, key: number, t: number) {
-    const dir = h.pointing();
-    if (this.ball.held) return this.fromTheHands(me, key === A || t > TAP, dir ?? { x: me.dir, z: 0 });
+  /** The ball is at his feet (or in his hands): he does what the user wants. */
+  private play(h: Hands, me: Body, o: Order) {
+    const { key, t, flick } = o, dir = o.way ?? h.pointing(), man = o.who === undefined ? null : this.bodies[o.who];
+    if (this.ball.held) return this.fromTheHands(me, key === A || flick === UP, dir ?? { x: me.dir, z: 0 }, man);
     if (key === A) {
-      const far = dist(me.a.pos, { x: me.dir * this.L, z: 0 });
-      if (far > this.range) return this.clear(me, dir); // nobody scores from there: a long ball forward
-      const z = h.stick.z;
-      return this.shoot(me, clamp(t / FULL, 0.15, 1), Math.abs(z) > 0.25 ? clamp(z * 1.2, -1, 1) : null);
+      if (flick === LEFT) return this.feint(me);
+      // Nobody scores from that far away: a long ball forward.
+      if (o.way || dist(me.a.pos, { x: me.dir * this.L, z: 0 }) > this.range) return this.clear(me, dir);
+      return this.shoot(me, clamp(t / FULL, 0.15, 1), this.aimOf(h, o), { style: flick });
     }
-    const high = t > TAP, way = dir ?? ahead(me.a.facing);
-    const into = high ? attackerFor(this, me) : null; // out wide near the goal: a cross
-    if (into) return this.cross(me, into);
-    const to = choosePass(this, me, way, high, high ? (12 + ((t - TAP) / (FULL - TAP)) * 26) * this.k : undefined);
-    if (to) this.pass(me, to.to, high);
+    const way = dir ?? ahead(me.a.facing), { into, high, firm, far } = passFor(key, t, flick, this.k);
+    // Out wide near the goal: a cross, high or hard.
+    const box = !into && (high || firm) ? attackerFor(this, me, man) : null;
+    if (box && flick === UP) return this.cross(me, box);
+    const to = box ?? man ?? choosePass(this, me, way, high, far, into)?.to;
+    if (to) this.pass(me, to, high, { into, firm, go: flick === DOWN, windup: man && !high ? TAPPED : undefined });
     else this.kickAway(me, way, (high ? 24 : 14) * this.k, high);
+  }
+
+  /** Where between the posts (−1 … 1 along z): drawn with a finger, or the way the stick points; null = where the goalkeeper is not. */
+  private aimOf(h: Hands, o?: Order) {
+    const { z } = h.stick;
+    return o?.aim ?? (Math.abs(z) > 0.25 ? clamp(z * 1.2, -1, 1) : null);
+  }
+
+  /** He draws his leg back and does not shoot: whoever is near throws himself into the way of nothing. */
+  private feint(me: Body) {
+    if (this.now < me.skillAt) return;
+    this.begin(me, "shot", { x: me.dir * this.L, z: 0 }, FEINT, () => {
+      Object.assign(me.a, { kick: 0, aim: null });
+      me.touchAt = this.now + QUICK; // and off he goes, another way
+      me.quick = true;
+      for (const foe of [...this.outfield(other(me.side)), this.keeper(other(me.side))]) if (dist(foe.a.pos, me.a.pos) < (foe.a.isKeeper ? 7 : 3.4)) this.fool(me, foe);
+    });
+    if (this.swing?.by !== me.i) return;
+    // (The swing that is shown would reach the ball a little later.)
+    me.a.contactIn = this.swing.at - this.now + 0.12;
+    me.a.kick = me.a.contactIn + KICK_TIME;
+    me.skillAt = this.now + 1.7 - 0.5 * me.skill.touch;
+  }
+
+  /** An opponent falls for a trick, or he does not. */
+  private fool(b: Body, foe: Body) {
+    if (this.dice.next() >= 0.45 + 0.5 * (b.skill.touch - foe.skill.tackle)) return;
+    foe.slowTill = Math.max(foe.slowTill, this.now + 0.55);
+    foe.duelAt = Math.max(foe.duelAt, this.now + 0.75);
   }
 
   /* ------------------------------------------------------------- kicks */
 
   /** Swings at the ball so that the foot (or the head) meets it after `windup` seconds, or as soon after that as he can stand next to it. */
-  private begin(b: Body, kind: KickKind, toward: Vec, windup: number, go: () => void) {
+  private begin(b: Body, kind: KickKind, toward: Vec, windup: number, go: () => void, foot?: 1 | -1) {
     if (this.swing || b.a.fall > 0 || b.a.tackle > 0) return;
-    const how = this.plant(b, kind, toward, windup);
+    const how = this.plant(b, kind, toward, windup, foot);
     if (!how) return;
     Object.assign(b.a, { kick: how.t + KICK_TIME, kickKind: kind, contactIn: how.t, aim: how.face, foot: how.foot });
     b.trap = null;
@@ -805,17 +932,18 @@ export class Game implements Stage {
    * How he gets to the ball for a kick. It rolls on untouched until his foot is there: he steps up to
    * it, plants the other foot beside it and turns, not necessarily all the way (the inside of the
    * foot plays a pass across). A ball that is not his yet is only struck if it comes just right.
+   * `only`: it has to be this foot.
    */
-  private plant(p: Body, kind: KickKind, toward: Vec, windup: number) {
+  private plant(p: Body, kind: KickKind, toward: Vec, windup: number, only?: 1 | -1) {
     const a = p.a, b = this.ball, his = b.owner === p.i, head = kind === "header";
-    const open = head || kind === "pass" ? 0.65 : kind === "chip" ? 0.5 : kind === "shot" || kind === "volley" ? 0.35 : 0.15;
+    const open = head || kind === "pass" ? 0.65 : kind === "chip" || kind === "finesse" ? 0.5 : kind === "shot" || kind === "volley" ? 0.35 : 0.15;
     const most = head ? windup : windup + (his ? 0.3 : 0.1), grip = this.gripOf(p), here = ahead(a.facing);
     for (let t = windup; ; t += 2 * TICK) {
       const air = b.y > 0.2 && !b.held, q = soon(b, t);
       const aim = facingOf(toward.x - q.x, toward.z - q.z), turn = wrap(aim - a.facing), face = wrap(aim - clamp(turn, -open, open));
       // Across his body with the inside of the far foot; straight on with the foot the ball is lying at.
       const left = (q.x - a.pos.x - a.vel.x * t) * here.z - (q.z - a.pos.z - a.vel.z * t) * here.x;
-      const foot = turn > 0.3 ? -1 : turn < -0.3 ? 1 : left * p.foot < -p.onlyFoot ? (-p.foot as 1 | -1) : p.foot;
+      const foot = only ?? (turn > 0.3 ? -1 : turn < -0.3 ? 1 : left * p.foot < -p.onlyFoot ? (-p.foot as 1 | -1) : p.foot);
       const f = ahead(face), front = head ? 0.24 : kind === "punt" ? 0.78 : STANCE.ahead, side = head ? 0 : STANCE.side * foot;
       // (His left is f turned by a quarter: (f.z, −f.x).)
       const x = -f.x * front - f.z * side, z = -f.z * front + f.x * side;
@@ -833,9 +961,9 @@ export class Game implements Stage {
     p.want = { x: x * m, z: z * m };
   }
 
-  private strike(by: Body, vel: Vec, vy: number, shot = false) {
+  private strike(by: Body, vel: Vec, vy: number, shot = false, curl = 0, over = false) {
     const b = this.ball;
-    Object.assign(b, { vel: { ...vel }, vy, owner: null, held: false, shot, netted: false, y: Math.max(BALL_REST, b.y) });
+    Object.assign(b, { vel: { ...vel }, vy, owner: null, held: false, shot, curl, netted: false, y: Math.max(BALL_REST, b.y) });
     by.touchAt = this.now + 0.4;
     this.last = by.i;
     this.struck = this.now;
@@ -843,7 +971,8 @@ export class Game implements Stage {
     this.receiver = -1;
     this.aerial = false;
     const penalty = this.phase.kind === "restart" && this.phase.r.kind === "penalty";
-    this.shot = shot ? { by: by.i, penalty, read: this.now + (penalty ? 0 : readTime(this, this.keeper(other(by.side)))) } : null;
+    // (A ball that bends he reads a little later.)
+    this.shot = shot ? { by: by.i, penalty, over, read: this.now + (penalty ? 0 : readTime(this, this.keeper(other(by.side))) * (curl ? 1.1 : 1)) } : null;
     for (const h of this.users) h.queued = null;
     this.flagged.clear();
     const line = this.offsideAt(by.side);
@@ -857,33 +986,55 @@ export class Game implements Stage {
   }
 
   /** A pass to a team-mate: along the grass into his run, or high over the others. */
-  pass(from: Body, to: Body, high = false, windup?: number, kind: KickKind = high ? "chip" : "pass") {
+  pass(from: Body, to: Body, high = false, { into, firm, go, windup, kind = high ? "chip" : "pass" }: PassWay = {}) {
+    if (into) to.dash = Math.max(to.dash, this.now + 1.2); // he sees it coming
     this.begin(from, kind, to.a.pos, windup ?? SWING[high ? "chip" : "pass"], () => {
       const b = this.ball, a = to.a;
-      const err = this.dice.error() * (0.055 - 0.045 * from.skill.pass) * (1 + this.pressure(from) * 0.6) * (this.byHand(from) ? 0.6 : this.mind(from).error);
+      const err = this.dice.error() * (0.055 - 0.045 * from.skill.pass) * (1 + this.pressure(from) * 0.6) * (this.byHand(from) ? 0.6 : this.mind(from).error) * (firm ? 1.25 : 1);
       const run = this.onward(to);
       let t = 0.6, at = { ...a.pos }, speed = 12;
-      for (let i = 0; i < 4; i++) {
+      if (into) {
+        to.away = true;
+        ({ at, t, speed } = space(this, to, high));
+      } else for (let i = 0; i < 4; i++) {
         // Where he will be when the ball gets there (he runs on for a moment, then comes to meet it).
         const on = to.away ? Math.min(t, 1.5) : Math.min(t, 1.1) * 0.85;
-        at = { x: clamp(a.pos.x + run.x * on, -this.L + 1.5, this.L - 1.5), z: clamp(a.pos.z + run.z * on, -this.W + 2, this.W - 2) };
-        const d = dist(b.pos, at);
-        if (high) t = 0.85 + d / 34;
+        // (A ball in the air bounces on: it comes down further away from the lines.)
+        const rim = !high ? 0 : firm ? 4 : 2.5;
+        at = { x: clamp(a.pos.x + run.x * on, -this.L + 1.5 + rim, this.L - 1.5 - rim), z: clamp(a.pos.z + run.z * on, -this.W + 2 + rim, this.W - 2 - rim) };
+        const d = dist(b.pos, at), still = arrival(d) + (firm ? 4 : 0);
+        if (high) t = firm ? 0.68 + d / 38 : 0.85 + d / 34;
         // (Softer towards the touchline, so that it stays on the pitch.)
-        else ({ speed, time: t } = rolling(d, Math.abs(at.z) > this.W - 6 ? Math.min(5.5, arrival(d)) : arrival(d)));
+        else ({ speed, time: t } = rolling(d, Math.abs(at.z) > this.W - 6 ? Math.min(5.5, still) : still));
       }
       const u = unit(at.x - b.pos.x, at.z - b.pos.z), w = { x: u.x - u.z * err, z: u.z + u.x * err };
       if (high) {
         const d = dist(b.pos, at), f = flight(b, { x: b.pos.x + w.x * d, z: b.pos.z + w.z * d }, 0.7, t);
         this.strike(from, f.vel, f.vy);
       } else this.strike(from, { x: w.x * speed, z: w.z * speed }, 0);
-      this.sendTo(from, to, t);
+      this.sendTo(from, to, t, into);
+      if (!go) return;
+      // Give and go: he runs on, and wants it back (who plays him alone calls for it that way).
+      from.dash = this.now + 2.4;
+      const h = this.handOf(from);
+      if (h?.pro) h.call = { ahead: true, till: this.now + 2.4 };
     });
   }
 
   /** How a team-mate runs on when the ball is played to him. Who waits level with the defence starts now, into the space behind it. */
   onward(m: Body): Vec {
     return m.away ? { x: m.dir * Math.max(m.a.vel.x * m.dir, 0.7 * m.skill.sprint), z: m.a.vel.z } : m.a.vel;
+  }
+  /** … and how when it is played into the space in front of him: for goal, as fast as he can. */
+  lead(m: Body): Vec {
+    const v = 0.92 * m.skill.sprint, u = unit(6 * m.dir, clamp(m.a.vel.z, -3, 3));
+    return { x: u.x * v, z: u.z * v };
+  }
+
+  /** What it costs him to run at `v` from now on (seconds): he has to get going, or to turn round first. */
+  late({ a: { vel }, skill }: Body, v: Vec) {
+    const more = len(v.x - vel.x, v.z - vel.z);
+    return (more * more) / (2 * skill.grip * (len(v.x, v.z) || 1));
   }
 
   /** A ball in the air in front of goal, to be met with the head. */
@@ -908,9 +1059,10 @@ export class Game implements Stage {
   /** Where a cross is met. */
   meeting: Vec = { x: 0, z: 0 };
 
-  private sendTo(from: Body, to: Body, t: number) {
+  private sendTo(from: Body, to: Body, t: number, into = false) {
     this.receiver = to.i;
     this.meetAt = this.now + t;
+    this.onto = into ? this.meetAt : 0;
     this.passer = from.i;
     this.count(from, "passes");
     const h = this.hands[to.side];
@@ -943,24 +1095,35 @@ export class Game implements Stage {
   }
 
   /** `power` 0–1; `aim` −1 … 1 across the goal, null = where the goalkeeper is not. */
-  shoot(b: Body, power: number, aim: number | null, windup?: number, kind: KickKind = "shot") {
+  shoot(b: Body, power: number, aim: number | null, { style = 0, windup, kind = style === DOWN ? "finesse" : style === UP ? "chip" : style === RIGHT ? "power" : "shot" }: ShotWay = {}) {
     const gx = b.dir * this.L, keeper = this.keeper(other(b.side)), from = this.ball.pos;
     const far = dist(from, { x: gx, z: 0 }), wide = this.G / 3.66, tall = this.pitch.goalHeight / 2.44; // (a smaller goal: closer to its middle)
     const z0 = aim === null ? this.farSide(keeper, from) * (this.byHand(b) ? 2.35 : 1.5 + 1.7 * this.dice.next()) * wide : aim * 3.05 * wide;
     const run = clamp(len(b.a.vel.x, b.a.vel.z) / 9, 0, 1), calm = kind === "penalty" ? 0.6 : 1;
     const e = calm * (1.35 - 0.85 * b.skill.shot) * (1 + 0.5 * this.pressure(b) + 0.2 * run) * (this.byHand(b) ? 0.85 : this.mind(b).error * this.mind(b).wild);
-    // The harder he hits it, the less he knows where it goes.
-    const wild = e * (0.75 + 0.5 * power * power) * (kind === "header" ? 0.6 : 1);
+    const bends = style === DOWN, over = style === UP, hard = style === RIGHT;
+    // The harder he hits it, the less he knows where it goes. (With the inside of his foot he places it.)
+    const wild = e * (0.75 + 0.5 * power * power) * (kind === "header" ? 0.6 : 1) * (bends ? 0.7 : over ? 0.8 : hard ? 1.15 + 1.3 * Math.max(0, power - 0.5) : 1);
     const z = z0 + this.dice.error() * wild * (0.2 + 0.045 * far);
     const y = Math.max(BALL_REST, 0.2 + power * power * 1.6 * tall + this.dice.error() * wild * (0.1 + 0.022 * far) * (0.35 + power));
-    const speed = (kind === "header" ? 11 : 15.5) + power * (kind === "header" ? 6 : 13.5) * (0.85 + 0.3 * b.skill.shot);
+    const speed = ((kind === "header" ? 11 : 15.5) + power * (kind === "header" ? 6 : 13.5) * (0.85 + 0.3 * b.skill.shot)) * (bends ? 0.82 : hard ? 1.2 : 1);
+    // From outside round the goalkeeper: struck with the inside of the right foot it bends to the left. (Less with the foot he likes less.)
+    const foot = z * b.dir > 0 ? -1 : 1, curl = bends ? foot * (0.3 + 0.16 * b.skill.shot) * (foot === b.foot ? 1 : 0.75) : 0;
+    // (Lifted it needs touch: a little too much, and it goes over the bar, a little too little, and he has it.)
+    const high = over ? Math.max(BALL_REST, (0.5 + 1.1 * power + this.dice.error() * 0.5 * e) * tall) : y, off = over ? 1 + this.dice.error() * 0.09 * e : 1;
     this.begin(b, kind, { x: gx, z }, windup ?? SWING[kind], () => {
-      const ball = this.ball, to = { x: gx, z };
-      const f = flight(ball, to, y, clamp(dist(ball.pos, to) / speed, 0.12, 2.4));
-      this.strike(b, f.vel, f.vy, true);
+      const ball = this.ball, to = { x: gx, z }, t = clamp(dist(ball.pos, to) / speed, 0.12, 2.4);
+      const f = over ? flight(ball, to, high, this.lift(keeper, high) * off) : bends ? flightTo(ball, to, y, t, this.pitch, curl) : flight(ball, to, y, t);
+      this.strike(b, f.vel, f.vy, true, curl, over);
       this.count(b, "shots");
-      if (Math.abs(z) < this.G && y < this.pitch.goalHeight) this.count(b, "onTarget");
-    });
+      if (Math.abs(z) < this.G && high < this.pitch.goalHeight) this.count(b, "onTarget");
+    }, bends ? foot : undefined);
+  }
+
+  /** How long a ball has to be in the air to pass over the goalkeeper where he stands now, and still come down to `y` on the goal line. (Near his line there is no such ball: he gets it.) */
+  private lift(k: Body, y: number) {
+    const b = this.ball, gx = -k.dir * this.L, part = clamp(1 - (k.a.pos.x - gx) / (b.pos.x - gx || 1), 0.05, 0.95);
+    return clamp(Math.sqrt(Math.max(0, 2.8 - b.y - (y - b.y) * part) / (4.905 * part * (1 - part))), 0.8, 1.7);
   }
 
   /** The side of the goal (−1, 1 along z) that he leaves more open. */
@@ -970,10 +1133,10 @@ export class Game implements Stage {
     return keeper.a.pos.z > from.z * (1 - k) ? -1 : 1;
   }
 
-  /** The goalkeeper plays the ball out: rolled to a team-mate, or a long kick. */
-  fromTheHands(k: Body, long: boolean, dir: Vec) {
+  /** The goalkeeper plays the ball out: rolled to a team-mate (`man`: to this one), or a long kick. */
+  fromTheHands(k: Body, long: boolean, dir: Vec, man: Body | null = null) {
     if (this.swing) return;
-    const b = this.ball, to = choosePass(this, k, dir, long, long ? 42 * this.k : undefined);
+    const b = this.ball, to = man ?? choosePass(this, k, dir, long, long ? 42 * this.k : undefined)?.to;
     if (!long) {
       // Down at his feet first.
       const at = ahead(k.a.facing);
@@ -984,7 +1147,7 @@ export class Game implements Stage {
       Object.assign(b, { held: false, y: 0.95, vy: 0.6, pos: { x: k.a.pos.x + at.x * 0.42, z: k.a.pos.z + at.z * 0.42 }, vel: { x: dir.x * 0.6, z: dir.z * 0.6 } });
     }
     const far = { x: k.a.pos.x + dir.x * 40, z: clamp(k.a.pos.z + dir.z * 40, -this.W + 5, this.W - 5) };
-    if (to) this.pass(k, to.to, long, long ? SWING.punt : 0.24, long ? "punt" : undefined);
+    if (to) this.pass(k, to, long, long ? { windup: SWING.punt, kind: "punt" } : { windup: 0.24 });
     else this.kickAway(k, unit(far.x - k.a.pos.x, far.z - k.a.pos.z), (long ? 42 : 18) * this.k, long, long ? "punt" : undefined);
   }
 
@@ -1013,12 +1176,8 @@ export class Game implements Stage {
       b.knock = 1.1 - 0.3 * b.skill.touch;
       b.energy = Math.max(0, b.energy - 0.05);
     } else if (move === "step") {
-      // The nearest opponent falls for it, or he does not.
       const foe = this.nearest(this.outfield(other(b.side)), b.a.pos);
-      if (foe && dist(foe.a.pos, b.a.pos) < 2.8 && this.dice.next() < 0.45 + 0.5 * (b.skill.touch - foe.skill.tackle)) {
-        foe.slowTill = Math.max(foe.slowTill, this.now + 0.55);
-        foe.duelAt = Math.max(foe.duelAt, this.now + 0.75);
-      }
+      if (foe && dist(foe.a.pos, b.a.pos) < 2.8) this.fool(b, foe);
     }
   }
 
@@ -1134,6 +1293,7 @@ export class Game implements Stage {
     this.slides();
     if (this.phase.kind !== "play") return;
     if (b.owner !== null) this.duels(this.bodies[b.owner]);
+    if (this.phase.kind !== "play") return;
     if (b.owner === null) this.loose();
     if (b.owner !== null) this.dribble(this.bodies[b.owner]);
   }
@@ -1164,7 +1324,7 @@ export class Game implements Stage {
     o.quick = false;
     this.last = o.i;
     const h = this.handOf(o);
-    if (then && h) this.play(h, o, then.key, then.t);
+    if (then && h) this.play(h, o, then);
   }
 
   /** Opponents close enough put a foot in: the leg goes out, and when it is at the ball it is decided whose it is. */
@@ -1174,7 +1334,8 @@ export class Game implements Stage {
       if (j.on === o.i && this.now < j.at) return;
       this.jab = null;
       const p = this.bodies[j.by];
-      if (j.on === o.i && this.now < j.at + 0.05 && p.a.fall === 0 && p.a.tackle === 0 && this.gap(p) < REACH + 0.2) return this.duel(p, o);
+      if (j.on === o.i && this.now < j.at + 0.05 && p.a.fall === 0 && p.a.tackle === 0 && this.gap(p) < REACH + (j.hard ? 0.35 : 0.2)) return this.duel(p, o, j.hard);
+      if (j.hard) p.slowTill = this.now + 0.6; // he lunges past it
     }
     for (const p of this.outfield(other(o.side))) {
       if (this.now < p.duelAt || p.a.fall > 0 || p.a.tackle > 0 || this.gap(p) > REACH + 0.06) continue;
@@ -1183,11 +1344,11 @@ export class Game implements Stage {
     }
   }
 
-  private goIn(p: Body, on: number, t: number) {
-    this.jab = { by: p.i, on, at: this.now + t };
+  private goIn(p: Body, on: number, t: number, hard = false) {
+    this.jab = { by: p.i, on, at: this.now + t, hard };
     p.a.poke = 0.3;
     p.a.contactIn = t;
-    p.duelAt = this.now + 0.85;
+    p.duelAt = this.now + (hard ? 1.5 : 0.85);
   }
 
   /** The long step of a tackle. */
@@ -1197,7 +1358,7 @@ export class Game implements Stage {
     p.watch = true;
   }
 
-  private duel(p: Body, o: Body) {
+  private duel(p: Body, o: Body, hard = false) {
     const b = this.ball, hand = this.handOf(p), after = hand !== null && this.jockey(hand);
     const loose = clamp(dist(o.a.pos, b.pos) - 0.6, 0, 1.2);
     const f = ahead(o.a.facing), dx = p.a.pos.x - o.a.pos.x, dz = p.a.pos.z - o.a.pos.z;
@@ -1205,9 +1366,12 @@ export class Game implements Stage {
     let chance = 0.44 + 0.45 * (p.skill.tackle - o.skill.touch) + 0.12 * (p.skill.strength - o.skill.strength) + 0.4 * loose - (behind ? 0.2 : 0);
     if (o.a.skill > 0) chance *= 0.3;
     if (this.swing) chance *= 0.6; // he is already between them, about to kick
-    chance *= hand ? (after ? 1.2 : 1) : this.mind(p).duel;
+    if (hard) chance += 0.15;
+    // (The right moment for the button counts.)
+    chance *= hand ? (this.now - hand.struck < 0.6 ? 1.3 : after ? 1.1 : 1) : this.mind(p).duel;
     if (this.dice.next() < clamp(chance, 0.06, 0.92)) {
       this.count(p, "won");
+      if (hard && this.dice.next() < 0.3) o.a.fall = FALL_TIME * 0.6;
       o.slowTill = this.now + 0.4;
       o.duelAt = this.now + 0.6;
       o.touchAt = this.now + 0.6;
@@ -1215,8 +1379,13 @@ export class Game implements Stage {
       this.take(p);
       return;
     }
-    p.duelAt = this.now + (o.a.skill > 0 ? 1.3 : 0.85);
-    p.slowTill = this.now + (after ? 0.25 : o.a.skill > 0 ? 0.9 : 0.5);
+    p.duelAt = this.now + (hard ? 1.5 : o.a.skill > 0 ? 1.3 : 0.85);
+    p.slowTill = this.now + (hard ? 0.9 : after ? 0.25 : o.a.skill > 0 ? 0.9 : 0.5);
+    if (hard && this.dice.next() < (behind ? 0.6 : 0.2)) {
+      // The man instead of the ball.
+      o.a.fall = FALL_TIME;
+      return this.foul(p, o, behind);
+    }
     if (this.dice.next() < 0.22) {
       // Neither man's ball: it breaks free.
       const w = unit(this.dice.error(), this.dice.error());
@@ -1235,7 +1404,7 @@ export class Game implements Stage {
     if (this.firstTime()) return;
     if (this.aerial) this.goUp();
     const speed = len(b.vel.x, b.vel.z);
-    if (b.shot && speed < 9) {
+    if (b.shot && speed < 9 && !(this.shot?.over && (b.y > 0.5 || this.now - this.struck < 0.3))) {
       b.shot = false; // run out of steam: anybody's ball
       this.shot = null;
     }
@@ -1313,11 +1482,15 @@ export class Game implements Stage {
     const p = this.bodies[r], eta = this.meetAt - this.now, h = this.handOf(p);
     if (!h?.queued || this.now > h.queued.till || eta > 0.45 || dist(p.a.pos, this.ball.pos) > 6) return false;
     // (Nothing happens in `begin` until the ball comes just right for a full swing.)
-    const { key, t } = h.queued, b = this.ball, volley = b.y + b.vy * SWING.volley - 4.9 * SWING.volley * SWING.volley > 0.5;
-    if (key === A && dist(p.a.pos, { x: p.dir * this.L, z: 0 }) < Math.min(32, 0.95 * this.L)) this.shoot(p, clamp(t / FULL, 0.3, 1), Math.abs(h.stick.z) > 0.25 ? h.stick.z : null, undefined, volley ? "volley" : "shot");
-    else {
-      const high = key === A || t > TAP, to = choosePass(this, p, h.pointing() ?? ahead(p.a.facing), high);
-      if (to) this.pass(p, to.to, high);
+    const o = h.queued, { key, t } = o, b = this.ball, volley = b.y + b.vy * SWING.volley - 4.9 * SWING.volley * SWING.volley > 0.5;
+    if (key === A && !o.way && dist(p.a.pos, { x: p.dir * this.L, z: 0 }) < Math.min(32, 0.95 * this.L)) {
+      // (There is nothing to pretend before he has it.)
+      const style = o.flick === LEFT ? 0 : o.flick;
+      this.shoot(p, clamp(t / FULL, 0.3, 1), this.aimOf(h, o), volley ? { style, kind: "volley" } : { style });
+    } else {
+      const { into, high, firm, far } = passFor(key, key === A ? 0 : t, key === A ? UP : o.flick, this.k);
+      const to = o.who === undefined ? choosePass(this, p, o.way ?? h.pointing() ?? ahead(p.a.facing), high, far, into)?.to : this.bodies[o.who];
+      if (to) this.pass(p, to, high, { into, firm, go: o.flick === DOWN });
     }
     if (this.swing === null) return false;
     h.queued = null;
@@ -1343,7 +1516,7 @@ export class Game implements Stage {
     if (win.side === this.bodies[this.last].side) {
       // In front of goal he heads for it (the user's man only when he is asked to); elsewhere he takes it down.
       if (dist(this.meeting, { x: win.dir * this.L, z: 0 }) > 17 || (hand && hand.queued?.key !== A && !(hand.keys & A))) return;
-      this.shoot(win, hand ? 0.35 : 0.3 + this.dice.next() * 0.35, hand && Math.abs(hand.stick.z) > 0.25 ? hand.stick.z : null, left, "header");
+      this.shoot(win, hand ? 0.35 : 0.3 + this.dice.next() * 0.35, hand && this.aimOf(hand, hand.queued ?? undefined), { windup: left, kind: "header" });
     } else {
       const way = unit(win.dir * 1.4, (win.a.pos.z >= 0 ? 1 : -1) * (0.6 + this.dice.next() * 0.6));
       this.begin(win, "header", { x: this.meeting.x + way.x * 5, z: this.meeting.z + way.z * 5 }, left, () => {
@@ -1393,7 +1566,10 @@ export class Game implements Stage {
     this.swing = null;
     if (p.side !== this.possession) {
       this.won = this.now;
-      for (const h of this.users) if (h.side !== p.side) h.lost = this.now;
+      for (const h of this.users) {
+        h.mark = 0;
+        if (h.side !== p.side) h.lost = this.now;
+      }
     }
     this.possession = p.side;
     p.thinkAt = this.now + 0.1 + this.mind(p).think * (0.7 + 0.6 * this.dice.next());
@@ -1408,7 +1584,7 @@ export class Game implements Stage {
     for (const u of this.users) u.queued = null;
     // It is his, but it rolls on until it is at his foot.
     p.touchAt = this.now + (stolen ? 2 * TICK : Math.max(2 * TICK, this.comes(p, 0.17).t));
-    p.trap = { rough, then: q && this.now < q.till ? { key: q.key, t: q.t } : null };
+    p.trap = { rough, then: q && this.now < q.till ? q : null };
   }
 
   /** The goalkeeper has it in his hands. */
@@ -1873,7 +2049,7 @@ export class Game implements Stage {
 
   private calm(p: Body) {
     Object.assign(p.a, { dive: 0, celebrate: false, star: false, kick: 0, aim: null, poke: 0, tackle: 0, fall: 0, catching: 0, skill: 0, vel: { x: 0, z: 0 } });
-    Object.assign(p, { trap: null, quick: false, slide: null, save: null, slowTill: 0, duelAt: 0, touchAt: 0, waited: 0, goTill: 0, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 } });
+    Object.assign(p, { trap: null, quick: false, slide: null, save: null, slowTill: 0, duelAt: 0, touchAt: 0, waited: 0, goTill: 0, dash: 0, want: { x: 0, z: 0 }, wish: { x: 0, z: 0 } });
   }
 
   /** Everybody takes up position for a restart (behind a cut of the picture), and one of them goes to the ball. */
@@ -1883,7 +2059,10 @@ export class Game implements Stage {
     this.camera = next.kind === "penalty" ? "penalty" : "broadcast";
     this.cuts++;
     this.sceneFrom = this.filmed;
-    for (const h of this.users) this.control(h, next.side === h.side ? this.bodies[taker] : next.kind === "penalty" ? this.keeper(h.side) : (this.defender(h.side) ?? this.bodies[h.me]));
+    for (const h of this.users) {
+      h.mark = h.urge = h.rush = h.lean = 0;
+      this.control(h, next.side === h.side ? this.bodies[taker] : next.kind === "penalty" ? this.keeper(h.side) : (this.defender(h.side) ?? this.bodies[h.me]));
+    }
     if (next.kind === "kickoff") this.cues.push("whistle");
     this.remember();
   }
@@ -1955,25 +2134,20 @@ export class Game implements Stage {
     }
     if (!this.swing) {
       if (h) {
-        const dir = h.pointing(), way = dir ?? inwards, long = r.kind === "goalkick" || r.kind === "free" ? h.charge !== null && (h.charge.key === A || h.charge.t > TAP) : false;
-        h.mate = r.kind === "penalty" ? -1 : r.kind === "throw" ? this.thrownTo(taker, way).i : r.kind === "corner" && !dir ? (attackerFor(this, taker)?.i ?? -1) : (choosePass(this, taker, way, long)?.to.i ?? -1);
-        const key = h.pressed & A ? A : h.pressed & B ? B : 0;
+        const dir = h.pointing(), way = dir ?? inwards;
+        h.mate = r.kind === "penalty" ? -1 : r.kind === "throw" ? this.thrownTo(taker, way).i : r.kind === "corner" && !dir ? (attackerFor(this, taker)?.i ?? -1) : (this.meantBy(h, taker, way)?.i ?? -1);
         // Right after the picture has changed a button was still meant for what happened before; only the kick-off is waited for.
-        if (key && (ph.t > 0.25 || r.kind === "kickoff")) h.charge = { key, t: 0 };
-        const c = h.charge;
-        if (c) {
-          c.t += TICK;
-          if (h.released & c.key || c.t >= FULL + 0.1) {
-            h.charge = null;
-            this.takeRestart(r, taker, c.key, c.t, way);
-          }
-        } else if (ph.t > (this.crew.length ? 6 : 9)) this.takeRestart(r, taker, r.kind === "penalty" ? A : B, 0.1, inwards);
+        const o = ph.t > 0.25 || r.kind === "kickoff" ? this.order(h) : null;
+        if (o) this.takeRestart(r, taker, o, o.way ?? way);
+        else if (!h.charge && ph.t > (this.crew.length ? 6 : 9)) this.takeRestart(r, taker, { key: r.kind === "penalty" ? A : B, t: 0.1, flick: 0 }, inwards);
       } else if (ph.t > (r.kind === "penalty" ? 1.8 : 1.1) + this.mind(taker).think) {
         const near = dist(r.spot, { x: taker.dir * this.L, z: 0 }) < Math.min(25, 0.75 * this.L);
-        const long = r.kind === "corner" || (r.kind === "goalkick" && this.dice.next() < 0.5) || (r.kind === "free" && near);
-        this.takeRestart(r, taker, r.kind === "penalty" || (r.kind === "free" && near) ? A : B, long ? 0.5 : 0.1, inwards);
+        if (r.kind === "penalty" || (r.kind === "free" && near)) this.takeRestart(r, taker, { key: A, t: 0.5, flick: 0 }, inwards);
+        else this.takeRestart(r, taker, { key: B, t: 0.1, flick: r.kind === "corner" || (r.kind === "goalkick" && this.dice.next() < 0.5) ? UP : 0 }, inwards);
       }
     }
+    const keeps = r.kind === "penalty" ? this.handOf(this.keeper(other(r.side))) : null;
+    if (keeps?.sweep) keeps.lean = keeps.sweep.x;
     // Waiting for a penalty the goalkeeper stays on his line; the user picks his corner with the stick.
     this.move();
     const s = this.swing;
@@ -1981,8 +2155,8 @@ export class Game implements Stage {
       this.swing = null;
       // (Seen from behind the taker: when he attacks towards −x, right on the stick is −z.)
       if (r.kind === "penalty") {
-        const x = this.handOf(this.keeper(other(r.side)))?.stick.x;
-        this.guess = x === undefined ? null : Math.abs(x) > 0.3 ? Math.sign(x) * taker.dir : 0;
+        const x = keeps && (Math.abs(keeps.stick.x) > 0.3 ? keeps.stick.x : keeps.lean);
+        this.guess = x === null ? null : Math.abs(x) > 0.3 ? Math.sign(x) * taker.dir : 0;
       }
       s.go();
     }
@@ -1995,22 +2169,25 @@ export class Game implements Stage {
     return to && near.includes(to) ? to : this.nearest(near.length ? near : this.outfield(taker.side).filter((p) => p !== taker), taker.a.pos)!;
   }
 
-  private takeRestart(r: Restart, taker: Body, key: number, t: number, way: Vec) {
-    const user = this.handOf(taker);
+  private takeRestart(r: Restart, taker: Body, o: Order, way: Vec) {
+    const user = this.handOf(taker), { key, t, flick } = o, man = o.who === undefined ? null : this.bodies[o.who];
+    if (key === Y && flick === DOWN) return; // (they wait where they are)
+    const style = flick === LEFT ? 0 : flick;
     switch (r.kind) {
       case "penalty": {
         // Seen from behind the taker: right on the stick is right in the goal.
         const x = (user?.stick.x ?? 0) * taker.dir;
-        const aim = user ? (Math.abs(x) > 0.25 ? clamp(x * 1.15, -1, 1) : 0) : [-0.9, 0.9, -0.8, 0.8, 0][Math.floor(this.dice.next() * 5)];
-        return this.shoot(taker, user ? clamp(t / FULL, 0.2, 1) : 0.3 + this.dice.next() * 0.4, aim, SWING.penalty, "penalty");
+        const aim = o.aim ?? (user ? (Math.abs(x) > 0.25 ? clamp(x * 1.15, -1, 1) : 0) : [-0.9, 0.9, -0.8, 0.8, 0][Math.floor(this.dice.next() * 5)]);
+        return this.shoot(taker, user ? clamp(t / FULL, 0.2, 1) : 0.3 + this.dice.next() * 0.4, aim, { style, windup: SWING.penalty, kind: "penalty" });
       }
       case "corner": {
-        const to = t > TAP || key === A ? attackerFor(this, taker) : choosePass(this, taker, way, false)?.to;
-        const target = to ?? attackerFor(this, taker) ?? this.outfield(taker.side).find((p) => p !== taker)!;
-        return t > TAP || key === A || !to ? this.cross(taker, target) : this.pass(taker, target);
+        const box = attackerFor(this, taker, man), high = key === A || (!man && t > TAP) || (flick !== 0 && flick !== DOWN) || (man !== null && box !== null);
+        const to = man ?? (high ? box : choosePass(this, taker, way, false)?.to);
+        const target = to ?? box ?? this.outfield(taker.side).find((p) => p !== taker)!;
+        return high || !to ? this.cross(taker, target) : this.pass(taker, target, false, { go: flick === DOWN });
       }
       case "throw": {
-        const to = this.thrownTo(taker, way);
+        const to = man && dist(man.a.pos, taker.a.pos) < 24 ? man : this.thrownTo(taker, way);
         const at = { x: to.a.pos.x + to.a.vel.x * 0.4, z: to.a.pos.z + to.a.vel.z * 0.4 }, d = Math.min(24, dist(this.ball.pos, at)), u = unit(at.x - this.ball.pos.x, at.z - this.ball.pos.z);
         const fly = 0.42 + d / 26, f = flight(this.ball, { x: this.ball.pos.x + u.x * d, z: this.ball.pos.z + u.z * d }, 0.7, fly);
         taker.a.facing = facingOf(u.x, u.z);
@@ -2019,12 +2196,12 @@ export class Game implements Stage {
         return this.sendTo(taker, to, fly);
       }
       case "free":
-        if (key === A && dist(r.spot, { x: taker.dir * this.L, z: 0 }) < Math.min(32, 0.95 * this.L)) return this.shoot(taker, clamp(t / FULL, 0.35, 1), user && Math.abs(user.stick.z) > 0.25 ? user.stick.z : null, 0.4);
+        if (key === A && !o.way && dist(r.spot, { x: taker.dir * this.L, z: 0 }) < this.freeRange) return this.shoot(taker, clamp(t / FULL, 0.35, 1), user && this.aimOf(user, o), { style, windup: 0.4 });
         break;
     }
-    const high = r.kind !== "kickoff" && (key === A || t > TAP);
-    const to = choosePass(this, taker, way, high, high ? 34 * this.k : undefined)?.to ?? this.nearest(this.outfield(taker.side).filter((p) => p !== taker), taker.a.pos) ?? this.keeper(taker.side);
-    this.pass(taker, to, high, r.kind === "goalkick" ? SWING.keeper : undefined);
+    const p = passFor(key, t, key === A ? UP : flick, this.k), high = r.kind !== "kickoff" && p.high, { into, firm } = p;
+    const to = man ?? choosePass(this, taker, way, high, high && (key === A || !user) ? 34 * this.k : p.far, into)?.to ?? this.nearest(this.outfield(taker.side).filter((q) => q !== taker), taker.a.pos) ?? this.keeper(taker.side);
+    this.pass(taker, to, high, { into, firm, go: flick === DOWN, windup: r.kind === "goalkick" ? SWING.keeper : undefined });
   }
 
   /* ---------------------------------------------------------------- pictures */
@@ -2142,4 +2319,4 @@ export class Game implements Stage {
   }
 }
 
-const KINDS: KickKind[] = ["pass", "chip", "shot", "penalty", "header", "volley", "keeper", "punt"];
+const KINDS: KickKind[] = ["pass", "chip", "shot", "penalty", "header", "volley", "keeper", "punt", "finesse", "power"];

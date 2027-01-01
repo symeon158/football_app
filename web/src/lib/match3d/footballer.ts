@@ -49,6 +49,8 @@ const KICKS: Record<KickKind, { clips: string[]; rate: number; after: number }> 
   volley: { clips: ["shot"], rate: 1.2, after: 0.6 },
   keeper: { clips: ["place"], rate: 1.1, after: 0.7 },
   punt: { clips: ["dropKick"], rate: 1.1, after: 0.6 },
+  finesse: { clips: ["pass1"], rate: 1.25, after: 0.6 },
+  power: { clips: ["penalty"], rate: 1.2, after: 0.75 },
 };
 
 /** Forward gaits by speed, slowest first. */

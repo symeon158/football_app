@@ -233,7 +233,7 @@ describe("3D match director", () => {
         }
       }
     }
-  }, 30_000); // 140 full scenes: allow time when the whole suite runs in parallel
+  });
 
   it("a key moment waits for the player's button: the carrier drives on, nothing is decided", () => {
     const d = make();

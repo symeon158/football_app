@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { Slot } from "../match3d/director";
-import { A, B, GONE, IDLE, pack, SPRINT, Tape, unpack, X } from "./controls";
+import { A, GONE, pack, SPRINT, Tape, unpack } from "./controls";
+import { fidget } from "./fidget";
 import type { Game } from "./game";
 import { gameOf, isFixture, mirrored, longest, PLAY_VERSION, replay, replayCrew, reportOf, type Fixture } from "./record";
 import { smaller } from "./small";
@@ -14,15 +15,6 @@ const team = (name: string, rating: number): PlayTeam => ({
 });
 const fixture = (o: Partial<Fixture> = {}): Fixture => ({ play: 1, seed: 3, level: "normal", minutes: 1.5, home: team("Home", 78), away: team("Away", 70), ...o });
 
-/** Somebody who presses this and that, always the same for the same seed. */
-function fidget(seed: number) {
-  let a = seed * 7919, code = IDLE;
-  const dice = () => (a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-  return (tick: number) => {
-    if (tick % 14 === 0) code = pack(dice() * 2 - 0.4, dice() * 2 - 1, [0, 0, SPRINT, A, B, B, X, X | SPRINT][Math.floor(dice() * 8)]);
-    return code;
-  };
-}
 /** A match as the browser plays it: every input goes on the tape. */
 function play(f: Fixture, seed: number) {
   const g = gameOf(f), tape = new Tape(), hands = fidget(seed);
@@ -66,7 +58,7 @@ describe("the tape", () => {
   });
 });
 
-describe("a match that counts", { timeout: 20_000 }, () => {
+describe("a match that counts", () => {
   it("comes out the same when it is played again from the tape, seen or unseen", () => {
     const f = JSON.parse(JSON.stringify(fixture())) as Fixture; // as the database gives it back
     const { g, tape } = aMatch();

@@ -9,9 +9,11 @@ import { prefersCalm, useShow } from "@/components/match/arena/use-show";
 import { useFullScreen } from "@/components/match/full-screen";
 import { SERIES_COLORS } from "@/components/players/series-colors";
 import { Devices, type Device } from "@/components/play/devices";
-import { Bottom, ButtonHints, drawGauges, hintFor, labelsFor, TouchPad } from "@/components/play/hud";
+import { Fingers } from "@/components/play/fingers";
+import { Bottom, ButtonHints, drawGauges, hintFor, labelsFor } from "@/components/play/hud";
 import { ACTIONS, Numbers, PANEL, Scorers } from "@/components/play/report";
 import { look, same } from "@/components/play/scene";
+import { FingerLayer, TouchPad } from "@/components/play/touch";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { fingerprint, type LiveState } from "@/lib/live/lockstep";
 import type { Room, RoomState } from "@/lib/live/room";
@@ -43,6 +45,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
   const [paused, setPaused] = useState(false), [pauses, setPauses] = useState(PAUSES), [chat, setChat] = useState(false);
   const [devices] = useState(() => new Devices(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys"));
   const [device, setDevice] = useState<Device>(devices.device);
+  const [fingers] = useState(() => new Fingers(game, devices));
   /** On phones and tablets nothing but the match is on the screen: no menus under the thumbs. */
   const [alone] = useState(device === "touch");
   const stage = useRef<HTMLElement>(null), full = useFullScreen(stage);
@@ -58,6 +61,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
   const { box, status, retry } = useShow(game, { ...teams, ground: fixture.ground }, (delta, view) => {
     const was = seen.current, now = performance.now();
     devices.poll();
+    fingers.look(view);
     let passed = 0;
     if (view) {
       if (game.state === "line-up") {
@@ -157,7 +161,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
 
   const over = scene.state === "over";
   const outcome = useOutcome(over && id ? () => ({ match: id, version: PLAY_VERSION, tape: sync.tape(), print: sync.print, score: { ...game.score } }) : null);
-  const live = status.at === "live", labels = labelsFor(scene), hint = hintFor(scene), me = game.agents[scene.me];
+  const live = status.at === "live", labels = labelsFor(scene), hint = hintFor(scene, device), me = game.agents[scene.me];
   const face = scene.face >= 0 ? game.agents[scene.face] : null, mine = scene[room.side], theirs = room.side === "home" ? scene.away : scene.home;
   const waiting = over || paused ? 0 : (measured?.waiting ?? 0), { other } = talk;
   const why = measured?.apart ? "The two devices no longer show the same match, so it can't go on."
@@ -177,6 +181,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
         )}
       >
         <div ref={box} className="absolute inset-0" />
+        {live && !over && !paused && <FingerLayer fingers={fingers} />}
         <Waiting status={status} onRetry={retry} />
         {live && <ScoreGraphic teams={teams} score={scene} clock={`${scene.minute}'`} />}
         {live && scene.state === "line-up" && <FaceGraphic face={face} teams={teams} />}
@@ -187,7 +192,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
           <>
             {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} booked={scene.booked} touch={device === "touch"} />}
             {hint && <p className="pointer-events-none absolute inset-x-0 top-[14%] mx-auto w-fit max-w-[90%] rounded-md bg-slate-950/75 px-3 py-1 text-center text-xs font-bold text-white sm:text-sm">{hint}</p>}
-            {device !== "touch" && scene.steering && <ButtonHints labels={labels} device={device} />}
+            {device !== "touch" && scene.steering && <ButtonHints labels={labels} scene={scene} device={device} />}
           </>
         )}
         <Banner news={over ? null : news} />
@@ -222,7 +227,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
           {!over && <button type="button" onClick={() => window.confirm("Leave the match? It ends for both of you.") && onAgain()} aria-label="Leave the match" className="rounded-full bg-black/60 p-2 text-white hover:bg-black/75"><LogOut className="size-4" /></button>}
         </div>
       </div>
-      {live && !over && device === "touch" && <TouchPad devices={devices} labels={labels} />}
+      {live && !over && device === "touch" && <TouchPad devices={devices} fingers={fingers} labels={labels} scene={scene} />}
 
       {over && (
         <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/60 p-3">

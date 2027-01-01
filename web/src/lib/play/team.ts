@@ -2,6 +2,7 @@
 import type { Tactic } from "../engine/types";
 import type { Agent, Side, Slot, Vec } from "../match3d/director";
 import type { Look } from "../match3d/look";
+import type { Order } from "./hands";
 import type { Save } from "./keeper";
 import { clamp } from "./maths";
 
@@ -93,10 +94,12 @@ export type Body = {
   watch: boolean;
   /** Defending against the man on the ball: goes to him, or stays between him and the goal. */
   job: "press" | "cover" | null;
+  /** Runs in behind the defence until then: he has played the ball and wants it back, or the user has sent him. */
+  dash: number;
   /** On the ball: when his foot meets it next. Off it: he may touch it again from this moment on. */
   touchAt: number;
-  /** The first touch is still to come: how far the ball will jump off his foot (metres), and the button that waits for it. */
-  trap: { rough: number; then: { key: number; t: number } | null } | null;
+  /** The first touch is still to come: how far the ball will jump off his foot (metres), and what the user wants to do then. */
+  trap: { rough: number; then: Order | null } | null;
   /** The next touch was not planned (he turns, or stops): he stretches for the ball. */
   quick: boolean;
   /** He may go in for the ball / do a skill move again from these moments on. */

@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { Slot } from "../match3d/director";
 import { TICK } from "../play/ball";
-import { A, B, GONE, IDLE, pack, SPRINT, Tape, X } from "../play/controls";
+import { GONE, IDLE, Tape } from "../play/controls";
+import { fidget, random } from "../play/fidget";
 import { PACE, type Game } from "../play/game";
 import { gameOf, replayCrew, type Fixture } from "../play/record";
 import { smaller } from "../play/small";
@@ -13,11 +14,6 @@ import { fingerprint } from "./lockstep";
 const SLOTS: Slot[] = [[50, 6], [15, 28], [37, 24], [63, 24], [85, 28], [30, 50], [50, 46], [70, 50], [18, 76], [50, 84], [82, 76]].map(([x, y]) => ({ x, y }));
 const team = (name: string, r = 74): PlayTeam => ({ name, slots: SLOTS, cards: SLOTS.map((_, i) => ({ name: `${name} ${i + 1}`, overall: r, pace: r, shooting: r, passing: r, dribbling: r, defending: r, physicality: r })) });
 const fixtureFor = (n: number): Fixture => ({ ...smaller({ play: 1, seed: 11, level: "normal", minutes: 1, home: team("Home"), away: team("Away") }, "5v5"), crew: [4, 1, 3, 2].slice(0, n) });
-
-function random(seed: number) {
-  let a = seed * 7919 + 1;
-  return () => (a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-}
 
 /** `ms` one way, up to `jitter` more, and this part of all packets never arrives. `every`: a packet each so many ms. */
 type Net = { ms: number; jitter?: number; loss?: number; every?: number };
@@ -41,9 +37,9 @@ function connect({ guests, pictures = [], dark, reload, still, seconds = 400, ch
   const mail: { at: number; to: number; from: number; text: string; page: number }[] = [];
   const lead = new Lead(n), pages = Array.from({ length: n }, () => 0);
   const hands = Array.from({ length: n }, (_, i) => {
-    const h = random(i + 40);
-    let code = IDLE;
-    return () => (h() < 0.08 ? (code = pack(h() * 2 - 1, h() * 2 - 1, [0, 0, SPRINT, A, B, B, X][Math.floor(h() * 7)])) : code);
+    const h = fidget(i + 40, 0);
+    let steps = 0;
+    return () => h(steps++);
   });
   const make = (i: number) => {
     const game = gameOf(fixture, true, "home", i);
@@ -127,7 +123,7 @@ const away = (tape: string) => {
   return n * TICK / PACE;
 };
 
-describe("friends in one match", { timeout: 60_000 }, () => {
+describe("friends in one match", () => {
   it.each([
     ["two next to each other", { guests: [{ ms: 2 }] }, [60]],
     ["three in the same country", { guests: [{ ms: 20, jitter: 10, loss: 0.01 }, { ms: 12, jitter: 5 }], pictures: [60, 30, 120] }, [120, 90]],
@@ -158,10 +154,10 @@ describe("friends in one match", { timeout: 60_000 }, () => {
     const { lead, guests } = connect({ guests: [{ ms: 25, jitter: 15, loss: 0.02 }], seconds: 60 }), t = Tape.from(lead.tapes()[1], true)!;
     // The same presses in the same order: about as many changes as the hands have made in this time.
     expect(guests[0].state.apart).toBe(false);
-    const h = random(41), expected: number[] = [];
+    const h = fidget(41, 0), expected: number[] = [];
     let last = IDLE;
-    while (expected.length < t.changes.length) if (h() < 0.08) {
-      const code = pack(h() * 2 - 1, h() * 2 - 1, [0, 0, SPRINT, A, B, B, X][Math.floor(h() * 7)]);
+    for (let step = 0; expected.length < t.changes.length; step++) {
+      const code = h(step);
       if (code !== last) expected.push((last = code));
     }
     expect(t.changes.map(([, c]) => c)).toEqual(expected);

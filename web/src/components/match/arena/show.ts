@@ -19,6 +19,7 @@ import { Floodlights, Picture } from "./light";
 import { Daylight } from "./mood";
 import { People } from "./people";
 import { Shade } from "./shade";
+import { grassAt, spotOf } from "./sight";
 import { Sky } from "./sky";
 import type { Squad } from "./squad";
 import { seats, Stadium } from "./stadium";
@@ -176,6 +177,18 @@ export class Show {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.picture?.resize(this.gl);
+  }
+
+  /* Where things are in the picture, for fingers on it (pixels from its top left corner). */
+
+  get size() {
+    return { x: this.width, y: this.height };
+  }
+  spot(x: number, y: number, z: number) {
+    return spotOf(this.camera, this.size, x, y, z);
+  }
+  grass(x: number, y: number) {
+    return grassAt(this.camera, this.size, x, y);
   }
 
   /** `dt` seconds of match time have passed (after every small step of the match, several a picture on slow devices). */

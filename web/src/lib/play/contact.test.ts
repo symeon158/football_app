@@ -69,5 +69,5 @@ describe("foot and ball", () => {
     // (Rarely a sprinting man's touch is a moment early: he covers 12 cm in every step of the match.)
     expect(gaps[Math.floor(gaps.length * 0.99)]).toBeLessThan(0.3);
     expect(gaps.at(-1)).toBeLessThan(format === "11v11" ? 0.25 : 0.4);
-  }, 30_000);
+  });
 });

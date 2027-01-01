@@ -27,11 +27,13 @@ import { cn } from "@/lib/utils";
 import { formatLabel } from "@/lib/validation/league";
 
 import { Devices, type Device } from "./devices";
-import { Bottom, ButtonHints, drawGauges, Help, hintFor, labelsFor, TouchPad } from "./hud";
+import { Fingers } from "./fingers";
+import { Bottom, ButtonHints, drawGauges, Help, hintFor, labelsFor } from "./hud";
 import { forget, keep, kept } from "./kept";
 import { ACTIONS, Numbers, PANEL, Scorers } from "./report";
 import { Reward } from "./reward";
 import { look, same } from "./scene";
+import { FingerLayer, TouchPad } from "./touch";
 
 export type PlayArenaProps = {
   home: PlayTeam;
@@ -82,6 +84,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
   });
   const [devices] = useState(() => new Devices(window.matchMedia("(pointer: coarse)").matches ? "touch" : "keys"));
   const [device, setDevice] = useState<Device>(devices.device);
+  const [fingers] = useState(() => new Fingers(game, devices));
   const [paused, setPaused] = useState(() => !["line-up", "half", "over"].includes(game.state));
   const [scene, setScene] = useState(() => look(game, -1));
   const [news, setNews] = useState<Headline | null>(null);
@@ -104,6 +107,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
     (delta, view) => {
       const was = seen.current;
       devices.poll();
+      fingers.look(view);
       const run = view !== null && !paused;
       let passed = 0;
       if (game.state !== "half") {
@@ -241,7 +245,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
 
   const full = useFullScreen(stage);
   const live = status.at === "live";
-  const labels = labelsFor(scene), hint = hintFor(scene);
+  const labels = labelsFor(scene), hint = hintFor(scene, device);
   const face = scene.face >= 0 ? game.agents[scene.face] : null;
   const me = game.agents[scene.me];
   const career = pro !== undefined, hero = pro === undefined ? null : (own?.team ?? home).cards[pro];
@@ -264,6 +268,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
         )}
       >
         <div ref={box} className="absolute inset-0" />
+        {live && !panel && <FingerLayer fingers={fingers} />}
         <Waiting status={status} onRetry={retry} className={cn(before && "beside:right-1/2")} />
 
         {live && !before && <ScoreGraphic teams={teams} score={scene} clock={`${scene.minute}'`} />}
@@ -276,8 +281,8 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
           <>
             {scene.steering && <Bottom stamina={stamina} power={power} map={map} who={me} booked={scene.booked} touch={device === "touch"} />}
             {hint && <p className="pointer-events-none absolute inset-x-0 top-[14%] mx-auto w-fit max-w-[90%] rounded-md bg-slate-950/75 px-3 py-1 text-center text-xs font-bold text-white sm:text-sm">{hint}</p>}
-            {device !== "touch" && scene.steering && <ButtonHints labels={labels} device={device} />}
-            {(scene.state === "goal" || scene.state === "replay" || scene.state === "card") && <p className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/60 px-2 py-0.5 text-xs font-bold text-white">A: skip</p>}
+            {device !== "touch" && scene.steering && <ButtonHints labels={labels} scene={scene} device={device} />}
+            {(scene.state === "goal" || scene.state === "replay" || scene.state === "card") && <p className="pointer-events-none absolute bottom-3 left-3 rounded bg-slate-950/60 px-2 py-0.5 text-xs font-bold text-white">{device === "touch" ? "Tap to skip" : "A: skip"}</p>}
           </>
         )}
         <Banner news={panel ? null : news} />
@@ -295,7 +300,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
         </div>
       </div>
 
-      {live && !before && device === "touch" && <TouchPad devices={devices} labels={labels} />}
+      {live && !before && device === "touch" && <TouchPad devices={devices} fingers={fingers} labels={labels} scene={scene} />}
 
       {before && (
         <div className={cn("p-3 beside:absolute beside:inset-y-0 beside:right-0 beside:flex beside:w-1/2 beside:items-center beside:justify-center beside:bg-gradient-to-l beside:from-black/60 beside:to-transparent md:p-4 lg:p-6", alone && "flex max-h-[68%] min-h-0 shrink-0 beside:max-h-none")}>

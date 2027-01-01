@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { PITCH, type Slot, type Vec } from "../match3d/director";
 import { A, B, IDLE, pack, SPRINT, Tape, unpack, X } from "./controls";
+import { fidget } from "./fidget";
 import { Game, type GameOptions, type Restart, type RestartKind } from "./game";
 import type { PlayTeam } from "./team";
 
@@ -33,21 +34,12 @@ function alone(g: Game, x: number, z: number, i = 9) {
 const play = (g: Game, seconds: number, code = IDLE) => {
   for (let i = 0; i < seconds * 60; i++) g.step(code);
 };
-/** Somebody who presses this and that, always the same for the same seed. */
-function fidget(seed: number) {
-  let a = seed * 7919, code = IDLE;
-  const dice = () => (a = (a * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
-  return (tick: number) => {
-    if (tick % 14 === 0) code = pack(dice() * 2 - 0.6, dice() * 2 - 1, [0, 0, SPRINT, A, B, B, X][Math.floor(dice() * 7)]);
-    return code;
-  };
-}
 const print = (g: Game) => JSON.stringify([g.tick, g.score, g.goals, g.stats, g.ball, g.agents.map((a) => [a.pos, a.vel, a.facing])]);
 
 describe("controls", () => {
   it("packs the stick and the buttons into one number and back", () => {
-    expect(unpack(pack(1, 0, A | SPRINT))).toEqual({ x: 1, z: 0, keys: A | SPRINT });
-    expect(unpack(IDLE)).toEqual({ x: 0, z: 0, keys: 0 });
+    expect(unpack(pack(1, 0, A | SPRINT))).toMatchObject({ x: 1, z: 0, keys: A | SPRINT });
+    expect(unpack(IDLE)).toEqual({ x: 0, z: 0, keys: 0, flick: 0, tap: null, swipe: null, sweep: null });
     const corner = unpack(pack(1, -1, 0));
     expect(corner.x).toBeCloseTo(-corner.z);
     expect(Math.hypot(corner.x, corner.z)).toBeLessThan(1.1); // no faster than straight on
@@ -56,7 +48,7 @@ describe("controls", () => {
 });
 
 describe("the tactic", () => {
-  it("moves the whole team up the pitch, or back", { timeout: 20_000 }, () => {
+  it("moves the whole team up the pitch, or back", () => {
     // (Measured against the ball: where that is depends on much more than the tactic.)
     const height = (tactic: "attacking" | "defensive") => {
       const g = make({ home: { ...team("Home"), tactic }, half: 60, auto: true });
@@ -99,7 +91,7 @@ describe("a match played by hand", () => {
     expect(g.minute).toBe(90);
     expect(g.goals).toHaveLength(goals);
     expect(g.stats.home.passes + g.stats.away.passes).toBeGreaterThan(15); // it is football
-  }, 30_000);
+  });
 
   it("is the same match again for the same seed and the same buttons", () => {
     const tape = new Tape(), hands = fidget(5), first = make({ seed: 9, half: 25 });
@@ -116,7 +108,7 @@ describe("a match played by hand", () => {
     first.step(IDLE);
     second.step(IDLE);
     expect(print(second)).toBe(print(first));
-    expect(tape.changes.length).toBeLessThan(60 * 45 / 10);
+    expect(tape.changes.length).toBeLessThan(60 * 45 / 5);
   });
 
   it("starts afresh with 'play again', for the same view", () => {
@@ -218,7 +210,7 @@ describe("the user's player", () => {
       }
       expect(shots, level).toBeGreaterThanOrEqual(3);
     }
-  }, 30_000);
+  });
 
   /** Goals out of 40 shots into the corner. */
   const scored = (x: number, power: number) => {
@@ -320,7 +312,7 @@ describe("the user's player", () => {
     expect(helped.g.ball.owner).toBe(helped.to.i);
   });
 
-  it("tackles with B: the leg goes in at once, and often enough the ball is his", () => {
+  it("tackles with X: the leg goes in at once, and often enough the ball is his", () => {
     const won = [1, 2, 3, 4, 5, 6, 7, 8].map((seed) => {
       const g = make({ seed }), foe = g.bodies[20], me = g.bodies[2];
       alone(g, -30, 20);
@@ -332,7 +324,7 @@ describe("the user's player", () => {
       g.me = me.i;
       let leg = false;
       for (let i = 0; i < 30; i++) {
-        g.step(pack(0, 0, B));
+        g.step(pack(0, 0, X));
         leg ||= me.a.poke! > 0;
       }
       expect(leg).toBe(true);

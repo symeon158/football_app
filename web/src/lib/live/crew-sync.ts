@@ -16,7 +16,7 @@
  * hands what arrives to `receive()`.
  */
 import { TICK } from "../play/ball";
-import { GONE, IDLE, Tape, unpack } from "../play/controls";
+import { GONE, IDLE, possible, Tape } from "../play/controls";
 import { PACE, type Game } from "../play/game";
 import { fingerprint } from "./lockstep";
 
@@ -341,14 +341,12 @@ function runs(list: readonly number[], from: number, to: number): string {
   return all.join();
 }
 
-/** … and back; null if there is anything in it that no stick and no button can do, or too much. */
+/** … and back; null if there is anything in it that no hands can do, or too much. */
 function codes(text: string, most: number): number[] | null {
   const all: number[] = [];
   for (const part of text ? text.split(",") : []) {
     const [c, times, more] = part.split("*"), code = parseInt(c, 36), n = times === undefined ? 1 : parseInt(times, 36);
-    if (more !== undefined || !(code >= 0 && code < 1 << 14) || !(n >= 1) || all.length + n > most) return null;
-    const { x, z } = unpack(code);
-    if (code !== GONE && !(x * x + z * z < 1.3)) return null;
+    if (more !== undefined || !possible(code, true) || !(n >= 1) || all.length + n > most) return null;
     for (let i = 0; i < n; i++) all.push(code);
   }
   return all;

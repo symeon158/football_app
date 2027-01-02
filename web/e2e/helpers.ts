@@ -7,8 +7,15 @@ import { A, IDLE, pack, Tape } from "../src/lib/play/controls";
 
 let counter = 0;
 
+/** Today's question, which comes up at the first visit of the day. */
+export const dayQuestion = (page: Page) => page.getByRole("dialog", { name: "How long will you play today?" });
+export async function answerDay(page: Page, answer = "No limit") {
+  await dayQuestion(page).getByRole("button", { name: answer, exact: true }).click();
+  await expect(dayQuestion(page)).toBeHidden();
+}
+
 /** Creates a fresh manager through the real sign-up form and lands on the dashboard. */
-export async function signUp(page: Page, prefix = "e2e") {
+export async function signUp(page: Page, prefix = "e2e", playsToday = "No limit") {
   const id = `${Date.now().toString(36)}${counter++}`;
   const username = `${prefix}_${id}`.slice(0, 20);
   const password = "Kickoff2026";
@@ -20,6 +27,7 @@ export async function signUp(page: Page, prefix = "e2e") {
   await page.waitForURL("**/dashboard");
   // The first sign-up after a server start can be slow (cold connections); later ones take ~2 s.
   await expect(page.getByText("Latest player cards")).toBeVisible({ timeout: 60_000 });
+  await answerDay(page, playsToday);
   return { username, password };
 }
 
@@ -165,6 +173,13 @@ export async function kickOff(host: Page, guest: Page, username: string) {
   await expect(liveMatch(host)).toHaveAttribute("data-side", "home", { timeout: 60_000 });
   await expect(liveMatch(guest)).toHaveAttribute("data-side", "away", { timeout: 60_000 });
   await expect(liveMatch(host)).toHaveAttribute("data-state", "play", { timeout: 150_000 });
+}
+
+/** So many minutes of today have been played; or the day is over, and the next one has begun. */
+export async function havePlayed(username: string, minutes: number, day: "today" | "yesterday" = "today") {
+  const db = localDatabase(), { data: profile } = await db.from("profiles").select("id").eq("username", username).single();
+  const { error } = await db.from("play_times").update({ used: Math.round(minutes * 60), ...(day === "yesterday" && { ends_at: new Date(Date.now() - 1000).toISOString() }) }).eq("user_id", profile!.id);
+  if (error) throw new Error(`could not change the play time: ${error.message}`);
 }
 
 /** A manager with a career player. (Making one by hand is what the career test does.) */

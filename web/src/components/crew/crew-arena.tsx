@@ -15,6 +15,7 @@ import { Bottom, ButtonHints, drawGauges, hintFor, labelsFor } from "@/component
 import { ACTIONS, Numbers, PANEL, Scorers } from "@/components/play/report";
 import { look, same } from "@/components/play/scene";
 import { FingerLayer, TouchPad } from "@/components/play/touch";
+import { MatchTime } from "@/components/shell/play-time";
 import { Button, buttonVariants } from "@/components/ui/button";
 import type { Crew, CrewState } from "@/lib/live/crew";
 import { Follow, Lead } from "@/lib/live/crew-sync";
@@ -22,6 +23,7 @@ import { TICK } from "@/lib/play/ball";
 import { GONE } from "@/lib/play/controls";
 import { PACE } from "@/lib/play/game";
 import { gameOf, PLAY_VERSION, reportOf } from "@/lib/play/record";
+import { useMatch } from "@/lib/play-time";
 import { cn } from "@/lib/utils";
 
 import { CrewReward, Marks, useCrewOutcome } from "./crew-result";
@@ -132,6 +134,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
   });
 
   const over = scene.state === "over";
+  useMatch(!over);
   const pause = () => {
     if (paused || over || (host && pauses === 0)) return;
     if (host) setPauses(pauses - 1);
@@ -201,6 +204,7 @@ export default function CrewArena({ crew, state, names, talk, onLeave }: { crew:
         {live && !over && !paused && <FingerLayer fingers={fingers} />}
         <Waiting status={status} onRetry={retry} />
         {live && <ScoreGraphic teams={teams} score={scene} clock={`${scene.minute}'`} />}
+        {live && <MatchTime />}
         {live && scene.state === "line-up" && <FaceGraphic face={face} teams={teams} />}
         {live && scene.camera === "kickoff" && <KickoffGraphic teams={teams} ground={fixture.ground} />}
         <Wipe n={wipe} />

@@ -29,6 +29,7 @@ CI (`.github/workflows/ci.yml`) runs every test suite below on each push and pul
 | — | Play it yourself: the user moves the players (keyboard, controller, touch buttons, taps and swipes on the pitch) and their goals are the result, checked by the server | ✅ done |
 | — | Leagues with house rules and a chat, live matches with voice, 5 v 5 and 3 v 3, career with one's own player, friends in one team | ✅ done |
 | — | Friends: codes, links, requests, invitations on every page | ✅ done |
+| — | Play time: a limit for every day, and a parent's code over it | ✅ done |
 | — | Daily streak, training, cup, squad missions, trading | planned |
 
 ## Prerequisites

@@ -7,6 +7,7 @@ import { z } from "zod";
 import { getFriendlyOpponent } from "@/lib/data/friendly";
 import { getLeagueRules } from "@/lib/data/leagues";
 import { broughtBy, type Refusal, type Settled } from "@/lib/data/settled";
+import { timeIsUp } from "@/lib/data/play-time";
 import { getOwnSide } from "@/lib/data/side";
 import { liveSegment, type LiveSegment } from "@/lib/engine/live";
 import { DIFFICULTY_OFFSET, generateOpponent } from "@/lib/engine/opponent";
@@ -85,7 +86,8 @@ export async function kickOff(_prev: KickoffState, form: FormData): Promise<Kick
     rules = checked.data;
   }
 
-  const side = await getOwnSide(userId, teamId, tactic);
+  const [enough, side] = await Promise.all([timeIsUp(userId), getOwnSide(userId, teamId, tactic)]);
+  if (enough) return { ok: false, message: enough };
   if (!side.ok) return { ok: false, message: side.missing === null ? toUserMessage({ message: "TEAM_NOT_FOUND" }) : `Fill all 11 starting places first (${side.missing} empty).` };
   const { squad, built, formations, homeBonusPct, ground } = side;
 

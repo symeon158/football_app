@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { getCareer } from "@/lib/data/career";
 import { getCrew, getCrewMatch } from "@/lib/data/crew";
+import { timeIsUp } from "@/lib/data/play-time";
 import { broughtBy, type Settled } from "@/lib/data/settled";
 import { getOwnSide } from "@/lib/data/side";
 import { DIFFICULTY_OFFSET, generateOpponent } from "@/lib/engine/opponent";
@@ -41,7 +42,9 @@ export async function openCrew(input: z.input<typeof openSchema>): Promise<CrewR
   const userId = await getUserId();
   if (!userId) return refused("NOT_AUTHENTICATED");
   // Better to hear it now than when the friends are already waiting.
-  if (!(await getOwnSide(userId)).ok) return { ok: false, message: TEAM };
+  const [enough, side] = await Promise.all([timeIsUp(userId), getOwnSide(userId)]);
+  if (enough) return { ok: false, message: enough };
+  if (!side.ok) return { ok: false, message: TEAM };
   const { minutes, format, difficulty } = parsed.data;
   const { data: id, error } = await (await createClient()).rpc("open_crew", { p_minutes: minutes, p_format: format, p_difficulty: difficulty });
   if (error) return { ok: false, message: toUserMessage(error) };
@@ -66,7 +69,10 @@ export async function findCrew(text: string): Promise<CrewResult> {
 export async function joinCrew(crew: string): Promise<CrewResult> {
   const id = z.uuid().safeParse(crew);
   if (!id.success) return refused("CREW_NOT_FOUND");
-  if (!(await getUserId())) return refused("NOT_AUTHENTICATED");
+  const userId = await getUserId();
+  if (!userId) return refused("NOT_AUTHENTICATED");
+  const enough = await timeIsUp(userId);
+  if (enough) return { ok: false, message: enough };
   const { error } = await (await createClient()).rpc("join_crew", { p_crew: id.data });
   if (error) return { ok: false, message: toUserMessage(error) };
   refresh();
@@ -98,8 +104,9 @@ export async function startCrew(crewId: string, players: string[]): Promise<Crew
   const id = z.uuid().safeParse(crewId), who = whoSchema.safeParse(players), userId = await getUserId();
   if (!userId) return refused("NOT_AUTHENTICATED");
   if (!id.success || !who.success) return refused("INVALID_CREW");
-  const [crew, side] = await Promise.all([getCrew(id.data, userId), getOwnSide(userId)]);
+  const [crew, side, enough] = await Promise.all([getCrew(id.data, userId), getOwnSide(userId), timeIsUp(userId, who.data.filter((u) => u !== userId))]);
   if (!crew || crew.host !== userId) return refused("CREW_NOT_FOUND");
+  if (enough) return { ok: false, message: enough };
   if (!side.ok) return { ok: false, message: TEAM };
   const names = who.data.map((u) => crew.members.find((m) => m.userId === u)?.username);
   const stars = await Promise.all(names.map((n) => (n ? getCareer(n) : null)));

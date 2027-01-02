@@ -324,7 +324,8 @@ check("a touchline order is stored at the minute being shown", tacticOrder?.ok =
   JSON.stringify({ tacticOrder, ordered }));
 check("an impossible substitution is refused", badSub?.ok === false && ordered?.orders?.length === 1, JSON.stringify(badSub));
 const moments = await finishLiveMatch(matchId);
-check("key moments are decided through the server until full time", moments >= 2 && moments <= 6, String(moments));
+// Half-time and the late call always; at most three chances, a penalty and two defending moments.
+check("key moments are decided through the server until full time", moments >= 2 && moments <= 8, String(moments));
 const { data: decided } = await sb.from("matches").select("decisions").eq("id", matchId).single();
 check("every decision is stored with the match", decided?.decisions?.length === moments, JSON.stringify(decided));
 const { data: played } = await sb.from("matches").select("home_score, away_score, reward_coins, xp_gained, difficulty, tactic, seed, engine_version").eq("id", matchId).single();

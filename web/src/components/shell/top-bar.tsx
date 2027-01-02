@@ -8,6 +8,7 @@ import { getViewer } from "@/lib/data/viewer";
 import { levelProgress } from "@/lib/game/progression";
 
 import { FriendsLink } from "./news";
+import { TimeChip } from "./play-time";
 import { UserMenu } from "./user-menu";
 
 async function ViewerStatus() {
@@ -59,11 +60,15 @@ export function TopBar() {
   return (
     <header className="sticky top-0 z-20 border-b bg-background/75 backdrop-blur-lg">
       <div className="flex h-16 items-center justify-between gap-4 px-4 sm:px-6 lg:px-8">
-        <Logo href="/dashboard" className="max-sm:[&>span]:text-base max-[374px]:[&>span]:sr-only lg:hidden" />
+        {/* (On a phone there is room for the name or for the time that is left.) */}
+        <Logo href="/dashboard" className="max-sm:[&>span]:text-base max-[374px]:[&>span]:sr-only max-[519px]:in-[header:has([data-play-time])]:[&>span]:sr-only lg:hidden" />
         <div className="hidden lg:block" />
-        <Suspense fallback={<ViewerStatusSkeleton />}>
-          <ViewerStatus />
-        </Suspense>
+        <div className="flex items-center gap-2 sm:gap-4">
+          <TimeChip />
+          <Suspense fallback={<ViewerStatusSkeleton />}>
+            <ViewerStatus />
+          </Suspense>
+        </div>
       </div>
     </header>
   );

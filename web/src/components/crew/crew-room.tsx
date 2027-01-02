@@ -16,6 +16,7 @@ import type { Way } from "@/lib/live/link";
 import type { VoiceView } from "@/lib/live/voice";
 import { Voices } from "@/lib/live/voices";
 import { mostFriends } from "@/lib/play/career";
+import { mayBegin } from "@/lib/play-time";
 import { cn } from "@/lib/utils";
 import { formatLabel } from "@/lib/validation/league";
 
@@ -95,7 +96,10 @@ export function CrewRoom({ data, only }: { data: CrewData; only?: Way }) {
     };
   }, [id, me, host, visit, only]);
 
-  const state = now?.state, back = (aside = false) => setVisit((v) => ({ n: v.n + 1, aside }));
+  const state = now?.state, back = (aside = false) => {
+    mayBegin(); // (the room is no match any more: if the time for today is up, this is where it ends)
+    setVisit((v) => ({ n: v.n + 1, aside }));
+  };
   const talk: Talk = {
     lines, hidden, hide: setHidden, voice, many: true, other: "your friends",
     say: (text) => {

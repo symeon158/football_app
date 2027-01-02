@@ -1,6 +1,6 @@
 "use client";
 
-import { useSyncExternalStore, type RefObject } from "react";
+import { useEffect, useSyncExternalStore, type RefObject } from "react";
 
 /** Full screen (not offered by every phone browser). */
 const noSubscribe = () => () => {};
@@ -14,6 +14,13 @@ const subscribe = (cb: () => void) => {
 export function useFullScreen(box: RefObject<HTMLElement | null>) {
   const can = useSyncExternalStore(noSubscribe, possible, () => false);
   const full = useSyncExternalStore(subscribe, isFull, () => false);
+  // Left by a link, the page is only hidden and would stay "full screen": what other pages put over everything would be hidden with it.
+  useEffect(() => {
+    const el = box.current;
+    return () => {
+      if (el && document.fullscreenElement === el) void document.exitFullscreen().catch(() => {});
+    };
+  }, [box]);
   const toggle = async () => {
     try {
       if (isFull()) return await document.exitFullscreen();

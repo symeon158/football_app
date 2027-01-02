@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { inTeam, manager, noHorizontalOverflow, openRoom, signUp, star } from "./helpers";
+import { answerDay, inTeam, manager, noHorizontalOverflow, openRoom, signUp, star } from "./helpers";
 
 const people = (page: Page) => page.getByRole("list", { name: "Friends" }).filter({ visible: true });
 const invitations = (page: Page) => page.getByRole("list", { name: "Invitations" });
@@ -37,6 +37,7 @@ test("friends: by the link, for somebody without an account, and by name", async
   await page.click("button[type=submit]");
   await page.waitForURL(`**/friends/${code}`);
   await expect(page.getByText(`${host.username} wants to play with you.`)).toBeVisible({ timeout: 60_000 });
+  await answerDay(page);
   await page.getByRole("button", { name: "Add as a friend" }).click();
   await page.waitForURL("**/friends");
   await expect(people(page)).toContainText(host.username);

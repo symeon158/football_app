@@ -12,6 +12,7 @@ import { roomDesk } from "@/lib/live/desk";
 import type { Way } from "@/lib/live/link";
 import { Room, type Ending, type RoomState } from "@/lib/live/room";
 import { Voice, type VoiceView } from "@/lib/live/voice";
+import { mayBegin } from "@/lib/play-time";
 import { cn } from "@/lib/utils";
 import { formatLabel } from "@/lib/validation/league";
 
@@ -94,7 +95,10 @@ export function LiveRoom({ data, only }: { data: LiveRoomData; only?: Way }) {
     if (room && fixture) room.arrange(fixture);
   }, [room, fixture]);
 
-  const again = () => setAttempt((n) => n + 1);
+  const again = () => {
+    mayBegin(); // (the room is no match any more: if the time for today is up, this is where it ends)
+    setAttempt((n) => n + 1);
+  };
   const state = now?.state;
   const say = (text: string) => {
     const sent = now?.room.chat(text) ?? false;

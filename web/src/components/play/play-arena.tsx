@@ -11,6 +11,7 @@ import { prefersCalm, useShow } from "@/components/match/arena/use-show";
 import { useFullScreen } from "@/components/match/full-screen";
 import { patiently } from "@/components/match/patiently";
 import { SERIES_COLORS } from "@/components/players/series-colors";
+import { MatchTime } from "@/components/shell/play-time";
 import { Button, buttonVariants } from "@/components/ui/button";
 import type { Settled } from "@/lib/data/settled";
 import type { Ground } from "@/lib/match3d/ground";
@@ -23,6 +24,7 @@ import { LAWS, type Laws } from "@/lib/play/laws";
 import { gameOf, PLAY_VERSION, replay, type Fixture } from "@/lib/play/record";
 import { sideFor } from "@/lib/play/small";
 import { LENGTHS, type Level, type PlayTeam } from "@/lib/play/team";
+import { mayBegin, useMatch } from "@/lib/play-time";
 import { cn } from "@/lib/utils";
 import { formatLabel } from "@/lib/validation/league";
 
@@ -97,6 +99,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
   const teams: Teams = { homeTeam: home.name, awayTeam: away.normal.name, homeColor: SERIES_COLORS[0], awayColor: SERIES_COLORS[1] };
   const before = scene.state === "line-up", over = scene.state === "over", half = scene.state === "half";
   const panel = before || paused || half || over;
+  useMatch(!before && !over);
   /** On phones and tablets nothing but the match is on the screen: no menus under the thumbs. */
   const [handheld] = useState(device === "touch");
   const alone = handheld || (!before && device === "touch");
@@ -183,6 +186,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
 
   const go = () => {
     if (game.state === "line-up") {
+      if (!mayBegin()) return;
       if (!counts) game.again(options());
       game.start();
       stage.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
@@ -191,6 +195,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
   };
   const again = () => {
     if (counts) return report();
+    if (!mayBegin()) return;
     game.again({ ...options(), seed: (seed + game.tick) >>> 0 });
     setPaused(false);
   };
@@ -272,6 +277,7 @@ function Arena({ home, away, seed, minutes, ground, counts, star, settle, wish, 
         <Waiting status={status} onRetry={retry} className={cn(before && "beside:right-1/2")} />
 
         {live && !before && <ScoreGraphic teams={teams} score={scene} clock={`${scene.minute}'`} />}
+        {live && !before && <MatchTime />}
         {live && before && <FaceGraphic face={face} teams={teams} />}
         {live && scene.camera === "kickoff" && <KickoffGraphic teams={teams} ground={ground} />}
         <Wipe n={wipe} />

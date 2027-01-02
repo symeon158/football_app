@@ -7,6 +7,7 @@ import { z } from "zod";
 import { getFriendlyOpponent } from "@/lib/data/friendly";
 import { getLeagueRules } from "@/lib/data/leagues";
 import { getLiveInvitation } from "@/lib/data/live";
+import { timeIsUp } from "@/lib/data/play-time";
 import { getGround } from "@/lib/data/stadium";
 import { getFormations, getSquadCards, getSquads } from "@/lib/data/team";
 import { randomSeed } from "@/lib/engine/rng";
@@ -41,7 +42,8 @@ export async function openLive(input: z.input<typeof openSchema>): Promise<LiveR
   const userId = await getUserId();
   if (!userId) return SIGNED_OUT;
   // Better to hear it now than when the friend is already waiting.
-  const [squads, formations, cards] = await Promise.all([getSquads(userId), getFormations(), getSquadCards(userId)]);
+  const [enough, squads, formations, cards] = await Promise.all([timeIsUp(userId), getSquads(userId), getFormations(), getSquadCards(userId)]);
+  if (enough) return { ok: false, message: enough };
   const squad = squads.find((s) => s.isActive) ?? squads[0];
   const built = squad && buildTeamSheet(squad, formations[squad.formation] ?? [], cards, squad.tactic);
   if (!built?.ok) return { ok: false, message: "Fill all 11 starting places of your team first." };
@@ -70,7 +72,8 @@ export async function joinLive(roomId: string): Promise<LiveResult> {
   } catch (e) {
     return { ok: false, message: toUserMessage(e as Error) };
   }
-  const [squads, formations, cards] = await Promise.all([getSquads(userId), getFormations(), getSquadCards(userId)]);
+  const [enough, squads, formations, cards] = await Promise.all([timeIsUp(userId), getSquads(userId), getFormations(), getSquadCards(userId)]);
+  if (enough) return { ok: false, message: enough };
   const squad = squads.find((s) => s.isActive) ?? squads[0];
   const mine = squad && buildTeamSheet(squad, formations[squad.formation] ?? [], cards, squad.tactic);
   if (!mine?.ok) return { ok: false, message: "Fill all 11 starting places of your team first." };
@@ -114,8 +117,11 @@ export type Kickoff = { ok: true; match: string; seed: number } | { ok: false; m
 export async function startLive(roomId: string): Promise<Kickoff> {
   const id = z.uuid().safeParse(roomId), userId = await getUserId();
   if (!id.success || !userId) return { ok: false, message: SIGNED_OUT.message! };
-  const seed = randomSeed();
-  const { data, error } = await createAdminClient().rpc("start_live_match", { p_user_id: userId, p_room: id.data, p_seed: seed, p_version: PLAY_VERSION });
+  const seed = randomSeed(), admin = createAdminClient();
+  const { data: room } = await admin.from("live_rooms").select("guest_id").eq("id", id.data).eq("host_id", userId).maybeSingle();
+  const enough = await timeIsUp(userId, room?.guest_id ? [room.guest_id] : []);
+  if (enough) return { ok: false, message: enough };
+  const { data, error } = await admin.rpc("start_live_match", { p_user_id: userId, p_room: id.data, p_seed: seed, p_version: PLAY_VERSION });
   return error ? { ok: false, message: toUserMessage(error) } : { ok: true, match: data, seed };
 }
 

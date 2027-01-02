@@ -3,6 +3,7 @@ import Link from "next/link";
 import { Suspense } from "react";
 
 import { Panel } from "@/components/dashboard/panel";
+import { PlayTimePanel } from "@/components/settings/play-time-panel";
 import { ChangePasswordForm, DeleteAccountForm, ExportDataButton } from "@/components/settings/settings-forms";
 import { Skeleton } from "@/components/ui/skeleton";
 import { getViewer } from "@/lib/data/viewer";
@@ -17,6 +18,12 @@ export default function SettingsPage() {
         <p className="text-xs font-medium uppercase tracking-[0.2em] text-primary">Settings</p>
         <h1 className="text-2xl font-bold tracking-tight sm:text-3xl">Account &amp; privacy</h1>
       </header>
+      {/* (Not in the Suspense below: links lead straight to it.) */}
+      <div id="play-time" className="scroll-mt-20">
+        <Panel title="Play time">
+          <PlayTimePanel />
+        </Panel>
+      </div>
       <Suspense fallback={<Skeleton className="h-96 rounded-2xl" />}>
         <SettingsContent />
       </Suspense>

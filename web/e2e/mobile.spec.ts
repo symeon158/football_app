@@ -3,7 +3,7 @@ import { expect, test, type Locator, type Page } from "@playwright/test";
 import { manageTheTeam, noHorizontalOverflow, signUp } from "./helpers";
 
 test("mobile: every game screen fits the phone width", async ({ page }) => {
-  await signUp(page, "mob");
+  await signUp(page, "mob", "2 hours"); // (with the time that is left in the top bar)
   for (const [path, marker] of [
     ["/dashboard", "Latest player cards"],
     ["/collection", "Showing all"],

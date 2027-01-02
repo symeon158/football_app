@@ -14,12 +14,14 @@ import { Bottom, ButtonHints, drawGauges, hintFor, labelsFor } from "@/component
 import { ACTIONS, Numbers, PANEL, Scorers } from "@/components/play/report";
 import { look, same } from "@/components/play/scene";
 import { FingerLayer, TouchPad } from "@/components/play/touch";
+import { MatchTime } from "@/components/shell/play-time";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { fingerprint, type LiveState } from "@/lib/live/lockstep";
 import type { Room, RoomState } from "@/lib/live/room";
 import { TICK } from "@/lib/play/ball";
 import { PACE } from "@/lib/play/game";
 import { gameOf, PLAY_VERSION } from "@/lib/play/record";
+import { useMatch } from "@/lib/play-time";
 import { cn } from "@/lib/utils";
 
 import { ChatButton, ChatOverlay, VoiceButton, type Talk } from "./chat";
@@ -160,6 +162,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
   useEffect(() => devices.listen(setDevice), [devices]);
 
   const over = scene.state === "over";
+  useMatch(!over);
   const outcome = useOutcome(over && id ? () => ({ match: id, version: PLAY_VERSION, tape: sync.tape(), print: sync.print, score: { ...game.score } }) : null);
   const live = status.at === "live", labels = labelsFor(scene), hint = hintFor(scene, device), me = game.agents[scene.me];
   const face = scene.face >= 0 ? game.agents[scene.face] : null, mine = scene[room.side], theirs = room.side === "home" ? scene.away : scene.home;
@@ -184,6 +187,7 @@ export default function LiveArena({ room, match, talk, onAgain }: { talk: Talk; 
         {live && !over && !paused && <FingerLayer fingers={fingers} />}
         <Waiting status={status} onRetry={retry} />
         {live && <ScoreGraphic teams={teams} score={scene} clock={`${scene.minute}'`} />}
+        {live && <MatchTime />}
         {live && scene.state === "line-up" && <FaceGraphic face={face} teams={teams} />}
         {live && scene.camera === "kickoff" && <KickoffGraphic teams={teams} ground={fixture.ground} />}
         <Wipe n={wipe} />

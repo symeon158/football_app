@@ -667,6 +667,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"play_times": {
+                  Row: {
+                    "code": string | null,"day_max": number | null,"ends_at": string | null,"extended": boolean,"locked_until": string | null,"minutes": number | null,"rescue": string | null,"seen_at": string,"used": number,"user_id": string,"wrong": number,"zone": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "code"?: string | null,"day_max"?: number | null,"ends_at"?: string | null,"extended"?: boolean,"locked_until"?: string | null,"minutes"?: number | null,"rescue"?: string | null,"seen_at"?: string,"used"?: number,"user_id": string,"wrong"?: number,"zone"?: string | null
+                  }
+                  Update: {
+                    "code"?: string | null,"day_max"?: number | null,"ends_at"?: string | null,"extended"?: boolean,"locked_until"?: string | null,"minutes"?: number | null,"rescue"?: string | null,"seen_at"?: string,"used"?: number,"user_id"?: string,"wrong"?: number,"zone"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "play_times_user_id_fkey"
+      columns: ["user_id"]
+isOneToOne: true
+      referencedRelation: "profiles"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"player_cards": {
                   Row: {
                     "created_at": string,"defending": number,"dribbling": number,"edition": string,"id": string,"is_purchasable": boolean,"market_price": number,"overall": number,"pace": number,"passing": number,"physicality": number,"player_id": string,"position": Database["public"]['Enums']["player_position"],"preferred_foot": Database["public"]['Enums']["preferred_foot"],"rarity": Database["public"]['Enums']["card_rarity"],"shooting": number,"skill_moves": number,"weak_foot": number
@@ -960,6 +980,9 @@ isOneToOne: false
             "add_friend":
 { Args: { "p_code": string }; Returns: string
                            },
+"allow_play_time":
+{ Args: { "p_code": string,"p_minutes": number }; Returns: Json
+                           },
 "answer_friend":
 { Args: { "p_user": string,"p_yes": boolean }; Returns: undefined
                            },
@@ -973,6 +996,9 @@ isOneToOne: false
 { Args: Record<PropertyKey, never>; Returns: {
               "defending": number,"dribbling": number,"pace": number,"passing": number,"physicality": number,"shooting": number,"style": string
             }[]
+                           },
+"choose_play_time":
+{ Args: { "p_minutes"?: number,"p_zone"?: string }; Returns: Json
                            },
 "claim_achievement":
 { Args: { "p_achievement_id": string }; Returns: Json
@@ -1005,6 +1031,9 @@ isOneToOne: false
                            },
 "dismiss_invitation":
 { Args: { "p_id": string }; Returns: undefined
+                           },
+"extend_play_time":
+{ Args: Record<PropertyKey, never>; Returns: Json
                            },
 "find_crew":
 { Args: { "p_code": string }; Returns: string
@@ -1152,6 +1181,9 @@ isOneToOne: false
               "coins": number,"difficulty": string,"result": string,"xp": number
             }[]
                            },
+"may_play":
+{ Args: { "p_users": (string)[] }; Returns: string
+                           },
 "my_friend_code":
 { Args: Record<PropertyKey, never>; Returns: string
                            },
@@ -1172,6 +1204,9 @@ isOneToOne: false
 "open_pack":
 { Args: { "p_idempotency_key": string,"p_pack_id": string }; Returns: string
                            },
+"play_time":
+{ Args: { "p_seconds"?: number }; Returns: Json
+                           },
 "rarity_rank":
 { Args: { "p": Database["public"]['Enums']["card_rarity"] }; Returns: number
                            },
@@ -1190,6 +1225,9 @@ isOneToOne: false
 "remove_friend":
 { Args: { "p_user": string }; Returns: undefined
                            },
+"remove_parent_code":
+{ Args: { "p_code": string }; Returns: Json
+                           },
 "renew_friend_code":
 { Args: Record<PropertyKey, never>; Returns: string
                            },
@@ -1204,6 +1242,9 @@ isOneToOne: false
                            },
 "save_lineup":
 { Args: { "p_captain": string,"p_formation": Database["public"]['Enums']["formation_code"],"p_slots": Json,"p_tactic": Database["public"]['Enums']["match_tactic"],"p_team_id": string }; Returns: undefined
+                           },
+"save_parent_code":
+{ Args: { "p_minutes": number,"p_new"?: string,"p_old"?: string,"p_zone"?: string }; Returns: Json
                            },
 "search_key":
 { Args: { "p_text": string }; Returns: string

@@ -5,6 +5,7 @@ import { signOut } from "@/app/(auth)/actions";
 import { Logo } from "@/components/brand/logo";
 import { MobileNav, MobileNavView } from "@/components/shell/mobile-nav";
 import { NewsWatch } from "@/components/shell/news";
+import { PlayTimeWatch } from "@/components/shell/play-time";
 import { SidebarNav, SidebarNavView } from "@/components/shell/sidebar-nav";
 import { TopBar } from "@/components/shell/top-bar";
 
@@ -58,6 +59,9 @@ export default function GameLayout({ children }: LayoutProps<"/">) {
       </Suspense>
       <Suspense>
         <NewsWatch />
+      </Suspense>
+      <Suspense>
+        <PlayTimeWatch />
       </Suspense>
     </div>
   );

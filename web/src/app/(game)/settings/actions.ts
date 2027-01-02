@@ -57,7 +57,7 @@ export async function exportMyData(): Promise<SettingsResult> {
   const userId = await getUserId();
   if (!userId) return { ok: false, message: "Please sign in again." };
   const supabase = await createClient();
-  const [profile, wallet, transactions, cards, teams, stadium, upgrades, matches, packs, challenges, achievements, leagues, career, careerMatches, messages, friends] = await Promise.all([
+  const [profile, wallet, transactions, cards, teams, stadium, upgrades, matches, packs, challenges, achievements, leagues, career, careerMatches, messages, friends, playTime] = await Promise.all([
     supabase.from("profiles").select("username, display_name, avatar_key, level, xp, created_at").eq("id", userId).single(),
     supabase.from("wallets").select("balance, updated_at").eq("user_id", userId).single(),
     supabase.from("coin_transactions").select("amount, balance_after, tx_type, reference_type, reference_id, created_at").eq("user_id", userId).order("id"),
@@ -74,8 +74,9 @@ export async function exportMyData(): Promise<SettingsResult> {
     supabase.from("career_matches").select("match_id, rating, goals, assists, motm, xp").eq("user_id", userId),
     supabase.from("league_messages").select("body, created_at, leagues(name)").eq("user_id", userId).order("id"),
     supabase.rpc("get_friends"),
+    supabase.rpc("play_time"),
   ]);
-  const failed = [profile, wallet, transactions, cards, teams, stadium, upgrades, matches, packs, challenges, achievements, leagues, career, careerMatches, messages, friends].find((r) => r.error);
+  const failed = [profile, wallet, transactions, cards, teams, stadium, upgrades, matches, packs, challenges, achievements, leagues, career, careerMatches, messages, friends, playTime].find((r) => r.error);
   if (failed?.error) return { ok: false, message: "Could not export your data. Please try again." };
 
   const exportDoc = {
@@ -97,6 +98,7 @@ export async function exportMyData(): Promise<SettingsResult> {
     leagues: leagues.data?.map(({ joined_at, leagues: l }) => ({ name: l.name, joined_at, owned_by_me: l.owner_id === userId, rules: l.rules, created_at: l.created_at })),
     league_messages: messages.data?.map((m) => ({ league: m.leagues.name, text: m.body, created_at: m.created_at })),
     friends: friends.data?.map((f) => ({ username: f.username, since: f.since })),
+    play_time_today: playTime.data,
   };
   return { ok: true, data: JSON.stringify(exportDoc, null, 2) };
 }

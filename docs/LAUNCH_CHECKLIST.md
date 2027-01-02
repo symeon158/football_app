@@ -24,6 +24,7 @@ Status legend: ✅ done in the codebase · ⬜ needs an owner decision or accoun
 - ⬜ **Privacy policy and terms of service** — required before collecting e-mail addresses publicly
   (GDPR and similar). These need to be written or approved by you; link them from the footer and sign-up form.
 - ⬜ Decide on minimum age and whether you need parental consent in your target countries.
+  (The daily limit with a parent's code helps parents, but it is not an age check and no consent: sign-up asks nobody's age, and there are chat and voice.)
 - ⬜ If you add analytics or non-essential cookies later: a consent banner.
 
 ## Fair play & content

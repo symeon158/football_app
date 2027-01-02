@@ -66,6 +66,15 @@ const GAME_ERROR_MESSAGES: Record<string, string> = {
   NOT_FRIENDS: "You can only invite your friends this way.",
   FRIEND_HAS_NO_PLAYER: "They need a career player first.",
   INVALID_INVITATION: "That invitation could not be sent. Please try again.",
+  PLAY_TIME_OVER: "That's enough for today. The next match waits for you until tomorrow.",
+  PLAY_TIME_NOT_CHOSEN: "Choose first how long you will play today. Load the page again to be asked.",
+  FRIEND_TIME_OVER: "Your friend has no play time left today. Play on tomorrow!",
+  PLAY_TIME_FIXED: "You have chosen your time for today already. Now it can only be made shorter.",
+  PARENT_CODE_NEEDED: "For this your parents' code is needed.",
+  INVALID_PLAY_TIME: "That time isn't possible. Please choose another one.",
+  INVALID_PARENT_CODE: "A parent's code has four digits.",
+  WRONG_PARENT_CODE: "That code isn't right.",
+  PARENT_CODE_LOCKED: "Too many wrong codes. Wait an hour, or use the rescue code.",
 };
 
 const DEFAULT_MESSAGE = "Something went wrong. Please try again.";

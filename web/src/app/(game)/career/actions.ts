@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { getCareer } from "@/lib/data/career";
+import { timeIsUp } from "@/lib/data/play-time";
 import { getOwnSide } from "@/lib/data/side";
 import { DIFFICULTY_OFFSET, generateOpponent } from "@/lib/engine/opponent";
 import { randomSeed } from "@/lib/engine/rng";
@@ -86,7 +87,8 @@ export async function kickOffCareer(_prev: CareerResult, form: FormData): Promis
   const { difficulty, format, minutes, key } = parsed.data;
 
   const { data: me } = await (await createClient()).from("profiles").select("username").eq("id", userId).single();
-  const [star, side] = await Promise.all([me ? getCareer(me.username) : null, getOwnSide(userId)]);
+  const [enough, star, side] = await Promise.all([timeIsUp(userId), me ? getCareer(me.username) : null, getOwnSide(userId)]);
+  if (enough) return { ok: false, message: enough };
   if (!star) return { ok: false, message: toUserMessage({ message: "CAREER_NOT_FOUND" }) };
   if (!side.ok) return { ok: false, message: side.missing === null ? toUserMessage({ message: "TEAM_NOT_FOUND" }) : `Fill all 11 starting places of your team first (${side.missing} empty).` };
   const { squad, built, formations, slots, homeBonusPct, ground } = side;

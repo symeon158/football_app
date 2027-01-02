@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import type { LiveEvent, LiveSegment } from "@/lib/engine/live";
 import { graphicsCard } from "@/lib/match3d/device";
 import type { Ground } from "@/lib/match3d/ground";
+import { useMatch } from "@/lib/play-time";
 import { cn } from "@/lib/utils";
 
 import { ActionPad } from "./action-pad";
@@ -90,6 +91,7 @@ export function LiveMatch({ matchId, homeName, awayName, initial, needsFinish, m
   const fresh = Boolean(initial && initial.minute === 0 && !initial.moment);
   const [clock, setClock] = useState(initial ? (fresh ? 0 : initial.minute) : 0);
   const [started, setStarted] = useState(!fresh);
+  useMatch(started);
   const [paused, setPaused] = useState(false);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(SPEEDS[0]);
   const [error, setError] = useState<string | null>(null);
